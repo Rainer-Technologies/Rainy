@@ -230,7 +230,7 @@ What Rainy builds over and over has a class of its own, and a few controls have 
 | `.modal-overlay` | The dimmed backdrop of a dialog (it holds `.modal-content`). |
 | `#fs-volume-btn`, `#fs-lightshow-btn`, `#fs-close-btn`, `.fs-buttons`, `.fs-progress-bar`, `.fs-time` | In the full player: its volume, light show and close buttons, the row of its own buttons, its progress bar and the times beside it. |
 | `.fs-queue-cover`, `.fs-queue-title`, `.fs-queue-artist`, `.fs-queue-duration`, `.fs-queue-menu-btn`, `.fs-queue-drag-handle` | In a song of the full player's queue: its cover, title, artist, length, menu button and the handle to reorder it. |
-| `.title-row`, `#playlist-menu-container`, `#playlist-settings-btn`, `.playlist-actions`, `#playlist-play-btn` | A playlist's head: the row of its title and menu, the menu (button and dropdown), its button, and its Play. |
+| `.title-row`, `#playlist-menu-container`, `#playlist-settings-btn`, `.playlist-actions`, `#playlist-play-btn` | A playlist's head: the row of its title and menu, the menu (button and dropdown), its button, and its Play (Rainy's own look does not show `.playlist-actions`; a theme may). |
 | `.album-detail-info`, `.album-track-num`, `.album-track-title`, `.album-track-artist`, `.album-track-duration` | An album's page: the words and buttons beside the cover, and a track's number, title, artist and length. |
 
 The state classes `active`, `selected`, `playing`, `current`, `collapsed`, `open`, `hidden`, `no-anime`, `success`, `error`, `info` and `warning` may be combined with any of these, and the full player says which one it is with `mode-standard` or `mode-modern`, `lyrics-active` and `lightshow-on`.

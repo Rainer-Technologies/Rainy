@@ -398,6 +398,12 @@ html[data-view="library"] [data-part~="section-header"] {
    round buttons (Play a white disc); on the right, the songs as tall rows. */
 
 /* Play: a white disc with a black triangle (its words stay for screen readers). */
+.playlist-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+
 .album-play-btn,
 #playlist-play-btn {
     width: 64px;

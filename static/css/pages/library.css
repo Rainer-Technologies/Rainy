@@ -519,11 +519,9 @@
     }
 }
 
-/* A playlist's Play, under its title. */
+/* A playlist's Play: there for UI themes, not shown in Rainy's own look. */
 .playlist-actions {
-    display: flex;
-    gap: var(--spacing-sm);
-    margin-top: var(--spacing-md);
+    display: none;
 }
 
 .playlist-play-btn svg {
