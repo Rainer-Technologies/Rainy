@@ -10,6 +10,55 @@ import { usePlaybackService } from '../services/playback.js';
 import { MixesView } from './mixes.js';
 import { getLanguage, t } from '../i18n/index.js';
 
+const ALBUM_ICONS = {
+    album: '<svg data-icon="album" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z"/></svg>',
+    musicNote: '<svg data-icon="music-note" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>',
+    play: '<svg data-icon="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    shuffle: '<svg data-icon="shuffle" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>',
+    queue: '<svg data-icon="queue-music" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>',
+    moreVert: '<svg data-icon="more-vert" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
+    gridView: '<svg data-icon="grid-view" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z"/></svg>',
+    listView: '<svg data-icon="list-view" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>',
+};
+
+const albumTintCache = new Map();
+
+/** Sample a saturation-weighted accent tint from album artwork. */
+function sampleAlbumTint(src) {
+    if (!src) return Promise.resolve(null);
+    if (!albumTintCache.has(src)) {
+        albumTintCache.set(src, new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const size = 24;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = size;
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    ctx.drawImage(img, 0, 0, size, size);
+                    const { data } = ctx.getImageData(0, 0, size, size);
+                    let r = 0, g = 0, b = 0, total = 0;
+                    for (let i = 0; i < data.length; i += 4) {
+                        const max = Math.max(data[i], data[i + 1], data[i + 2]);
+                        const min = Math.min(data[i], data[i + 1], data[i + 2]);
+                        const w = 0.1 + (max - min) / 255;
+                        r += data[i] * w;
+                        g += data[i + 1] * w;
+                        b += data[i + 2] * w;
+                        total += w;
+                    }
+                    resolve(total ? `rgb(${Math.round(r / total)} ${Math.round(g / total)} ${Math.round(b / total)})` : null);
+                } catch {
+                    resolve(null);
+                }
+            };
+            img.onerror = () => resolve(null);
+            img.src = src;
+        }));
+    }
+    return albumTintCache.get(src);
+}
+
 export class NewViews {
     constructor(app, player) {
         this.app = app;
@@ -19,6 +68,11 @@ export class NewViews {
         this.recentCache = [];
         this.topCache = [];
         this.statsCache = null;
+        this._albumRequestToken = 0;
+        this._activeAlbum = null;
+        this._activeAlbumSongs = [];
+        this._activeAlbumName = '';
+        this.albumViewMode = localStorage.getItem('rainy_album_view_mode') === 'list' ? 'list' : 'grid';
         this.mixes = new MixesView(app, player);
         this.init();
     }
@@ -38,6 +92,18 @@ export class NewViews {
         });
         document.getElementById('album-back-btn')?.addEventListener('click', () => {
             this.showAlbumGrid();
+        });
+        document.getElementById('album-detail-tracks')?.addEventListener('contextmenu', (e) => {
+            const item = e.target.closest('.song-card, .album-track-row');
+            if (!item || e.target.closest('.song-menu-btn')) return;
+            const idx = parseInt(item.dataset.index, 10);
+            const song = this._activeAlbumSongs[idx];
+            if (!song) return;
+            e.preventDefault();
+            this._openSongMenu(e, song);
+        });
+        window.addEventListener('rainy:now-playing', (event) => {
+            if (event.detail?.player === this.player) this._markAlbumPlaying();
         });
 
         // Recently Played
@@ -160,14 +226,14 @@ export class NewViews {
         grid.innerHTML = albums.map(album => `
             <div class="album-card" data-album="${Utils.escapeHtml(album.album)}" data-artist="${Utils.escapeHtml(album.artist)}">
                 <div class="album-card-cover">
-                    ${album.cover_path 
-                        ? `<img src="/api/music/cover/${encodeURIComponent(album.cover_path)}" alt="${Utils.escapeHtml(album.album)}" loading="lazy">`
-                        : '<div class="album-no-cover">💿</div>'}
+                    ${album.cover_path
+                        ? `<img src="/api/music/cover/${encodeURIComponent(album.cover_path)}" alt="${Utils.escapeHtml(album.album)}" loading="lazy" onerror="window.Utils.handleCoverError(this)">`
+                        : `<div class="album-no-cover">${ALBUM_ICONS.album}</div>`}
                 </div>
                 <div class="album-card-info">
                     <div class="album-card-title">${Utils.escapeHtml(album.album)}</div>
                     <div class="album-card-artist">${Utils.escapeHtml(album.artist)}</div>
-                    <div class="album-card-meta">${t('{count} songs', { count: album.song_count })} • ${Utils.formatDuration(album.total_duration)}</div>
+                    <div class="album-card-meta">${t('{count} songs', { count: album.song_count })} · ${Utils.formatHumanDuration(album.total_duration)}</div>
                 </div>
             </div>
         `).join('');
@@ -207,8 +273,214 @@ export class NewViews {
             return this.app.navigateTo('/albums');
         }
 
-        document.getElementById('albums-grid-list').classList.remove('hidden');
-        document.getElementById('album-detail-view').classList.add('hidden');
+        this._albumRequestToken += 1;
+        this._activeAlbum = null;
+        this._activeAlbumSongs = [];
+        this._activeAlbumName = '';
+        document.getElementById('albums-header-bar')?.classList.remove('hidden');
+        document.getElementById('albums-grid-list')?.classList.remove('hidden');
+        document.getElementById('album-detail-view')?.classList.add('hidden');
+    }
+
+    _artistLinks(rawArtist) {
+        return Utils.splitArtists(rawArtist || 'Unknown Artist')
+            .map(name => `<span class="song-artist-link" data-artist="${Utils.escapeHtml(name)}">${Utils.escapeHtml(name)}</span>`)
+            .join(', ');
+    }
+
+    _resolveAlbumCover(album, songs) {
+        const overrides = this.app?.coverOverride || {};
+        const versions = this.app?.coverVersion || {};
+        for (const song of songs || []) {
+            const overridePath = overrides[song.id];
+            if (overridePath) {
+                const bust = versions[song.id] ? `?t=${versions[song.id]}` : '';
+                return `/api/music/cover/${encodeURIComponent(overridePath)}${bust}`;
+            }
+        }
+        const fallbackPath = album?.cover_path || songs?.find(s => s.cover_path)?.cover_path;
+        if (!fallbackPath) return '';
+        const matchingSong = (songs || []).find(s => s.cover_path === fallbackPath && versions[s.id]);
+        const bust = matchingSong ? `?t=${versions[matchingSong.id]}` : '';
+        return `/api/music/cover/${encodeURIComponent(fallbackPath)}${bust}`;
+    }
+
+    _resolveSongCover(song, albumCoverPath = '') {
+        const overrides = this.app?.coverOverride || {};
+        const versions = this.app?.coverVersion || {};
+        const path = overrides[song.id] || song.cover_path || albumCoverPath;
+        if (!path) return '';
+        const bust = versions[song.id] ? `?t=${versions[song.id]}` : '';
+        return `/api/music/cover/${encodeURIComponent(path)}${bust}`;
+    }
+
+    _openSongMenu(event, song) {
+        if (!song || !this.app?.showContextMenu) return;
+        const full = (this.app.librarySongs || []).find(s => String(s.id) === String(song.id));
+        const target = full || song;
+        this.app.showContextMenu(event, {
+            songId: target.id,
+            songTitle: target.title,
+            songArtist: target.artist,
+            songAlbum: target.album || this._activeAlbumName || '',
+            songDuration: target.duration || 0,
+            songCover: (target.cover_path || target.cover || '').replace(/\\/g, '/') || null,
+            songGenre: target.genre || null,
+        });
+    }
+
+    _playAlbum(songs, albumName, { index = 0, shuffle = false } = {}) {
+        if (!songs?.length) return;
+        const queue = [...songs];
+        if (shuffle) {
+            for (let i = queue.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [queue[i], queue[j]] = [queue[j], queue[i]];
+            }
+            index = 0;
+        }
+        this.player.playSong(index, queue, { type: 'album', id: albumName });
+    }
+
+    _markAlbumPlaying() {
+        const container = document.getElementById('album-detail-tracks');
+        if (!container) return;
+        const currentId = this.player?.currentSong?.id;
+        container.querySelectorAll('.song-card, .album-track-row').forEach(item => {
+            const isPlaying = currentId != null && String(item.dataset.songId) === String(currentId);
+            item.classList.toggle('playing', isPlaying);
+            item.setAttribute('aria-current', isPlaying ? 'true' : 'false');
+        });
+    }
+
+    _setAlbumViewMode(mode) {
+        this.albumViewMode = mode === 'list' ? 'list' : 'grid';
+        try {
+            localStorage.setItem('rainy_album_view_mode', this.albumViewMode);
+        } catch { /* ignore storage errors */ }
+        if (this._activeAlbum) {
+            this._renderAlbumTracks(this._activeAlbum, this._activeAlbumSongs);
+        }
+    }
+
+    _renderAlbumTracks(album, songs) {
+        const tracks = document.getElementById('album-detail-tracks');
+        if (!tracks) return;
+        if (!songs.length) {
+            tracks.innerHTML = `<div class="empty-state"><h3>${t('No Music Found')}</h3></div>`;
+            return;
+        }
+
+        const isGrid = this.albumViewMode !== 'list';
+        const sectionBarHtml = `
+            <div class="album-songs-header">
+                <h2 class="section-heading">${t('Songs')}</h2>
+                <div class="view-toggle">
+                    <button class="view-toggle-btn${isGrid ? ' active' : ''}" id="album-grid-view-btn" type="button"
+                        title="${Utils.escapeHtml(t('Grid View'))}" aria-label="${Utils.escapeHtml(t('Grid view'))}" aria-pressed="${isGrid}">
+                        ${ALBUM_ICONS.gridView}
+                    </button>
+                    <button class="view-toggle-btn${!isGrid ? ' active' : ''}" id="album-list-view-btn" type="button"
+                        title="${Utils.escapeHtml(t('List View'))}" aria-label="${Utils.escapeHtml(t('List view'))}" aria-pressed="${!isGrid}">
+                        ${ALBUM_ICONS.listView}
+                    </button>
+                </div>
+            </div>
+        `;
+
+        if (isGrid) {
+            const cardsHtml = songs.map((song, idx) => {
+                const coverSrc = this._resolveSongCover(song, album.cover_path);
+                const coverHtml = coverSrc
+                    ? `<img src="${coverSrc}" alt="${Utils.escapeHtml(song.title)}" loading="lazy" onerror="window.Utils.handleCoverError(this)">`
+                    : ALBUM_ICONS.musicNote;
+                return `
+                    <div class="song-card fade-in" role="button" tabindex="0"
+                        aria-label="${Utils.escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}"
+                        data-song-id="${song.id}" data-id="${song.id}" data-index="${idx}">
+                        <button class="song-menu-btn" type="button"
+                            aria-label="${Utils.escapeHtml(t('More actions for {title}', { title: song.title }))}"
+                            data-index="${idx}">
+                            ${ALBUM_ICONS.moreVert}
+                        </button>
+                        <div class="song-artwork">
+                            ${coverHtml}
+                            <div class="song-artwork-overlay">
+                                <div class="play-btn-overlay">${ALBUM_ICONS.play}</div>
+                            </div>
+                        </div>
+                        <div class="song-info">
+                            <div class="song-title">${Utils.escapeHtml(song.title)}</div>
+                            <div class="song-artist">${this._artistLinks(song.artist)}</div>
+                            <div class="song-duration">${Utils.formatDuration(song.duration)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            tracks.innerHTML = `${sectionBarHtml}<div class="album-songs-grid">${cardsHtml}</div>`;
+        } else {
+            const headerHtml = `
+                <div class="album-tracks-header" aria-hidden="true">
+                    <span class="album-tracks-col-num">#</span>
+                    <span>${t('Title')}</span>
+                    <span class="album-tracks-col-duration">${t('Duration')}</span>
+                </div>
+            `;
+            const rowsHtml = songs.map((song, idx) => `
+                <div class="album-track-row" role="button" tabindex="0"
+                    aria-label="${Utils.escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}"
+                    data-song-id="${song.id}" data-id="${song.id}" data-index="${idx}">
+                    <div class="album-track-num">
+                        <span class="album-track-index">${idx + 1}</span>
+                        <span class="album-track-play" aria-hidden="true">${ALBUM_ICONS.play}</span>
+                        <span class="album-track-eq" aria-hidden="true"><span></span><span></span><span></span></span>
+                    </div>
+                    <div class="album-track-info">
+                        <div class="album-track-title">${Utils.escapeHtml(song.title)}</div>
+                        <div class="album-track-artist">${this._artistLinks(song.artist)}</div>
+                    </div>
+                    <div class="album-track-duration">${Utils.formatDuration(song.duration)}</div>
+                    <button class="song-menu-btn" type="button"
+                        aria-label="${Utils.escapeHtml(t('More actions for {title}', { title: song.title }))}"
+                        data-index="${idx}">
+                        ${ALBUM_ICONS.moreVert}
+                    </button>
+                </div>
+            `).join('');
+
+            tracks.innerHTML = `${sectionBarHtml}${headerHtml}<div class="album-tracks-list">${rowsHtml}</div>`;
+        }
+
+        tracks.querySelector('#album-grid-view-btn')?.addEventListener('click', () => this._setAlbumViewMode('grid'));
+        tracks.querySelector('#album-list-view-btn')?.addEventListener('click', () => this._setAlbumViewMode('list'));
+
+        tracks.querySelectorAll('.song-card, .album-track-row').forEach(item => {
+            const playItem = () => {
+                const idx = parseInt(item.dataset.index, 10);
+                this._playAlbum(songs, album.album, { index: idx });
+            };
+            item.addEventListener('click', (e) => {
+                if (e.target.closest('.song-menu-btn') || e.target.closest('.song-artist-link')) return;
+                playItem();
+            });
+            item.addEventListener('keydown', (e) => {
+                if (e.target === item && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    playItem();
+                }
+            });
+        });
+
+        tracks.querySelectorAll('.song-menu-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const idx = parseInt(btn.dataset.index, 10);
+                this._openSongMenu(e, songs[idx]);
+            });
+        });
+
+        this._markAlbumPlaying();
     }
 
     async openAlbumDetail(albumName, artistName, { updateUrl = true } = {}) {
@@ -219,56 +491,84 @@ export class NewViews {
             return this.app.navigateTo(`/albums/${encodeURIComponent(albumName)}${suffix}`);
         }
 
+        const token = ++this._albumRequestToken;
+        document.getElementById('albums-header-bar')?.classList.add('hidden');
+        document.getElementById('albums-grid-list')?.classList.add('hidden');
+        document.getElementById('album-detail-view')?.classList.remove('hidden');
+
+        const main = document.getElementById('app-main');
+        if (main) main.scrollTop = 0;
+
         try {
             const res = await useAlbumService().getDetail(albumName, artistName);
+            if (token !== this._albumRequestToken) return;
             if (res.error) {
                 Logger.error('Failed to load album detail:', res.error);
                 return;
             }
             const { album, songs } = res.value;
-            document.getElementById('albums-grid-list').classList.add('hidden');
-            document.getElementById('album-detail-view').classList.remove('hidden');
+            this._activeAlbum = album;
+            this._activeAlbumSongs = songs || [];
+            this._activeAlbumName = album.album || albumName;
 
             const hero = document.getElementById('album-detail-hero');
+            hero.style.removeProperty('--album-tint');
+
+            const coverSrc = this._resolveAlbumCover(album, songs);
+            const primaryGenre = songs.find(s => s.genre && s.genre.trim())?.genre?.trim() || '';
+            const metaParts = [
+                album.year ? String(album.year) : '',
+                primaryGenre,
+                t('{count} songs', { count: album.song_count }),
+                Utils.formatHumanDuration(album.total_duration),
+            ].filter(Boolean);
+
             hero.innerHTML = `
                 <div class="album-detail-cover">
-                    ${album.cover_path 
-                        ? `<img src="/api/music/cover/${encodeURIComponent(album.cover_path)}" alt="${Utils.escapeHtml(album.album)}">`
-                        : '<div class="album-no-cover-large">💿</div>'}
+                    ${coverSrc
+                        ? `<img src="${coverSrc}" alt="${Utils.escapeHtml(album.album)}" onerror="window.Utils.handleCoverError(this)">`
+                        : `<div class="album-no-cover-large">${ALBUM_ICONS.album}</div>`}
                 </div>
                 <div class="album-detail-info">
                     <div class="album-detail-type">${t('Album')}</div>
                     <h1 class="album-detail-title">${Utils.escapeHtml(album.album)}</h1>
-                    <div class="album-detail-artist">${Utils.escapeHtml(album.artist)}</div>
-                    <div class="album-detail-meta">${album.year || t('Unknown year')} • ${t('{count} songs', { count: album.song_count })} • ${Utils.formatDuration(album.total_duration)}</div>
-                    <button class="album-play-btn" id="album-play-all" aria-label="${Utils.escapeHtml(t('Play Album'))}">
-                        <svg data-icon="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-                        <span data-part="button-label">${t('Play Album')}</span>
-                    </button>
+                    <div class="album-detail-artist">${this._artistLinks(album.artist)}</div>
+                    <div class="album-detail-meta">${Utils.escapeHtml(metaParts.join(' · '))}</div>
+                    <div class="album-detail-actions">
+                        <button class="album-play-btn" id="album-play-all" type="button" aria-label="${Utils.escapeHtml(t('Play Album'))}">
+                            ${ALBUM_ICONS.play}
+                            <span data-part="button-label">${t('Play Album')}</span>
+                        </button>
+                        <button class="album-action-btn" id="album-shuffle-btn" type="button">
+                            ${ALBUM_ICONS.shuffle}
+                            <span>${t('Shuffle')}</span>
+                        </button>
+                        <button class="album-action-btn" id="album-queue-btn" type="button">
+                            ${ALBUM_ICONS.queue}
+                            <span>${t('Add to Queue')}</span>
+                        </button>
+                    </div>
                 </div>
             `;
 
-            const tracks = document.getElementById('album-detail-tracks');
-            tracks.innerHTML = songs.map((song, idx) => `
-                <div class="album-track-row" data-song-id="${song.id}" data-index="${idx}">
-                    <div class="album-track-num">${idx + 1}</div>
-                    <div class="album-track-info">
-                        <div class="album-track-title">${Utils.escapeHtml(song.title)}</div>
-                        <div class="album-track-artist">${Utils.escapeHtml(song.artist)}</div>
-                    </div>
-                    <div class="album-track-duration">${Utils.formatDuration(song.duration)}</div>
-                </div>
-            `).join('');
-
-            tracks.querySelectorAll('.album-track-row').forEach(row => {
-                row.addEventListener('click', () => {
-                    const idx = parseInt(row.dataset.index);
-                    this.player.playSong(idx, songs, { type: 'album', id: albumName });
+            if (coverSrc) {
+                sampleAlbumTint(coverSrc).then((tint) => {
+                    if (tint && token === this._albumRequestToken) {
+                        hero.style.setProperty('--album-tint', tint);
+                    }
                 });
-            });
+            }
+
+            this._renderAlbumTracks(album, songs);
 
             document.getElementById('album-play-all')?.addEventListener('click', () => {
-                if (songs.length) this.player.playSong(0, songs, { type: 'album', id: albumName });
+                this._playAlbum(songs, album.album);
+            });
+            document.getElementById('album-shuffle-btn')?.addEventListener('click', () => {
+                this._playAlbum(songs, album.album, { shuffle: true });
+            });
+            document.getElementById('album-queue-btn')?.addEventListener('click', () => {
+                this.player.addManyToQueue(songs);
             });
         } catch (e) {
             Logger.error('Album detail error:', e);

@@ -3016,6 +3016,31 @@ export class AudioPlayer {
     }
 
     /**
+     * Add multiple songs to the end of the queue with a single update and toast.
+     * @param {Array<Object>} songs - Songs to append
+     */
+    addManyToQueue(songs) {
+        if (!Array.isArray(songs) || !songs.length || this._blockedWhileControlling()) return;
+        let added = 0;
+        for (const song of songs) {
+            if (!song) continue;
+            this.playlist.push(song);
+            const idx = this.playlist.length - 1;
+            if (this._shuffleRemaining) {
+                this._shuffleRemaining.add(this._songKey(song, idx));
+            }
+            this.queueOperations.push({ action: 'add', songId: song.id, position: idx });
+            added += 1;
+        }
+        if (!added) return;
+        this.queueModified = true;
+        this.savePlaybackState();
+        this.renderFullscreenQueue();
+        window.showToast?.(t('Added {count} songs to queue', { count: added }), 'success');
+        Logger.log(`Added ${added} songs to queue`);
+    }
+
+    /**
      * Insert a song to play immediately after the current one.
      * @param {Object} song - The song object to insert
      */

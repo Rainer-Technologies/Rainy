@@ -22,6 +22,11 @@ const ICON = {
     refresh: '<svg data-icon="refresh" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>',
     prev: '<svg data-icon="chevron-left" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>',
     next: '<svg data-icon="chevron-right" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg>',
+    arrowBack: '<svg data-icon="arrow-back" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>',
+    musicNote: '<svg data-icon="music-note" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>',
+    moreVert: '<svg data-icon="more-vert" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
+    gridView: '<svg data-icon="grid-view" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z"/></svg>',
+    listView: '<svg data-icon="list-view" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>',
 };
 
 const esc = (s) => Utils.escapeHtml(String(s ?? ''));
@@ -115,9 +120,19 @@ export class MixesView {
         this.home = document.getElementById('mixes-home');
         this.detail = document.getElementById('mix-detail');
         this.status = document.getElementById('mixes-status');
-        // Keep the "playing" row current even when crossfade swaps audio decks.
+        this._activeMix = null;
+        this.viewMode = localStorage.getItem('rainy_mix_view_mode') === 'list' ? 'list' : 'grid';
+        // Keep the "playing" row/card current even when crossfade swaps audio decks.
         window.addEventListener('rainy:now-playing', (event) => {
             if (event.detail?.player === this.player) this._markPlaying();
+        });
+        this.detail?.addEventListener('contextmenu', (e) => {
+            const item = e.target.closest('.song-card, .mix-track');
+            if (!item || e.target.closest('.song-menu-btn') || !this._activeMix) return;
+            const song = this._activeMix.songs?.[parseInt(item.dataset.index, 10)];
+            if (!song || song.id == null || song.in_library === false || song.external) return;
+            e.preventDefault();
+            this._openSongMenu(e, song);
         });
     }
 
@@ -306,37 +321,171 @@ export class MixesView {
 
     // -------------------------------------------------------------- detail
 
+    _artistLinks(rawArtist) {
+        return Utils.splitArtists(rawArtist || 'Unknown Artist')
+            .map(name => `<span class="song-artist-link" data-artist="${esc(name)}">${esc(name)}</span>`)
+            .join(', ');
+    }
+
+    _openSongMenu(event, song) {
+        if (!song || song.id == null || !this.app?.showContextMenu) return;
+        const full = (this.app.librarySongs || []).find(s => String(s.id) === String(song.id));
+        const target = full || song;
+        this.app.showContextMenu(event, {
+            songId: target.id,
+            songTitle: target.title,
+            songArtist: target.artist,
+            songAlbum: target.album || '',
+            songDuration: target.duration || 0,
+            songCover: (target.cover_path || target.cover || '').replace(/\\/g, '/') || null,
+            songGenre: target.genre || null,
+        });
+    }
+
+    _setViewMode(mode) {
+        this.viewMode = mode === 'list' ? 'list' : 'grid';
+        try {
+            localStorage.setItem('rainy_mix_view_mode', this.viewMode);
+        } catch { /* ignore storage errors */ }
+        if (this._activeMix) this._renderTracks(this._activeMix);
+    }
+
     _showHome() {
+        this._activeMix = null;
         this.detail?.classList.add('hidden');
         this.home?.classList.remove('hidden');
+        document.querySelector('.section-header')?.classList.remove('hidden');
+    }
+
+    _renderTracks(mix) {
+        const container = this.detail?.querySelector('#mix-detail-tracks');
+        if (!container) return;
+        const songs = mix.songs || [];
+        if (!songs.length) {
+            container.innerHTML = `<div class="empty-state"><h3>${t('No Music Found')}</h3></div>`;
+            return;
+        }
+
+        const isGrid = this.viewMode !== 'list';
+        const headerBar = `
+            <div class="mix-songs-header">
+                <h2 class="section-heading">${t('Songs')}</h2>
+                <div class="view-toggle">
+                    <button class="view-toggle-btn${isGrid ? ' active' : ''}" id="mix-grid-view-btn" type="button"
+                        title="${esc(t('Grid View'))}" aria-label="${esc(t('Grid view'))}" aria-pressed="${isGrid}">
+                        ${ICON.gridView}
+                    </button>
+                    <button class="view-toggle-btn${!isGrid ? ' active' : ''}" id="mix-list-view-btn" type="button"
+                        title="${esc(t('List View'))}" aria-label="${esc(t('List view'))}" aria-pressed="${!isGrid}">
+                        ${ICON.listView}
+                    </button>
+                </div>
+            </div>
+        `;
+
+        if (isGrid) {
+            const cards = songs.map((s, i) => {
+                const ext = s.in_library === false || s.external;
+                const cov = songCover(s);
+                const canMenu = !ext && s.id != null;
+                return `
+                    <div class="song-card fade-in mix-track-item${ext ? ' mix-track-external' : ''}" role="button" tabindex="0"
+                        aria-label="${esc(t('Play {title} by {artist}', { title: s.title, artist: s.artist }))}"
+                        data-song="${esc(songKey(s))}" data-index="${i}">
+                        ${canMenu ? `
+                            <button class="song-menu-btn" type="button"
+                                aria-label="${esc(t('More actions for {title}', { title: s.title }))}"
+                                data-index="${i}">${ICON.moreVert}</button>
+                        ` : ''}
+                        <div class="song-artwork">
+                            ${cov
+                                ? `<img src="${esc(coverUrl(cov))}" alt="${esc(s.title)}" loading="lazy" onerror="window.Utils.handleCoverError(this)">`
+                                : ICON.musicNote}
+                            ${ext ? `<span class="mix-card-new-badge" title="${esc(t('Not in your library yet'))}">${t('New')}</span>` : ''}
+                            <div class="song-artwork-overlay">
+                                <div class="play-btn-overlay">${ICON.play}</div>
+                            </div>
+                        </div>
+                        <div class="song-info">
+                            <div class="song-title">${esc(s.title)}</div>
+                            <div class="song-artist">${this._artistLinks(s.artist)}</div>
+                            <div class="song-duration">${Utils.formatDuration(s.duration)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            container.innerHTML = `${headerBar}<div class="mix-songs-grid">${cards}</div>`;
+        } else {
+            const rows = songs.map((s, i) => {
+                const ext = s.in_library === false || s.external;
+                const cov = songCover(s);
+                const canMenu = !ext && s.id != null;
+                return `
+                    <div class="recent-song-row mix-track mix-track-item${ext ? ' mix-track-external' : ''}${canMenu ? ' has-menu' : ''}"
+                        role="button" tabindex="0"
+                        aria-label="${esc(t('Play {title} by {artist}', { title: s.title, artist: s.artist }))}"
+                        data-song="${esc(songKey(s))}" data-index="${i}">
+                        <div class="recent-song-num">${i + 1}</div>
+                        <div class="recent-song-cover">${cov
+                            ? `<img src="${esc(coverUrl(cov))}" alt="" loading="lazy" onerror="window.Utils.handleCoverError(this)">`
+                            : `<div class="recent-no-cover">${ICON.musicNote}</div>`}</div>
+                        <div class="recent-song-info">
+                            <div class="recent-song-title">${esc(s.title)}${ext
+                                ? `<span class="mix-new-badge" title="${esc(t('Not in your library yet'))}">${t('New')}</span>` : ''}</div>
+                            <div class="recent-song-artist">${this._artistLinks(s.artist)}</div>
+                        </div>
+                        <div class="recent-song-duration">${Utils.formatDuration(s.duration)}</div>
+                        ${canMenu ? `
+                            <button class="song-menu-btn" type="button"
+                                aria-label="${esc(t('More actions for {title}', { title: s.title }))}"
+                                data-index="${i}">${ICON.moreVert}</button>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+            container.innerHTML = `${headerBar}<div class="mix-tracks-list">${rows}</div>`;
+        }
+
+        container.querySelector('#mix-grid-view-btn')?.addEventListener('click', () => this._setViewMode('grid'));
+        container.querySelector('#mix-list-view-btn')?.addEventListener('click', () => this._setViewMode('list'));
+
+        container.querySelectorAll('.mix-track-item').forEach(item => {
+            const playItem = () => this.play(mix, { index: parseInt(item.dataset.index, 10) });
+            item.addEventListener('click', (e) => {
+                if (e.target.closest('.song-menu-btn') || e.target.closest('.song-artist-link')) return;
+                playItem();
+            });
+            item.addEventListener('keydown', (e) => {
+                if (e.target === item && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    playItem();
+                }
+            });
+        });
+
+        container.querySelectorAll('.song-menu-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this._openSongMenu(e, songs[parseInt(btn.dataset.index, 10)]);
+            });
+        });
+
+        this._markPlaying();
     }
 
     openMix(id) {
         const mix = this.byId.get(id);
         if (!mix || !this.detail) return;
+        this._activeMix = mix;
         this.home?.classList.add('hidden');
+        document.querySelector('.section-header')?.classList.add('hidden');
         this.detail.classList.remove('hidden');
 
-        const rows = mix.songs.map((s, i) => {
-            const ext = s.in_library === false || s.external;
-            const cov = songCover(s);
-            return `
-            <div class="recent-song-row mix-track${ext ? ' mix-track-external' : ''}" data-song="${esc(songKey(s))}" data-index="${i}">
-                <div class="recent-song-num">${i + 1}</div>
-                <div class="recent-song-cover">${cov
-                    ? `<img src="${esc(coverUrl(cov))}" alt="" loading="lazy">`
-                    : '<div class="recent-no-cover">♪</div>'}</div>
-                <div class="recent-song-info">
-                    <div class="recent-song-title">${esc(s.title)}${ext
-                        ? `<span class="mix-new-badge" title="${esc(t('Not in your library yet'))}">${t('New')}</span>` : ''}</div>
-                    <div class="recent-song-artist">${esc(s.artist)}</div>
-                </div>
-                <div class="recent-song-duration">${Utils.formatDuration(s.duration)}</div>
-            </div>`;
-        }).join('');
+        const main = document.getElementById('app-main');
+        if (main) main.scrollTop = 0;
 
         this.detail.innerHTML = `
-            <button class="album-back-btn" id="mix-back" type="button">&larr; ${t('Back to Smart Mix')}</button>
+            <button class="album-back-btn" id="mix-back" type="button">${ICON.arrowBack}<span>${t('Back to Smart Mix')}</span></button>
             <div class="mix-detail-head">
                 <div class="mix-cover mix-detail-cover">${this._cover(mix)}</div>
                 <div class="mix-detail-info">
@@ -350,23 +499,23 @@ export class MixesView {
                     </div>
                 </div>
             </div>
-            <div class="mix-tracks">${rows}</div>`;
+            <div class="mix-tracks" id="mix-detail-tracks"></div>`;
 
         applyTint(this.detail.querySelector('.mix-detail-head'), mix);
         this.detail.querySelector('#mix-back').addEventListener('click', () => this._showHome());
         this.detail.querySelector('#mix-play').addEventListener('click', () => this.play(mix));
         this.detail.querySelector('#mix-shuffle').addEventListener('click', () => this.play(mix, { shuffle: true }));
         this.detail.querySelector('#mix-save').addEventListener('click', (e) => this.save(mix, e.currentTarget));
-        this.detail.querySelectorAll('.mix-track').forEach(row => row.addEventListener('click', () =>
-            this.play(mix, { index: parseInt(row.dataset.index, 10) })));
-        this._markPlaying();
+        this._renderTracks(mix);
     }
 
     _markPlaying() {
         const cur = this.player.currentSong;
         const key = cur ? songKey(cur) : null;
-        this.detail?.querySelectorAll('.mix-track').forEach(row => {
-            row.classList.toggle('playing', key != null && row.dataset.song === key);
+        this.detail?.querySelectorAll('.mix-track-item').forEach(item => {
+            const isPlaying = key != null && item.dataset.song === key;
+            item.classList.toggle('playing', isPlaying);
+            item.setAttribute('aria-current', isPlaying ? 'true' : 'false');
         });
     }
 

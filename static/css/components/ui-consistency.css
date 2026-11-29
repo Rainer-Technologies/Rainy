@@ -26,6 +26,7 @@
 .settings-search,
 .btn,
 .album-play-btn,
+.album-action-btn,
 .clear-history-btn,
 .recent-tab {
     border-radius: var(--radius-control);
@@ -35,7 +36,8 @@
 .albums-sort-select,
 .recent-tab,
 .clear-history-btn,
-.album-play-btn {
+.album-play-btn,
+.album-action-btn {
     min-height: var(--hit-target);
 }
 
@@ -149,6 +151,10 @@
     .recent-view,
     .smartmix-view {
         padding-bottom: var(--spacing-lg);
+    }
+
+    .album-track-row {
+        gap: var(--spacing-sm);
     }
 }
 

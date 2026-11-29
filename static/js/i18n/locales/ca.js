@@ -736,6 +736,8 @@ export default {
     "Year": "Any",
     "Recently Added": "Afegides recentment",
     "← Back to Albums": "← Torna als àlbums",
+    "Back to Albums": "Torna als àlbums",
+    "Added {count} songs to queue": {"one": "S'ha afegit {count} cançó a la cua", "other": "S'han afegit {count} cançons a la cua"},
     "Most Played": "Més escoltades",
     "Listening Stats": "Estadístiques d'escolta",
     "Clear History": "Esborra l'historial",

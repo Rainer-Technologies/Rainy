@@ -31,4 +31,5 @@ export default {
     "Nice! {count} days in a row — keep it going.": {"one": "Nice! {count} day in a row — keep it going.", "other": "Nice! {count} days in a row — keep it going."},
     "Your {count}-day streak is at risk. Play something today to keep it!": {"one": "Your {count}-day streak is at risk. Play something today to keep it!", "other": "Your {count}-day streak is at risk. Play something today to keep it!"},
     "Your best streak was {count} days. Start a new one today!": {"one": "Your best streak was {count} day. Start a new one today!", "other": "Your best streak was {count} days. Start a new one today!"},
+    "Added {count} songs to queue": {"one": "Added {count} song to queue", "other": "Added {count} songs to queue"},
 };

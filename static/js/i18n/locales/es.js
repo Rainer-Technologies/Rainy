@@ -736,6 +736,8 @@ export default {
     "Year": "Año",
     "Recently Added": "Añadidas recientemente",
     "← Back to Albums": "← Volver a los álbumes",
+    "Back to Albums": "Volver a los álbumes",
+    "Added {count} songs to queue": {"one": "{count} canción añadida a la cola", "other": "{count} canciones añadidas a la cola"},
     "Most Played": "Más escuchadas",
     "Listening Stats": "Estadísticas de escucha",
     "Clear History": "Borrar historial",
