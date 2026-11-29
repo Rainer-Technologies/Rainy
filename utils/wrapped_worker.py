@@ -1,10 +1,12 @@
 """Background daemon worker that renders queued Remotion Wrapped videos.
 
 Mirrors utils/job_worker.py: one daemon thread polls `wrapped_video_jobs`,
-compiles the story + staged audio/cover assets, invokes `node wrapped-video/render.mjs`,
-streams live render progress into the database, and stores the finished MP4 under
-Config.WRAPPED_VIDEOS_DIR/<user_id>/.
+ensures Node.js & Remotion dependencies are installed (auto-bootstrapping on
+fresh manual deploys), compiles the story + staged audio/cover assets, invokes
+`node wrapped-video/render.mjs`, streams live render progress into the database,
+and stores the finished MP4 under Config.WRAPPED_VIDEOS_DIR/<user_id>/.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -23,6 +25,7 @@ _RENDER_SCRIPT = os.path.join(_REMOTION_DIR, 'render.mjs')
 
 _worker_thread = None
 _worker_lock = threading.Lock()
+_bootstrap_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 2.5
 
@@ -30,6 +33,120 @@ POLL_INTERVAL = 2.5
 def notify():
     """Wake the worker immediately after enqueuing a render job."""
     _wakeup.set()
+
+
+def _lockfile_hash():
+    for fname in ('package-lock.json', 'package.json'):
+        fpath = os.path.join(_REMOTION_DIR, fname)
+        if os.path.isfile(fpath):
+            h = hashlib.sha256()
+            with open(fpath, 'rb') as fh:
+                h.update(fh.read())
+            return h.hexdigest()
+    return ''
+
+
+def ensure_remotion_ready(on_progress=None):
+    """Ensure Node.js is available and `wrapped-video/node_modules` is installed.
+
+    Self-heals manual production deploys (e.g. after `git pull`) where
+    `wrapped-video/node_modules` hasn't been installed or updated yet.
+    """
+    node_bin = shutil.which('node')
+    if not node_bin:
+        raise RuntimeError(
+            'Node.js 18+ was not found in PATH. Install Node.js on the server '
+            '(e.g. Node 22 LTS) to render Wrapped videos.'
+        )
+
+    renderer_dir = os.path.join(_REMOTION_DIR, 'node_modules', '@remotion', 'renderer')
+    stamp_path = os.path.join(_REMOTION_DIR, 'node_modules', '.rainy-deps-hash')
+    wanted_hash = _lockfile_hash()
+
+    def _is_up_to_date():
+        if not os.path.isdir(renderer_dir):
+            return False
+        if not wanted_hash:
+            return True
+        if os.path.isfile(stamp_path):
+            try:
+                with open(stamp_path, 'r', encoding='utf-8') as fh:
+                    return fh.read().strip() == wanted_hash
+            except OSError:
+                return False
+        # Already has @remotion/renderer (e.g. installed manually or in Docker) — stamp it
+        try:
+            with open(stamp_path, 'w', encoding='utf-8') as fh:
+                fh.write(wanted_hash)
+        except OSError:
+            pass
+        return True
+
+    if _is_up_to_date():
+        return node_bin
+
+    with _bootstrap_lock:
+        if _is_up_to_date():
+            return node_bin
+
+        npm_bin = shutil.which('npm')
+        if not npm_bin:
+            raise RuntimeError(
+                'npm was not found in PATH and wrapped-video/node_modules is missing. '
+                'Install Node.js + npm or run `npm ci` inside wrapped-video/.'
+            )
+
+        if on_progress:
+            on_progress(12, 'Installing Remotion video dependencies (first run)')
+        print('[wrapped-worker] Installing wrapped-video npm dependencies...', flush=True)
+
+        has_lock = os.path.isfile(os.path.join(_REMOTION_DIR, 'package-lock.json'))
+        cmd = [npm_bin, 'ci' if has_lock else 'install', '--no-audit', '--no-fund']
+        res = subprocess.run(
+            cmd,
+            cwd=_REMOTION_DIR,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=300,
+        )
+        if res.returncode != 0:
+            err_tail = _summarize_stderr(res.stderr or res.stdout)
+            raise RuntimeError(
+                f'Failed to install wrapped-video dependencies via npm: {err_tail}'
+            )
+
+        if wanted_hash:
+            try:
+                with open(stamp_path, 'w', encoding='utf-8') as fh:
+                    fh.write(wanted_hash)
+            except OSError:
+                pass
+
+    return node_bin
+
+
+def _summarize_stderr(text):
+    """Extract the most informative error tail from Node/Remotion stderr."""
+    lines = [
+        ln.strip()
+        for ln in (text or '').splitlines()
+        if ln.strip() and not ln.strip().startswith('Downloading Chrome Headless Shell')
+    ]
+    if not lines:
+        return 'Unknown renderer error'
+    # Surface key root-cause lines (missing shared libraries, module errors, etc.)
+    for ln in lines:
+        low = ln.lower()
+        if (
+            'cannot open shared object file' in low
+            or 'err_module_not_found' in low
+            or 'error:' in low
+            or 'failed to launch' in low
+        ):
+            return ln[:450]
+    return ' | '.join(lines[-3:])[:450]
 
 
 def render_wrapped_job(job, on_progress=None):
@@ -46,6 +163,8 @@ def render_wrapped_job(job, on_progress=None):
 
     if not os.path.isfile(_RENDER_SCRIPT):
         raise RuntimeError('Remotion renderer script (wrapped-video/render.mjs) not found')
+
+    node_bin = ensure_remotion_ready(on_progress=on_progress)
 
     staging_dir = tempfile.mkdtemp(prefix=f'rainy_wrapped_{job_id}_')
     try:
@@ -71,7 +190,7 @@ def render_wrapped_job(job, on_progress=None):
 
         proc = subprocess.Popen(
             [
-                'node', _RENDER_SCRIPT,
+                node_bin, _RENDER_SCRIPT,
                 '--props', props_path,
                 '--assets', staging_dir,
                 '--out', out_path,
@@ -87,6 +206,7 @@ def render_wrapped_job(job, on_progress=None):
         duration_sec = None
         stage_labels = {
             'bundling': 'Bundling video scenes',
+            'browser': 'Preparing headless browser',
             'preparing': 'Loading composition & soundtrack',
             'rendering': 'Rendering video frames',
         }
@@ -109,14 +229,15 @@ def render_wrapped_job(job, on_progress=None):
                 duration_sec = evt.get('durationSec')
 
         stderr_text = proc.stderr.read() if proc.stderr else ''
-        rc = proc.wait(timeout=300)
+        rc = proc.wait(timeout=600)
         if rc != 0 or not os.path.isfile(out_path):
-            err_msg = (stderr_text.strip().splitlines()[-1] if stderr_text.strip() else f'Remotion exited with code {rc}')
+            err_msg = _summarize_stderr(stderr_text) if stderr_text.strip() else f'Remotion exited with code {rc}'
             raise RuntimeError(err_msg)
 
         meta = {
             'periodLabel': story['periodLabel'],
             'themeId': story['themeId'],
+            'outroStyle': story.get('outroStyle'),
             'aspect': story['aspect'],
             'sceneCount': len(story['scenes']),
             'trackCount': len(story['audioCues']),

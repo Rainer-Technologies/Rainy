@@ -50,6 +50,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
+:: Keep Remotion Wrapped renderer dependencies in sync when Node.js is available
+if exist "%ROOT%wrapped-video\package.json" (
+    if not exist "%ROOT%wrapped-video\node_modules\@remotion\renderer" (
+        where npm >nul 2>nul
+        if not errorlevel 1 (
+            echo [INFO] Installing Wrapped video renderer dependencies ^(Remotion^)...
+            pushd "%ROOT%wrapped-video"
+            call npm ci --no-audit --no-fund
+            popd
+        ) else (
+            echo [WARNING] Node.js/npm not found; Wrapped video generation requires Node.js 18+.
+        )
+    )
+)
+
 :: Check for .env file, copy from .env.example if missing
 if exist "%ROOT%.env" goto :have_env
 if not exist "%ROOT%.env.example" (

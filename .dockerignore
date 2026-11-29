@@ -18,3 +18,8 @@ classifier/
 dj_audio/
 bin/
 .claude/
+data/
+.remotion/
+wrapped-video/node_modules/
+wrapped-video/.bundle-cache/
+wrapped-video/out/

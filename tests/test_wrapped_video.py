@@ -67,3 +67,33 @@ def test_wrapped_routes_require_auth(anon_client):
     assert anon_client.get('/api/insights/wrapped/periods').status_code == 401
     assert anon_client.post('/api/insights/wrapped/render', json={'period_type': 'month', 'year': 2026, 'month': 11}).status_code == 401
     assert anon_client.get('/api/insights/wrapped/jobs').status_code == 401
+
+
+def test_outro_styles_exclude_monolith_dark():
+    assert 'monolith_dark' not in wrapped_compiler.OUTRO_STYLES
+    assert set(wrapped_compiler.OUTRO_STYLES) == {
+        'obsidian_replay',
+        'velvet_spotlight',
+        'cover_flow_noir',
+    }
+
+
+def test_worker_stderr_summary_surfaces_root_cause():
+    from utils import wrapped_worker
+
+    stderr = (
+        "Downloading Chrome Headless Shell - 131.1 Mb\n"
+        "Error: Failed to launch the browser process! libnss3.so: cannot open shared object file\n"
+        "    at launch (/app/wrapped-video/node_modules/@remotion/renderer/dist/index.js:12:3)\n"
+    )
+    msg = wrapped_worker._summarize_stderr(stderr)
+    assert 'libnss3.so' in msg
+
+
+def test_worker_ensure_remotion_ready_errors_cleanly_without_node(monkeypatch):
+    import pytest
+    from utils import wrapped_worker
+
+    monkeypatch.setattr(wrapped_worker.shutil, 'which', lambda name: None)
+    with pytest.raises(RuntimeError, match='Node.js 18\\+'):
+        wrapped_worker.ensure_remotion_ready()

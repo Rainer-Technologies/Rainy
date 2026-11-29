@@ -24,7 +24,6 @@ OUTRO_STYLES = (
     'obsidian_replay',
     'velvet_spotlight',
     'cover_flow_noir',
-    'monolith_dark',
 )
 
 MONTH_NAMES = {

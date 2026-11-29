@@ -108,6 +108,24 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
+# Keep Remotion Wrapped renderer dependencies in sync when Node.js is available
+if [ -f "$ROOT/wrapped-video/package.json" ]; then
+    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+        LOCK_HASH="$(sha256sum "$ROOT/wrapped-video/package-lock.json" 2>/dev/null | awk '{print $1}')"
+        STAMP_FILE="$ROOT/wrapped-video/node_modules/.rainy-deps-hash"
+        CURRENT_HASH="$(cat "$STAMP_FILE" 2>/dev/null || true)"
+        if [ ! -d "$ROOT/wrapped-video/node_modules/@remotion/renderer" ] || [ -n "$LOCK_HASH" -a "$LOCK_HASH" != "$CURRENT_HASH" ]; then
+            echo "[INFO] Installing Wrapped video renderer dependencies (Remotion)..."
+            (cd "$ROOT/wrapped-video" && npm ci --no-audit --no-fund --silent || npm install --no-audit --no-fund --silent)
+            if [ $? -eq 0 ] && [ -n "$LOCK_HASH" ]; then
+                printf '%s' "$LOCK_HASH" > "$STAMP_FILE" 2>/dev/null || true
+            fi
+        fi
+    else
+        echo "[WARNING] Node.js/npm not found; Wrapped video generation requires Node.js 18+."
+    fi
+fi
+
 # Check for .env file, copy from .env.example if missing
 if [ ! -f "$ROOT/.env" ]; then
     if [ ! -f "$ROOT/.env.example" ]; then

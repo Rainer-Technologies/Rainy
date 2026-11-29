@@ -3,7 +3,6 @@ import { SceneCommonProps } from "./IntroScene";
 import { OutroStyleId } from "../types";
 import {
   CoverFlowNoirOutro,
-  MonolithDarkOutro,
   ObsidianReplayOutro,
   OUTRO_STYLE_IDS,
   useOutroComputed,
@@ -12,7 +11,7 @@ import {
 
 /**
  * Randomized dark-minimalist Apple-Replay-inspired Wrapped Outro Poster.
- * Selects one of 4 refined pitch-black designs from `data.outroStyle` (or `data.seed`).
+ * Selects one of 3 refined pitch-black designs from `data.outroStyle` (or `data.seed`).
  */
 export const OutroSummaryScene: React.FC<SceneCommonProps> = (props) => {
   const computed = useOutroComputed(props);
@@ -25,8 +24,6 @@ export const OutroSummaryScene: React.FC<SceneCommonProps> = (props) => {
       return <VelvetSpotlightOutro {...props} c={computed} />;
     case "cover_flow_noir":
       return <CoverFlowNoirOutro {...props} c={computed} />;
-    case "monolith_dark":
-      return <MonolithDarkOutro {...props} c={computed} />;
     case "obsidian_replay":
     default:
       return <ObsidianReplayOutro {...props} c={computed} />;

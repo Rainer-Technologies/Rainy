@@ -1,3 +1,5 @@
+FROM node:22-slim AS node_runtime
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,18 +8,55 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# ffmpeg is required by yt-dlp for downloading and processing audio.
+# ffmpeg is required by yt-dlp and Remotion for audio/video processing.
 # fpcalc (Chromaprint) powers acoustic-fingerprint duplicate detection.
+# The remaining shared libraries power Remotion's Chrome Headless Shell for Wrapped videos.
 RUN apt-get update -qq >/dev/null \
-    && apt-get install --no-install-recommends -y -qq ffmpeg libchromaprint-tools >/dev/null \
+    && apt-get install --no-install-recommends -y -qq \
+        ca-certificates \
+        ffmpeg \
+        libchromaprint-tools \
+        libnss3 \
+        libnspr4 \
+        libatk1.0-0 \
+        libatk-bridge2.0-0 \
+        libcups2 \
+        libdrm2 \
+        libdbus-1-3 \
+        libxkbcommon0 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxfixes3 \
+        libxrandr2 \
+        libgbm1 \
+        libpango-1.0-0 \
+        libcairo2 \
+        libexpat1 \
+        fonts-liberation \
+        >/dev/null \
+    && (apt-get install --no-install-recommends -y -qq libasound2t64 >/dev/null 2>&1 \
+        || apt-get install --no-install-recommends -y -qq libasound2 >/dev/null) \
     && rm -rf /var/lib/apt/lists/*
 
 # Deno: the JavaScript runtime yt-dlp uses to solve YouTube's player
 # challenges. Without one, most formats fail with HTTP 403.
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
+# Node.js 22 LTS: powers the Remotion Wrapped video renderer.
+COPY --from=node_runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node_runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install Remotion renderer dependencies & pre-fetch Chrome Headless Shell
+# in its own cached layer so Wrapped videos work out-of-the-box in Docker.
+COPY wrapped-video/package.json wrapped-video/package-lock.json ./wrapped-video/
+RUN cd /app/wrapped-video \
+    && npm ci --no-audit --no-fund \
+    && npx remotion browser ensure
 
 COPY . ./
 RUN chmod +x /app/docker-entrypoint.sh

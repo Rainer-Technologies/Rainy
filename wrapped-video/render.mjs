@@ -14,7 +14,7 @@ import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -174,7 +174,22 @@ async function main() {
     const inputProps = rewriteStagedUrls(rawProps, baseUrl);
     const serveUrl = await getOrBuildBundle();
 
-    emit({ type: "progress", percent: 32, stage: "preparing" });
+    emit({ type: "progress", percent: 31, stage: "browser" });
+    await ensureBrowser({
+      onBrowserDownload: () => ({
+        version: null,
+        onProgress: ({ percent }) => {
+          const frac = typeof percent === "number" ? (percent > 1 ? percent / 100 : percent) : 0;
+          emit({
+            type: "progress",
+            percent: Math.min(33, 31 + Math.round(frac * 2)),
+            stage: "browser",
+          });
+        },
+      }),
+    });
+
+    emit({ type: "progress", percent: 33, stage: "preparing" });
     const composition = await selectComposition({
       serveUrl,
       id: "RainyWrapped",

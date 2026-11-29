@@ -143,7 +143,6 @@ export const OutroStyleIdSchema = z.enum([
   "obsidian_replay",
   "velvet_spotlight",
   "cover_flow_noir",
-  "monolith_dark",
 ]);
 export type OutroStyleId = z.infer<typeof OutroStyleIdSchema>;
 
