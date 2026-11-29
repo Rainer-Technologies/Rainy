@@ -4,10 +4,11 @@ An environment is a kind of light show: one way of staging a song in the fullscr
 
 **Classic** is built in. Anything else is a **package**: a zip an administrator installs on a server, after which every user of that server can pick it, by its picture, in Settings → Light Show, or with the cube button in the show.
 
-Two packages live in this repository:
+Three packages live in this repository:
 
 - [`packages/example-pulse`](../packages/example-pulse): about 130 lines on a 2D canvas. Start here.
 - [`packages/voyage`](../packages/voyage): a full 3D environment with three.js, its own lyrics and an immersive layout.
+- [`packages/metropolis`](../packages/metropolis): a 3D nocturnal megalopolis along an infinite winding neon river with three.js, tower-anchored lasers, sky drones/comets, and per-character kinetic lyrics.
 
 > **A package is trusted code.** It runs in the browser of everyone who uses the server, inside Rainy's own page and with their session. Rainy checks that a package is well formed; it does not and cannot make an untrusted one safe. Only administrators can install packages, and they should only install ones from authors they trust.
 

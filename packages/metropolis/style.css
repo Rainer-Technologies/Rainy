@@ -1,0 +1,27 @@
+/* Metropolis draws on one WebGL 2 canvas filling its stage layer. */
+.ls-metropolis-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Subtle nocturnal glass styling for the immersive card and progress bar, following the song's live palette. */
+#fullscreen-player.ls-env-metropolis .fs-current-info {
+    border-color: rgb(var(--ls-a) / 0.28);
+    box-shadow: 0 12px 40px rgb(var(--ls-deep) / 0.72), 0 0 28px rgb(var(--ls-a) / 0.14);
+}
+
+#fullscreen-player.ls-env-metropolis .fs-progress-fill {
+    background-color: rgb(var(--ls-a));
+    box-shadow: 0 0 12px rgb(var(--ls-a) / 0.75);
+}
+
+#fullscreen-player.ls-env-metropolis .fs-artwork-container {
+    box-shadow: 0 0 36px rgb(var(--ls-b) / 0.42);
+}
+
+#fullscreen-player.ls-env-metropolis.ls-lowpower .fs-current-info,
+#fullscreen-player.ls-env-metropolis.ls-lowpower .fs-progress-fill,
+#fullscreen-player.ls-env-metropolis.ls-lowpower .fs-artwork-container {
+    box-shadow: none;
+}
