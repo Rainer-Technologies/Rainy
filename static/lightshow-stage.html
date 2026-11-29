@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Rainy Light Show Stage</title>
+<link rel="stylesheet" href="/css/variables.css">
+<link rel="stylesheet" href="/css/components/fullscreen.css">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #050508;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+  /* Override fullscreen.css slide-up default (translateY(100%) + opacity: 0). */
+  #fullscreen-player,
+  #fullscreen-player.active {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    overflow: hidden !important;
+    background: #050508 !important;
+    display: block !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    transform: none !important;
+    transition: none !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
+  }
+  #fullscreen-player .fs-backdrop {
+    position: absolute !important;
+    inset: -10% !important;
+    width: 120% !important;
+    height: 120% !important;
+    background-size: cover !important;
+    background-position: center !important;
+    filter: blur(42px) brightness(0.45) saturate(1.25) !important;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+    pointer-events: none !important;
+    z-index: 0 !important;
+  }
+  #fullscreen-player.ls-classic-cover .fs-backdrop {
+    opacity: 0.55;
+  }
+  #fullscreen-player:not(.ls-classic-cover) .fs-backdrop {
+    display: none !important;
+  }
+  #fs-lightshow-canvas {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 1 !important;
+    pointer-events: none !important;
+  }
+  #fs-lightshow-canvas:not(.hidden) {
+    opacity: 1 !important;
+  }
+  .ls-env-root {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 2 !important;
+    overflow: hidden !important;
+    pointer-events: none !important;
+    opacity: 0;
+    transition: opacity 0.45s ease;
+  }
+  .ls-env-root.on {
+    opacity: 1 !important;
+  }
+  .ls-env-root canvas {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
+  /* Keep Classic StageLyrics centered cleanly between mobile top/bottom HUDs. */
+  #fullscreen-player .ls-lyrics {
+    z-index: 5 !important;
+  }
+</style>
+<script type="importmap">{ "imports": { "@rainy/lightshow": "/js/lightshow/sdk.js" } }</script>
+</head>
+<body>
+<div id="fullscreen-player" class="active lightshow-on mode-modern">
+  <div id="ls-backdrop" class="fs-backdrop"></div>
+  <canvas id="fs-lightshow-canvas" class="hidden"></canvas>
+</div>
+
+<script type="module">
+import { PlaybackClock } from '/js/lightshow/clock.js';
+import { Score } from '/js/lightshow/score.js';
+import { ScoreSource, LiveSource } from '/js/lightshow/sources.js';
+import { Conductor } from '/js/lightshow/conductor.js';
+import { LyricsTimeline } from '/js/lightshow/lyricsTimeline.js';
+import {
+  ENVIRONMENTS,
+  DEFAULT_ENVIRONMENT,
+  setInstalled,
+  resolveEnvironment,
+} from '/js/lightshow/environments/index.js';
+import { clamp, lerp, hexToHue } from '/js/lightshow/palette.js';
+
+const POLL_MS = 8000;
+const ENV_LOAD_MS = 12000;
+const ENV_FADE_MS = 500;
+const ENV_MAX_ERRORS = 3;
+const QUALITY_SCALE = [1.0, 0.82, 0.62];
+const LOW_SCALE = 0.6;
+const LOW_FRAME_MS = 1000 / 30 - 2;
+const WARMUP_SEC = 2.0; // Ignore initial shader-compile frames in auto-quality EMA
+const PALETTE_KEYS = ['a', 'b', 'c', 'w', 'deep'];
+
+function post(type, data = {}) {
+  try {
+    if (window.RainyStage && typeof window.RainyStage.postMessage === 'function') {
+      window.RainyStage.postMessage(JSON.stringify({ type, ...data }));
+    }
+  } catch (_) {}
+}
+
+window.addEventListener('error', (e) => {
+  post('log', { level: 'error', message: e.message || String(e.error || 'Unknown error') });
+});
+window.addEventListener('unhandledrejection', (e) => {
+  post('log', { level: 'error', message: String(e.reason || 'Unhandled rejection') });
+});
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+class MobileStageHost {
+  constructor() {
+    this.container = document.getElementById('fullscreen-player');
+    this.backdrop = document.getElementById('ls-backdrop');
+    this.canvas = document.getElementById('fs-lightshow-canvas');
+
+    this.virtualAudio = {
+      currentTime: 0,
+      paused: true,
+      ended: false,
+      seeking: false,
+      readyState: 4,
+      playbackRate: 1,
+      duration: 0,
+    };
+
+    this.clock = new PlaybackClock();
+    this.conductor = new Conductor();
+    this.lyrics = new LyricsTimeline();
+    this.live = new LiveSource(null, false);
+
+    this.score = null;
+    this.scoreSrc = null;
+    this.songId = 0;
+    this.track = null;
+    this.status = 'idle';
+    this._loadToken = 0;
+    this._pollTimer = null;
+
+    this.env = null;
+    this.envId = '';
+    this._stage = null;
+    this._envWanted = '';
+    this._envDef = null;
+    this._envToken = 0;
+    this._envErrors = 0;
+    this._envFailed = new Set();
+    this._retired = null;
+    this._retireTimer = null;
+
+    this._ownButtons = new Map();
+    this._nextBtnId = 1;
+
+    this.prefs = {
+      environment: DEFAULT_ENVIRONMENT,
+      lowPower: false,
+      reduceFlashing: false,
+      disableLasers: false,
+      showBgBlur: false,
+      stageLyrics: true,
+      intensity: 'auto',
+      offset: 0,
+    };
+    this.locale = 'en';
+    this.safeArea = { top: 0.12, right: 0, bottom: 0.24, left: 0 };
+    this.paused = false;
+    this.active = true;
+
+    this._raf = null;
+    this._lastTs = 0;
+    this._lastFrameAt = 0;
+    this._quality = 0;
+    this._frameEma = 1 / 60;
+    this._qualityTimer = 0;
+    this._envMountedAt = 0;
+    this._fpsCount = 0;
+    this._fpsAt = 0;
+    this._fps = 60;
+    this._varsAt = 0;
+    this._varsKey = '';
+    this._statusAt = 0;
+    this._envsReady = false;
+  }
+
+  async init() {
+    await this._fetchServerEnvironments();
+    this._startLoop();
+    post('ready', { environments: Object.keys(ENVIRONMENTS) });
+  }
+
+  async _fetchServerEnvironments() {
+    try {
+      const r = await fetch('/api/environments', { credentials: 'same-origin' });
+      if (r.ok) {
+        const body = await r.json();
+        if (body && Array.isArray(body.environments)) {
+          setInstalled(body.environments);
+        }
+      }
+    } catch (_) {}
+    this._envsReady = true;
+  }
+
+  setEnvironments(list) {
+    if (Array.isArray(list)) {
+      setInstalled(list);
+      this._envsReady = true;
+      for (const id of Object.keys(ENVIRONMENTS)) {
+        this._envFailed.delete(id);
+      }
+    }
+  }
+
+  setPrefs(next) {
+    if (!next || typeof next !== 'object') return;
+    if (typeof next.locale === 'string' && next.locale) {
+      this.locale = next.locale;
+    }
+    if (typeof next.accentHex === 'string' && next.accentHex) {
+      try {
+        this.conductor.accentHue = hexToHue(next.accentHex);
+        document.documentElement.style.setProperty('--accent-primary', next.accentHex);
+      } catch (_) {}
+    }
+    if (next.safeArea && typeof next.safeArea === 'object') {
+      this.safeArea = {
+        top: clamp(Number(next.safeArea.top) || 0, 0, 0.5),
+        right: clamp(Number(next.safeArea.right) || 0, 0, 0.5),
+        bottom: clamp(Number(next.safeArea.bottom) || 0, 0, 0.5),
+        left: clamp(Number(next.safeArea.left) || 0, 0, 0.5),
+      };
+    }
+    if (typeof next.environment === 'string' && next.environment) {
+      if (next.environment !== this.prefs.environment) {
+        this._envFailed.delete(next.environment);
+      }
+      this.prefs.environment = next.environment;
+    }
+    if (typeof next.lowPower === 'boolean') {
+      if (!next.lowPower && this.prefs.lowPower) this._frameEma = 1 / 60;
+      this.prefs.lowPower = next.lowPower;
+      this.container.classList.toggle('ls-lowpower', next.lowPower);
+    }
+    if (typeof next.reduceFlashing === 'boolean') this.prefs.reduceFlashing = next.reduceFlashing;
+    if (typeof next.disableLasers === 'boolean') this.prefs.disableLasers = next.disableLasers;
+    if (typeof next.showBgBlur === 'boolean') this.prefs.showBgBlur = next.showBgBlur;
+    if (typeof next.stageLyrics === 'boolean') {
+      const was = this.prefs.stageLyrics;
+      this.prefs.stageLyrics = next.stageLyrics;
+      if (was && !next.stageLyrics) this._tell('dropLyrics');
+    }
+    if (typeof next.intensity === 'string') this.prefs.intensity = next.intensity;
+    if (typeof next.offset === 'number' && isFinite(next.offset)) {
+      this.prefs.offset = clamp(next.offset, -0.5, 0.5);
+    }
+  }
+
+  clickOwnButton(id) {
+    const rec = this._ownButtons.get(String(id));
+    if (!rec || typeof rec.onClick !== 'function') return;
+    try {
+      rec.onClick();
+    } catch (err) {
+      this._environmentFailed(rec.envId, err);
+    }
+  }
+
+  _emitOwnButtons() {
+    const buttons = [];
+    for (const rec of this._ownButtons.values()) {
+      buttons.push({
+        id: rec.id,
+        title: rec.title,
+        pressed: !!rec.pressed,
+        icon: rec.icon,
+      });
+    }
+    post('ownButtons', { buttons });
+  }
+
+  setTrack(track) {
+    const id = track && track.id ? Number(track.id) : 0;
+    const prevId = this.songId;
+    this.track = track || null;
+    if (this.backdrop) {
+      this.backdrop.style.backgroundImage = track && track.cover ? `url("${track.cover.replace(/"/g, '%22')}")` : '';
+    }
+    if (id !== prevId) {
+      this.clock.reset();
+      this.conductor.onTrackChange();
+      this._tell('onTrackChange');
+      this._setScore(null);
+      this.songId = id;
+      if (id) {
+        this._loadScore(id, false);
+        if (this.prefs.stageLyrics) this.lyrics.load(id);
+      } else {
+        this.lyrics.clear();
+      }
+    }
+    this._tell('setTrack', this.track);
+  }
+
+  syncPlayback({ t, playing, duration, speed, seek }) {
+    if (typeof t === 'number' && isFinite(t)) this.virtualAudio.currentTime = t;
+    if (typeof playing === 'boolean') this.virtualAudio.paused = !playing;
+    if (typeof duration === 'number' && isFinite(duration)) this.virtualAudio.duration = duration;
+    if (typeof speed === 'number' && isFinite(speed) && speed > 0) this.virtualAudio.playbackRate = speed;
+    if (seek) this.clock.reset();
+  }
+
+  setPaused(paused) {
+    this.paused = !!paused;
+    if (this.paused) {
+      if (this._raf) cancelAnimationFrame(this._raf);
+      this._raf = null;
+    } else if (this.active) {
+      this._lastTs = 0;
+      this.clock.reset();
+      this._startLoop();
+    }
+  }
+
+  dispose() {
+    this.active = false;
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this._raf = null;
+    this._clearPoll();
+    this._dropEnvironment();
+  }
+
+  async _loadScore(songId, force) {
+    if (!songId) return;
+    this._clearPoll();
+    const token = ++this._loadToken;
+    if (!this.score) this.status = 'loading';
+    try {
+      const r = await fetch(`/api/music/song/${songId}/lightshow`, { credentials: 'same-origin' });
+      if (token !== this._loadToken) return;
+      if (r.ok) {
+        const body = await r.json();
+        if (token !== this._loadToken) return;
+        const score = body && body.success ? Score.from(body.lightshow) : null;
+        if (score) {
+          this._setScore(score);
+          this.status = 'synced';
+          this._emitStatus(true);
+          return;
+        }
+        this._setScore(null);
+        const pending = !!(body && body.pending);
+        this.status = pending ? 'analysing' : 'live';
+        this._emitStatus(true);
+        if (pending) {
+          this._pollTimer = setTimeout(() => {
+            this._pollTimer = null;
+            if (!this.active || token !== this._loadToken || this.songId !== songId) return;
+            this._loadScore(songId, true);
+          }, POLL_MS);
+        }
+        return;
+      }
+      this.status = 'live';
+      this._emitStatus(true);
+    } catch (_) {
+      if (token === this._loadToken) {
+        this.status = 'live';
+        this._emitStatus(true);
+      }
+    }
+  }
+
+  _clearPoll() {
+    if (this._pollTimer) clearTimeout(this._pollTimer);
+    this._pollTimer = null;
+  }
+
+  _setScore(score) {
+    if (score === this.score) return;
+    this.score = score;
+    this.scoreSrc = score ? new ScoreSource(score) : null;
+    if (score) this.conductor.reset();
+    this._tell('setScore', score);
+  }
+
+  _tell(method, ...args) {
+    const env = this.env;
+    if (!env || typeof env[method] !== 'function') return undefined;
+    try {
+      return env[method](...args);
+    } catch (e) {
+      this._environmentFailed(this.envId, e);
+      return undefined;
+    }
+  }
+
+  _createStage(def) {
+    const root = document.createElement('div');
+    root.className = 'ls-env-root';
+    root.dataset.env = def.id;
+    root.setAttribute('aria-hidden', 'true');
+    this.canvas.after(root);
+
+    const links = [];
+    const buttonIds = new Set();
+    let gone = false;
+    const base = def.baseUrl || '';
+
+    const loadStyles = () => Promise.all((def.styles || []).map((href) => new Promise((resolve) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      link.dataset.lsEnv = def.id;
+      const timer = setTimeout(resolve, 3000);
+      const done = () => { clearTimeout(timer); resolve(); };
+      link.addEventListener('load', done, { once: true });
+      link.addEventListener('error', done, { once: true });
+      links.push(link);
+      document.head.appendChild(link);
+    })));
+
+    const addButton = ({ icon = '', title = '', onClick, pressed } = {}) => {
+      const id = String(this._nextBtnId++);
+      const dummyEl = document.createElement('button');
+      const rec = {
+        id,
+        envId: def.id,
+        title: String(title || ''),
+        icon: String(icon || ''),
+        pressed: !!pressed,
+        onClick,
+      };
+      const handle = {
+        el: dummyEl,
+        setPressed: (on) => {
+          rec.pressed = !!on;
+          if (!gone) this._emitOwnButtons();
+        },
+        remove: () => {
+          if (this._ownButtons.delete(id)) {
+            buttonIds.delete(id);
+            this._emitOwnButtons();
+          }
+        },
+      };
+      if (!gone) {
+        this._ownButtons.set(id, rec);
+        buttonIds.add(id);
+        this._emitOwnButtons();
+      }
+      return handle;
+    };
+
+    const ctx = {
+      api: 1,
+      id: def.id,
+      manifest: def.manifest || { id: def.id, name: def.name },
+      root,
+      lyrics: this.lyrics,
+      locale: this.locale,
+      asset: (path) => base + String(path || '').replace(/^\/+/, ''),
+      ui: {
+        safeArea: () => this.safeArea,
+        addButton,
+        toast: (message) => post('toast', { message: String(message || '') }),
+        fontFamily: getComputedStyle(this.container).fontFamily || 'sans-serif',
+      },
+      fail: (err) => this._environmentFailed(def.id, err instanceof Error ? err : new Error(String(err))),
+    };
+    if (def.builtin) {
+      ctx.internal = { container: this.container, canvas: this.canvas, backdrop: this.backdrop };
+    }
+
+    return {
+      def,
+      root,
+      ctx,
+      loadStyles,
+      enter: () => {
+        this.container.classList.add(`ls-env-${def.id}`);
+        this.container.classList.toggle('ls-immersive', def.layout === 'immersive');
+        this.container.classList.toggle('ls-classic-cover', !!def.builtin);
+        void root.offsetWidth;
+        root.classList.add('on');
+      },
+      leave: () => {
+        this.container.classList.remove(`ls-env-${def.id}`, 'ls-immersive', 'ls-classic-cover');
+        root.classList.remove('on');
+      },
+      dispose: () => {
+        if (gone) return;
+        gone = true;
+        this.container.classList.remove(`ls-env-${def.id}`, 'ls-immersive', 'ls-classic-cover');
+        for (const id of [...buttonIds]) this._ownButtons.delete(id);
+        buttonIds.clear();
+        this._emitOwnButtons();
+        for (const l of links) l.remove();
+        root.remove();
+      },
+    };
+  }
+
+  async _useEnvironment(wanted) {
+    const id = resolveEnvironment(wanted, this._envFailed);
+    const def = ENVIRONMENTS[id];
+    if (!def) return;
+    if (id === this._envWanted && def === this._envDef) return;
+    this._envWanted = id;
+    this._envDef = def;
+    const token = ++this._envToken;
+    if (this.env && this.envId === id && this._stage && this._stage.def === def) return;
+    this._flushRetired();
+
+    let env = null, stage = null;
+    const giveUp = () => {
+      if (env) { try { env.unmount(); } catch (_) {} }
+      if (stage) stage.dispose();
+    };
+    try {
+      post('envLoading', { id, name: def.name });
+      const Env = await withTimeout(def.load(), ENV_LOAD_MS, 'loading');
+      if (token !== this._envToken) return;
+      if (typeof Env !== 'function') throw new Error('Package does not export an environment class');
+      stage = this._createStage(def);
+      await stage.loadStyles();
+      env = new Env();
+      await withTimeout(Promise.resolve(env.mount(stage.ctx)), ENV_LOAD_MS, 'mounting');
+      if (token !== this._envToken) {
+        giveUp();
+        return;
+      }
+    } catch (e) {
+      giveUp();
+      if (token === this._envToken) this._environmentFailed(id, e);
+      return;
+    }
+
+    const old = this.env ? { env: this.env, stage: this._stage } : null;
+    this.env = env;
+    this.envId = id;
+    this._stage = stage;
+    this._envErrors = 0;
+    this._quality = 0;
+    this._frameEma = 1 / 60;
+    this._qualityTimer = 0;
+    this._envMountedAt = performance.now() / 1000;
+    this.container.dataset.lsEnv = id;
+    if (old) this._retire(old);
+    stage.enter();
+    this._tell('setTrack', this.track);
+    this._tell('setScore', this.score);
+    post('envLoaded', { id, name: def.name, layout: def.layout || 'stage' });
+  }
+
+  _environmentFailed(id, err) {
+    if (this._envFailed.has(id)) return;
+    this._envFailed.add(id);
+    const message = err && err.message ? err.message : String(err || 'Unknown error');
+    post('envError', { id, message });
+    if (this.env && this.envId !== id) {
+      this._envWanted = this.envId;
+      this._envDef = this._stage.def;
+      return;
+    }
+    if (this.env) this._unmount({ env: this.env, stage: this._stage });
+    this.env = null;
+    this.envId = '';
+    this._stage = null;
+    this._envWanted = '';
+    this._envDef = null;
+    if (id !== DEFAULT_ENVIRONMENT && this.active) {
+      this._useEnvironment(DEFAULT_ENVIRONMENT);
+    }
+  }
+
+  _unmount({ env, stage }) {
+    try { env.unmount(); } catch (_) {}
+    if (stage) stage.dispose();
+  }
+
+  _retire(old) {
+    try { if (typeof old.env.leave === 'function') old.env.leave(); } catch (_) {}
+    if (old.stage) old.stage.leave();
+    this._retired = old;
+    this._retireTimer = setTimeout(() => this._flushRetired(), ENV_FADE_MS);
+  }
+
+  _flushRetired() {
+    clearTimeout(this._retireTimer);
+    this._retireTimer = null;
+    const old = this._retired;
+    this._retired = null;
+    if (old) this._unmount(old);
+  }
+
+  _dropEnvironment() {
+    this._envToken++;
+    this._envWanted = '';
+    this._envDef = null;
+    this._flushRetired();
+    const old = this.env ? { env: this.env, stage: this._stage } : null;
+    this.env = null;
+    this.envId = '';
+    this._stage = null;
+    if (old) this._unmount(old);
+  }
+
+  _startLoop() {
+    if (this._raf || !this.active || this.paused) return;
+    const loop = (ts) => {
+      this._raf = null;
+      if (!this.active || this.paused) return;
+      if (!this.prefs.lowPower || ts - this._lastFrameAt >= LOW_FRAME_MS) {
+        this._lastFrameAt = ts;
+        this._frame(ts);
+      }
+      if (this.active && !this.paused) this._raf = requestAnimationFrame(loop);
+    };
+    this._raf = requestAnimationFrame(loop);
+  }
+
+  _resize(dt, lowPower, now) {
+    if (lowPower) {
+      this._tell('resize', window.innerWidth, window.innerHeight, { tier: 2, lowPower: true, scale: LOW_SCALE });
+      return;
+    }
+    if (now - this._envMountedAt >= WARMUP_SEC) {
+      this._frameEma = lerp(this._frameEma, dt, 0.05);
+      this._qualityTimer += dt;
+      if (this._frameEma > 1 / 38 && this._qualityTimer > 2.0 && this._quality < 2) {
+        this._quality++;
+        this._qualityTimer = 0;
+      } else if (this._frameEma < 1 / 55 && this._qualityTimer > 6 && this._quality > 0) {
+        this._quality--;
+        this._qualityTimer = 0;
+      } else if (this._frameEma >= 1 / 55 && this._frameEma <= 1 / 38) {
+        this._qualityTimer = 0;
+      }
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    this._tell('resize', window.innerWidth, window.innerHeight, {
+      tier: this._quality,
+      lowPower: false,
+      scale: dpr * QUALITY_SCALE[this._quality],
+    });
+  }
+
+  _scoreActive() {
+    if (!this.scoreSrc) return false;
+    const d = this.virtualAudio.duration;
+    return !(d && isFinite(d) && this.score.duration && Math.abs(d - this.score.duration) > 3);
+  }
+
+  _frame(ts) {
+    const now = ts / 1000;
+    if (!this._lastTs) this._lastTs = now;
+    const dt = clamp(now - this._lastTs, 0.001, 0.1);
+    this._lastTs = now;
+
+    this._fpsCount++;
+    if (!this._fpsAt) this._fpsAt = now;
+    if (now - this._fpsAt >= 1.0) {
+      this._fps = Math.round(this._fpsCount / (now - this._fpsAt));
+      this._fpsCount = 0;
+      this._fpsAt = now;
+      this._emitStatus(false);
+    }
+
+    if (!this._envsReady) return;
+    const wantedEnv = resolveEnvironment(this.prefs.environment, this._envFailed);
+    if (wantedEnv !== this._envWanted || ENVIRONMENTS[wantedEnv] !== this._envDef) {
+      this._useEnvironment(wantedEnv);
+    }
+    if (!this.env) return;
+
+    this._resize(dt, this.prefs.lowPower, now);
+    const env = this.env;
+    if (!env) return;
+
+    const tPrev = this.clock.t;
+    const t = this.clock.update(this.virtualAudio, now, this.prefs.offset);
+    const running = this.clock.running;
+    let F;
+    if (this._scoreActive()) {
+      F = this.scoreSrc.frame(t, tPrev, this.clock.jumped);
+    } else {
+      F = this.live.frame(now, dt, running);
+      if (running) {
+        const b = 0.25 + 0.18 * Math.sin(t * 2.1);
+        const m = 0.28 + 0.16 * Math.sin(t * 3.3 + 1.1);
+        const h = 0.18 + 0.14 * Math.sin(t * 5.0 + 2.4);
+        F.bands.sub = b;
+        F.bands.bass = b * 0.9;
+        F.bands.mid = m;
+        F.bands.high = h;
+        F.bands.air = h * 0.7;
+        F.bands.rms = 0.35 + 0.12 * Math.sin(t * 1.7);
+        F.bands.harm = 0.45;
+      }
+    }
+    F.jumped = this.clock.jumped;
+    F.running = running;
+
+    const S = this.conductor.update(F, this.prefs, t, now, dt);
+    const wantLyrics = this.prefs.stageLyrics;
+    if (wantLyrics && this.songId && this.lyrics.songId !== this.songId) {
+      this.lyrics.load(this.songId);
+    }
+    S.songId = this.songId;
+    S.lyrics = this.lyrics;
+    S.lyricsOn = !!(wantLyrics && this.lyrics.ready && this.lyrics.songId === this.songId);
+
+    this._syncPalette(S, now);
+
+    try {
+      env.update(S);
+      this.conductor.settle(dt);
+      env.render(S);
+      this._envErrors = 0;
+    } catch (e) {
+      if (this.envId !== DEFAULT_ENVIRONMENT && ++this._envErrors >= ENV_MAX_ERRORS) {
+        this._environmentFailed(this.envId, e);
+      }
+    }
+  }
+
+  _syncPalette(S, now) {
+    if (now - this._varsAt < 0.2) return;
+    this._varsAt = now;
+    const rgb = {};
+    const parts = [];
+    for (const k of PALETTE_KEYS) {
+      const c = S.palette[k].map((v) => Math.round(clamp(v, 0, 255)));
+      rgb[k] = c;
+      parts.push(c.join(' '));
+    }
+    const key = parts.join('|');
+    if (key === this._varsKey) return;
+    this._varsKey = key;
+    PALETTE_KEYS.forEach((k, i) => this.container.style.setProperty(`--ls-${k}`, parts[i]));
+    post('palette', rgb);
+  }
+
+  _emitStatus(force) {
+    const now = performance.now() / 1000;
+    if (!force && now - this._statusAt < 1.0) return;
+    this._statusAt = now;
+    post('status', {
+      status: this.status,
+      envId: this.envId,
+      bpm: this.score ? Math.round(this.score.tempo) : null,
+      genre: this.score && this.score.profile ? this.score.profile.genre : null,
+      tier: this.prefs.lowPower ? 2 : this._quality,
+      fps: this._fps,
+      lowPower: this.prefs.lowPower,
+    });
+  }
+}
+
+const host = new MobileStageHost();
+window.__rainyStage = host;
+host.init();
+</script>
+</body>
+</html>
