@@ -89,7 +89,8 @@ def _overview(user_id, selected=None):
     clause, params = _sel_clause(selected)
     row = Database.execute_query(
         f"""
-        SELECT COUNT(*) AS total_plays, COUNT(DISTINCT song_id) AS unique_songs,
+        SELECT COUNT(*) AS total_plays,
+               COUNT(DISTINCT COALESCE(CAST(song_id AS CHAR), external_id, song_title)) AS unique_songs,
                COALESCE(SUM(duration), 0) AS total_seconds,
                COUNT(DISTINCT DATE(played_at)) AS active_days,
                MIN(played_at) AS first_listen
@@ -137,10 +138,13 @@ def _top_artists(user_id, limit, selected=None):
     clause, params = _sel_clause(selected, 'ph.played_at')
     rows = Database.execute_query(
         f"""
-        SELECT s.artist, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        SELECT COALESCE(s.artist, ph.song_artist) AS artist, COUNT(*) AS play_count
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{clause}
-        GROUP BY s.id, s.artist
+          AND COALESCE(s.artist, ph.song_artist) IS NOT NULL
+          AND COALESCE(s.artist, ph.song_artist) != ''
+        GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title, CAST(ph.id AS CHAR)),
+                 COALESCE(s.artist, ph.song_artist)
         """, (user_id, *params), fetch_all=True) or []
     # Split collaboration credits so each artist gets their plays.
     return [{'name': a['artist'], 'play_count': a['play_count'], 'song_count': a['song_count']}
@@ -151,16 +155,28 @@ def _top_songs(user_id, limit, selected=None):
     clause, params = _sel_clause(selected, 'ph.played_at')
     rows = Database.execute_query(
         f"""
-        SELECT s.id, s.title, s.artist, s.album, s.cover_path, s.duration,
+        SELECT MAX(s.id) AS id,
+               MAX(ph.external_id) AS videoId,
+               COALESCE(s.title, ph.song_title) AS title,
+               COALESCE(s.artist, ph.song_artist) AS artist,
+               MAX(COALESCE(s.album, ph.song_album)) AS album,
+               MAX(s.cover_path) AS cover_path,
+               MAX(COALESCE(s.duration, 0)) AS duration,
                COUNT(*) AS play_count, COALESCE(SUM(ph.duration), 0) AS seconds
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{clause}
-        GROUP BY s.id, s.title, s.artist, s.album, s.cover_path, s.duration
+          AND COALESCE(s.title, ph.song_title) IS NOT NULL
+          AND COALESCE(s.title, ph.song_title) != ''
+        GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title),
+                 COALESCE(s.title, ph.song_title),
+                 COALESCE(s.artist, ph.song_artist)
         ORDER BY play_count DESC, seconds DESC LIMIT %s
         """, (user_id, *params, limit), fetch_all=True) or []
     for r in rows:
         r['play_count'] = int(r['play_count'])
         r['seconds'] = int(r['seconds'] or 0)
+        if r.get('id') is not None or not r.get('videoId'):
+            r.pop('videoId', None)
     return rows
 
 
@@ -168,11 +184,13 @@ def _top_genres(user_id, limit, selected=None):
     clause, params = _sel_clause(selected, 'ph.played_at')
     rows = Database.execute_query(
         f"""
-        SELECT s.genre AS name, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        SELECT COALESCE(NULLIF(s.genre, ''), ph.song_genre) AS name, COUNT(*) AS play_count
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{clause}
-          AND s.genre IS NOT NULL AND s.genre != ''
-        GROUP BY s.genre ORDER BY play_count DESC, s.genre ASC LIMIT %s
+          AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) IS NOT NULL
+          AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) != ''
+        GROUP BY COALESCE(NULLIF(s.genre, ''), ph.song_genre)
+        ORDER BY play_count DESC, name ASC LIMIT %s
         """, (user_id, *params, limit), fetch_all=True) or []
     for r in rows:
         r['play_count'] = int(r['play_count'])
@@ -183,12 +201,15 @@ def _top_albums(user_id, limit, selected=None):
     clause, params = _sel_clause(selected, 'ph.played_at')
     rows = Database.execute_query(
         f"""
-        SELECT s.album AS name, MIN(s.artist) AS secondary,
+        SELECT COALESCE(NULLIF(s.album, ''), ph.song_album) AS name,
+               MIN(COALESCE(s.artist, ph.song_artist)) AS secondary,
                MAX(s.cover_path) AS cover_path, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{clause}
-          AND s.album IS NOT NULL AND s.album != ''
-        GROUP BY s.album ORDER BY play_count DESC, s.album ASC LIMIT %s
+          AND COALESCE(NULLIF(s.album, ''), ph.song_album) IS NOT NULL
+          AND COALESCE(NULLIF(s.album, ''), ph.song_album) != ''
+        GROUP BY COALESCE(NULLIF(s.album, ''), ph.song_album)
+        ORDER BY play_count DESC, name ASC LIMIT %s
         """, (user_id, *params, limit), fetch_all=True) or []
     for r in rows:
         r['play_count'] = int(r['play_count'])
@@ -198,13 +219,18 @@ def _top_albums(user_id, limit, selected=None):
 def _on_this_day(user_id, today):
     rows = Database.execute_query(
         """
-        SELECT YEAR(ph.played_at) AS yr, s.title, s.artist, s.cover_path,
+        SELECT YEAR(ph.played_at) AS yr,
+               COALESCE(s.title, ph.song_title) AS title,
+               COALESCE(s.artist, ph.song_artist) AS artist,
+               MAX(s.cover_path) AS cover_path,
                COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1
+          AND COALESCE(s.title, ph.song_title) IS NOT NULL
           AND MONTH(ph.played_at) = %s AND DAY(ph.played_at) = %s
           AND YEAR(ph.played_at) < %s
-        GROUP BY yr, s.id, s.title, s.artist, s.cover_path
+        GROUP BY yr, COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title),
+                 COALESCE(s.title, ph.song_title), COALESCE(s.artist, ph.song_artist)
         ORDER BY yr DESC, play_count DESC
         LIMIT 40
         """, (user_id, today.month, today.day, today.year), fetch_all=True) or []
@@ -277,7 +303,8 @@ def build_wrapped(user_id, year):
     """A shareable year-in-review card."""
     row = Database.execute_query(
         """
-        SELECT COUNT(*) AS total_plays, COUNT(DISTINCT song_id) AS unique_songs,
+        SELECT COUNT(*) AS total_plays,
+               COUNT(DISTINCT COALESCE(CAST(song_id AS CHAR), external_id, song_title)) AS unique_songs,
                COALESCE(SUM(duration), 0) AS total_seconds,
                COUNT(DISTINCT DATE(played_at)) AS active_days,
                MIN(played_at) AS first_listen
@@ -289,24 +316,32 @@ def build_wrapped(user_id, year):
         return Database.execute_query(sql, (user_id, year), fetch_one=True)
 
     artist_rows = Database.execute_query(
-        """SELECT s.artist, COUNT(*) AS play_count
-           FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        """SELECT COALESCE(s.artist, ph.song_artist) AS artist, COUNT(*) AS play_count
+           FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
            WHERE ph.user_id=%s AND ph.counted=1 AND YEAR(ph.played_at)=%s
-           GROUP BY s.id, s.artist""", (user_id, year), fetch_all=True) or []
+             AND COALESCE(s.artist, ph.song_artist) IS NOT NULL
+             AND COALESCE(s.artist, ph.song_artist) != ''
+           GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title, CAST(ph.id AS CHAR)),
+                    COALESCE(s.artist, ph.song_artist)""", (user_id, year), fetch_all=True) or []
     top_artist = aggregate_top_artists(artist_rows, 1)
     top_song = _top(
-        """SELECT s.title AS name, s.artist AS secondary, s.cover_path AS cover_path,
+        """SELECT COALESCE(s.title, ph.song_title) AS name,
+                  COALESCE(s.artist, ph.song_artist) AS secondary,
+                  MAX(s.cover_path) AS cover_path,
                   COUNT(*) AS plays
-           FROM play_history ph JOIN songs s ON ph.song_id = s.id
+           FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
            WHERE ph.user_id=%s AND ph.counted=1 AND YEAR(ph.played_at)=%s
-           GROUP BY s.id, s.title, s.artist, s.cover_path
-           ORDER BY plays DESC, s.title ASC LIMIT 1""")
+             AND COALESCE(s.title, ph.song_title) IS NOT NULL
+           GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title),
+                    COALESCE(s.title, ph.song_title), COALESCE(s.artist, ph.song_artist)
+           ORDER BY plays DESC, name ASC LIMIT 1""")
     top_genre = _top(
-        """SELECT s.genre AS name, COUNT(*) AS plays
-           FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        """SELECT COALESCE(NULLIF(s.genre, ''), ph.song_genre) AS name, COUNT(*) AS plays
+           FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
            WHERE ph.user_id=%s AND ph.counted=1 AND YEAR(ph.played_at)=%s
-             AND s.genre IS NOT NULL AND s.genre != ''
-           GROUP BY s.genre ORDER BY plays DESC, s.genre ASC LIMIT 1""")
+             AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) IS NOT NULL
+             AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) != ''
+           GROUP BY COALESCE(NULLIF(s.genre, ''), ph.song_genre) ORDER BY plays DESC, name ASC LIMIT 1""")
     biggest_month = _top(
         """SELECT MONTH(played_at) AS m, COALESCE(SUM(duration),0) AS secs
            FROM play_history WHERE user_id=%s AND counted=1 AND YEAR(played_at)=%s
@@ -335,7 +370,7 @@ def build_day(user_id, day):
     totals = Database.execute_query(
         """
         SELECT COALESCE(SUM(duration), 0) AS secs, COUNT(*) AS plays,
-               COUNT(DISTINCT song_id) AS uniq
+               COUNT(DISTINCT COALESCE(CAST(song_id AS CHAR), external_id, song_title)) AS uniq
         FROM play_history
         WHERE user_id = %s AND counted = 1 AND DATE(played_at) = %s
         """, (user_id, iso), fetch_one=True) or {}
@@ -354,22 +389,32 @@ def build_day(user_id, day):
 
     top_songs = Database.execute_query(
         """
-        SELECT s.id, s.title, s.artist, s.cover_path, COUNT(*) AS play_count,
+        SELECT MAX(s.id) AS id,
+               MAX(ph.external_id) AS videoId,
+               COALESCE(s.title, ph.song_title) AS title,
+               COALESCE(s.artist, ph.song_artist) AS artist,
+               MAX(s.cover_path) AS cover_path, COUNT(*) AS play_count,
                COALESCE(SUM(ph.duration), 0) AS seconds
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1 AND DATE(ph.played_at) = %s
-        GROUP BY s.id, s.title, s.artist, s.cover_path
+          AND COALESCE(s.title, ph.song_title) IS NOT NULL
+        GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title),
+                 COALESCE(s.title, ph.song_title), COALESCE(s.artist, ph.song_artist)
         ORDER BY play_count DESC, seconds DESC LIMIT 10
         """, (user_id, iso), fetch_all=True) or []
     for r in top_songs:
         r['play_count'] = int(r['play_count'])
         r['seconds'] = int(r['seconds'] or 0)
+        if r.get('id') is not None or not r.get('videoId'):
+            r.pop('videoId', None)
 
     listens = Database.execute_query(
         """
-        SELECT s.title, s.artist, s.cover_path, UNIX_TIMESTAMP(ph.played_at) AS epoch,
+        SELECT COALESCE(s.title, ph.song_title, 'Unknown Title') AS title,
+               COALESCE(s.artist, ph.song_artist, 'Unknown Artist') AS artist,
+               s.cover_path, UNIX_TIMESTAMP(ph.played_at) AS epoch,
                ph.duration
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1 AND DATE(ph.played_at) = %s
         ORDER BY ph.played_at ASC LIMIT 200
         """, (user_id, iso), fetch_all=True) or []

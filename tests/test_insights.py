@@ -95,7 +95,8 @@ def test_insights_top_artists_split_collab_credits(monkeypatch):
         {'name': 'B', 'play_count': 9, 'song_count': 2},
         {'name': 'A', 'play_count': 5, 'song_count': 1},
     ]
-    assert 'GROUP BY s.id, s.artist' in fake.calls[0][0]
+    assert 'LEFT JOIN songs s ON ph.song_id = s.id' in fake.calls[0][0]
+    assert 'COALESCE(s.artist, ph.song_artist)' in fake.calls[0][0]
 
 
 def test_insights_top_artists_respect_day_selection(monkeypatch):
@@ -130,4 +131,4 @@ def test_insights_top_albums_group_by_album_with_cover(monkeypatch):
     monkeypatch.setattr(insights, 'Database', fake)
     res = insights._top_albums(1, 10)
     assert res == [{'name': 'OST', 'secondary': 'Artist A', 'cover_path': 'ost.jpg', 'play_count': 5}]
-    assert 'GROUP BY s.album ORDER BY' in fake.calls[0][0]
+    assert "GROUP BY COALESCE(NULLIF(s.album, ''), ph.song_album)" in fake.calls[0][0]

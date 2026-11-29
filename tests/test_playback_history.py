@@ -76,11 +76,28 @@ def test_record_play_is_an_upsert_on_play_id(db):
     PlaybackHistoryModel.record_play(1, 5, duration=42, play_id='p1', counted=False, client='web')
     query, params = db.calls[0]
     assert 'ON DUPLICATE KEY UPDATE' in query
+    assert 'song_id = COALESCE(song_id, VALUES(song_id))' in query
     assert 'GREATEST(duration, VALUES(duration))' in query
     assert 'GREATEST(counted, VALUES(counted))' in query
     assert 'FROM_UNIXTIME' in query
-    user, song, position, duration, _epoch, play_id, counted, client = params
+    (user, song, position, duration, _epoch, play_id, counted, client,
+     external_id, song_title, song_artist, song_album, song_genre) = params
     assert (user, song, duration, play_id, counted, client) == (1, 5, 42, 'p1', 0, 'web')
+    assert (external_id, song_title, song_artist, song_album, song_genre) == (None, None, None, None, None)
+
+
+def test_normalize_accepts_external_preview_without_song_id():
+    p = PlaybackHistoryModel.normalize_play({
+        'song_id': -1001, 'external_id': 'yt_abc123', 'duration': 45,
+        'play_id': 'm-1', 'counted': True,
+        'title': 'Preview Song', 'artist': 'Radio Artist', 'album': 'EP', 'genre': 'Indie',
+    })
+    assert p['song_id'] is None
+    assert p['external_id'] == 'yt_abc123'
+    assert p['song_title'] == 'Preview Song'
+    assert p['song_artist'] == 'Radio Artist'
+    assert p['song_album'] == 'EP'
+    assert p['song_genre'] == 'Indie'
 
 
 def test_record_play_backdates_offline_plays(db):
@@ -164,8 +181,10 @@ def test_top_artists_credit_every_artist_on_a_collab(db):
     assert artists[2] == {'artist': 'Ethan Nestor', 'play_count': 38, 'song_count': 1}
     query = db.calls[0][0]
     assert 'counted = 1' in query
-    # Per-song rows: a SQL LIMIT before splitting credits would drop plays.
-    assert 'GROUP BY s.id, s.artist' in query
+    # Per-song rows (including deleted/external snapshots): a SQL LIMIT before
+    # splitting credits would drop plays.
+    assert 'LEFT JOIN songs s ON ph.song_id = s.id' in query
+    assert 'COALESCE(s.artist, ph.song_artist)' in query
     assert 'LIMIT' not in query
 
 
@@ -240,6 +259,102 @@ def test_artists_route_clamps_limit(client, db):
     assert len(r.get_json()['artists']) == 1
     db.results = [[]]
     assert client.get('/api/playback/history/artists?limit=99999999').status_code == 200
+
+
+def test_route_records_external_preview_play(client, db):
+    r = client.post('/api/playback/history', json={
+        'external_id': 'vid99', 'duration': 60, 'play_id': 'ext1', 'counted': True,
+        'title': 'Radio Hit', 'artist': 'Discovery', 'client': 'mobile'})
+    assert r.status_code == 200
+    assert db.calls[0][1][1] is None
+    assert db.calls[0][1][8] == 'vid99'
+    assert db.calls[0][1][9] == 'Radio Hit'
+
+
+def test_sqlite_play_history_survives_transient_radio_cleanup(tmp_path, monkeypatch):
+    """End-to-end SQLite check: migrating an old CASCADE table to SET NULL
+    preserves listening time & metadata when a transient radio song is deleted,
+    and external preview listens seamlessly upgrade to library songs."""
+    from config import Config
+    from models import database as db_mod
+    from models import playback_history as ph_mod
+    from utils import insights, ytradio
+
+    db_path = str(tmp_path / 'rainy.db')
+    monkeypatch.setattr(Config, 'DB_BACKEND', 'sqlite')
+    monkeypatch.setattr(Config, 'SQLITE_PATH', db_path)
+    monkeypatch.setattr(db_mod.Database, '_sqlite_ready', False)
+
+    # 1. Start with a legacy play_history table (song_id NOT NULL + ON DELETE CASCADE)
+    db_mod.Database.init_db()
+    conn = db_mod.Database.get_connection()
+    cur = conn.cursor()
+    cur.execute("PRAGMA foreign_keys = OFF")
+    cur.execute("DROP TABLE play_history")
+    cur.execute("""
+        CREATE TABLE play_history (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            song_id INT NOT NULL,
+            position INT DEFAULT 0,
+            duration INT DEFAULT 0,
+            played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            play_id VARCHAR(64) NULL,
+            counted TINYINT(1) NOT NULL DEFAULT 1,
+            client VARCHAR(16) NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+        )
+    """)
+    cur.execute("INSERT INTO users (username, email, password_hash) VALUES ('u', 'u@e', 'x')")
+    uid = cur.lastrowid
+    cur.execute(
+        "INSERT INTO songs (file_path, title, artist, album, genre, duration, transient, youtube_id) "
+        "VALUES ('radio/t.mp3', 'Transient Hit', 'Radio Band', 'Single', 'Rock', 200, 1, 'yt_t1')"
+    )
+    sid = cur.lastrowid
+    cur.execute(
+        "INSERT INTO play_history (user_id, song_id, duration, play_id, counted, client) "
+        "VALUES (%s, %s, 180, 'old-play', 1, 'mobile')", (uid, sid)
+    )
+    conn.commit()
+    cur.execute("PRAGMA foreign_keys = ON")
+    conn.close()
+
+    # 2. Running init_db migrates the legacy table without losing existing rows
+    db_mod.Database.init_db()
+
+    # 3. Record a preview-only play, then upgrade it to the downloaded song
+    ph_mod.PlaybackHistoryModel.record_play(
+        uid, None, duration=40, play_id='prev-1', counted=True, client='mobile',
+        external_id='yt_t1', title='Transient Hit', artist='Radio Band',
+    )
+    ph_mod.PlaybackHistoryModel.record_play(
+        uid, sid, duration=120, play_id='prev-1', counted=True, client='mobile',
+        external_id='yt_t1',
+    )
+
+    # 4. Delete the transient song (simulating 24h radio cleanup)
+    ytradio._delete_transient({
+        'id': sid, 'file_path': '', 'cover_path': None,
+        'title': 'Transient Hit', 'artist': 'Radio Band',
+        'album': 'Single', 'genre': 'Rock', 'youtube_id': 'yt_t1',
+    }, str(tmp_path))
+
+    # 5. Listening time & artist credit survive! (180 + 120 = 300s)
+    stats = ph_mod.PlaybackHistoryModel.get_listening_stats(uid)
+    assert stats['total_plays'] == 2
+    assert stats['total_seconds'] == 300
+
+    ins = insights.build_insights(uid)
+    assert ins['overview']['total_seconds'] == 300
+    assert ins['top_artists'][0]['name'] == 'Radio Band'
+    assert ins['top_artists'][0]['play_count'] == 2
+    assert ins['top_songs'][0]['title'] == 'Transient Hit'
+    assert ins['top_songs'][0]['videoId'] == 'yt_t1'
+
+    # Recently Played only returns playable library songs (none left)
+    assert ph_mod.PlaybackHistoryModel.get_recently_played(uid) == []
 
 
 def test_genres_route_clamps_limit(client, db):

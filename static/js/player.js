@@ -679,11 +679,14 @@ export class AudioPlayer {
         // Push to Media Session API (lock screen / OS media controls)
         if (this.mediaSession) this.mediaSession.updateMetadata(song);
 
-        // Track real listening time for this song (library only — preview
-        // tracks don't write play history). This is also called to merely
-        // refresh the UI for the same song (metadata edit, leaving controller
-        // mode), which must NOT start a second listen.
-        if (!song.videoId && this._listenTracker.songId !== song.id) {
+        // Track real listening time for this song (library songs AND external
+        // radio/mix preview tracks). This is also called to merely refresh the
+        // UI for the same song (metadata edit, leaving controller mode), which
+        // must NOT start a second listen.
+        const sameListen = song.id != null
+            ? this._listenTracker.songId === Number(song.id)
+            : (!!song.videoId && this._listenTracker.externalId === song.videoId);
+        if ((song.id != null || song.videoId) && !sameListen) {
             this._startListenTracking(song);
         }
 
@@ -1333,6 +1336,9 @@ export class AudioPlayer {
         delete entry.cover_url;
         Object.assign(entry, song, { radio: true });
         if (!isCurrent) return;
+        // Keep the running preview listen (same play_id + accumulated seconds)
+        // and link it to the newly downloaded song id before updateNowPlaying.
+        this._listenTracker.adoptSong(entry);
         this.updateNowPlaying(entry);
         if (this.lyricsActive) this.loadLyrics(entry.id);
         if (stuck) this._recoverCurrentFromLocal(resumeAt);
@@ -1721,6 +1727,7 @@ export class AudioPlayer {
         // `pause` right before `ended`, and the crossfade is handling the
         // transition. audio.ended is true in that case.
         if (this._crossfading && !this.audio.ended) this._cancelCrossfade();
+        this._listenTracker.checkpoint();
         this._listenTracker.sync(this.audio.currentTime || 0);
         this.iconPlay.classList.remove('hidden');
         this.iconPause.classList.add('hidden');

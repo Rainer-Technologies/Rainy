@@ -505,7 +505,7 @@ def _library_rows(user_id):
 def _play_counts(user_id):
     rows = Database.execute_query(
         "SELECT song_id, COUNT(*) AS c FROM play_history "
-        "WHERE user_id = %s AND counted = 1 GROUP BY song_id",
+        "WHERE user_id = %s AND counted = 1 AND song_id IS NOT NULL GROUP BY song_id",
         (user_id,), fetch_all=True) or []
     return {r['song_id']: r['c'] for r in rows}
 
@@ -856,9 +856,34 @@ def promote(song_id, user_id, music_path=None):
 
 
 def _delete_transient(song, music_path):
-    """Remove a transient song: row (cascades access, history, analysis),
-    queued jobs, audio file, and its cover if nothing else uses it."""
+    """Remove a transient song: row (cascades access/analysis; preserves
+    play_history via ON DELETE SET NULL), queued jobs, audio file, and its
+    cover if nothing else uses it."""
     RadioTrackModel.forget_song(song['id'])
+    # Backfill metadata snapshot on play_history rows before the song row goes
+    # away so Insights/Wrapped keep the listening time and title/artist credit.
+    try:
+        Database.execute_query(
+            """
+            UPDATE play_history
+            SET song_title = COALESCE(song_title, %s),
+                song_artist = COALESCE(song_artist, %s),
+                song_album = COALESCE(song_album, %s),
+                song_genre = COALESCE(song_genre, %s),
+                external_id = COALESCE(external_id, %s)
+            WHERE song_id = %s
+            """,
+            (
+                (song.get('title') or '')[:255] or None,
+                (song.get('artist') or '')[:255] or None,
+                (song.get('album') or '')[:255] or None,
+                (song.get('genre') or '')[:100] or None,
+                (song.get('youtube_id') or '')[:64] or None,
+                song['id'],
+            ),
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"[radio] could not snapshot play_history for song {song['id']}: {e}")
     for table in ('enrichment_jobs', 'lightshow_jobs', 'lyrics_jobs'):
         try:
             Database.execute_query(

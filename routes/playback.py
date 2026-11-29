@@ -28,19 +28,24 @@ def record_play(user_id):
     # silent=True: sendBeacon/legacy clients may send a body without a JSON
     # content-type; an unparsable body is a 400, not a 415/500.
     data = request.get_json(silent=True, force=True)
-    if not isinstance(data, dict) or 'song_id' not in data:
-        return jsonify({'error': 'song_id is required'}), 400
+    if not isinstance(data, dict) or (data.get('song_id') is None and not data.get('external_id')):
+        return jsonify({'error': 'song_id or external_id is required'}), 400
 
     try:
         PlaybackHistoryModel.record_play(
             user_id,
-            data['song_id'],
+            data.get('song_id'),
             data.get('position', 0),
             data.get('duration', 0),
             play_id=data.get('play_id'),
             counted=data.get('counted', True),
             age_seconds=data.get('age_seconds', 0),
             client=data.get('client'),
+            external_id=data.get('external_id'),
+            title=data.get('title') or data.get('song_title'),
+            artist=data.get('artist') or data.get('song_artist'),
+            album=data.get('album') or data.get('song_album'),
+            genre=data.get('genre') or data.get('song_genre'),
         )
     except InvalidPlay as e:
         return jsonify({'error': str(e)}), 400

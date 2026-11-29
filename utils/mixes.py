@@ -1159,7 +1159,7 @@ def load_context(user_id):
     for r in Database.execute_query(
             "SELECT song_id, COUNT(*) AS c, MAX(played_at) AS last_at, "
             "SUM(played_at >= DATE_SUB(NOW(), INTERVAL 60 DAY)) AS c60 "
-            "FROM play_history WHERE user_id = %s AND counted = 1 "
+            "FROM play_history WHERE user_id = %s AND counted = 1 AND song_id IS NOT NULL "
             "GROUP BY song_id", (user_id,), fetch_all=True) or []:
         plays[r['song_id']] = {'c': int(r['c']), 'last': r['last_at'],
                                'c60': int(r['c60'] or 0)}
@@ -1168,7 +1168,7 @@ def load_context(user_id):
     hour_plays = {}
     for r in Database.execute_query(
             "SELECT song_id, COUNT(*) AS c FROM play_history "
-            "WHERE user_id = %s AND counted = 1 AND "
+            "WHERE user_id = %s AND counted = 1 AND song_id IS NOT NULL AND "
             "MOD(HOUR(played_at) - HOUR(NOW()) + 24, 24) IN (22, 23, 0, 1, 2) "
             "GROUP BY song_id", (user_id,), fetch_all=True) or []:
         hour_plays[r['song_id']] = int(r['c'])

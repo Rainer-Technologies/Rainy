@@ -389,7 +389,8 @@ def compile_wrapped_story(user_id, period_type, year, month=None, aspect='vertic
     # 1. Overview
     ov_row = Database.execute_query(
         f"""
-        SELECT COUNT(*) AS total_plays, COUNT(DISTINCT song_id) AS unique_songs,
+        SELECT COUNT(*) AS total_plays,
+               COUNT(DISTINCT COALESCE(CAST(song_id AS CHAR), external_id, song_title)) AS unique_songs,
                COALESCE(SUM(duration), 0) AS total_seconds,
                COUNT(DISTINCT DATE(played_at)) AS active_days
         FROM play_history
@@ -465,10 +466,14 @@ def compile_wrapped_story(user_id, period_type, year, month=None, aspect='vertic
     # 5. Top Artists (collaboration-split) + cover lookup
     artist_raw = Database.execute_query(
         f"""
-        SELECT s.artist, s.cover_path, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        SELECT COALESCE(s.artist, ph.song_artist) AS artist,
+               MAX(s.cover_path) AS cover_path, COUNT(*) AS play_count
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{ph_clause}
-        GROUP BY s.id, s.artist, s.cover_path
+          AND COALESCE(s.artist, ph.song_artist) IS NOT NULL
+          AND COALESCE(s.artist, ph.song_artist) != ''
+        GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title, CAST(ph.id AS CHAR)),
+                 COALESCE(s.artist, ph.song_artist)
         """,
         (user_id, *ph_params), fetch_all=True,
     ) or []
@@ -485,12 +490,13 @@ def compile_wrapped_story(user_id, period_type, year, month=None, aspect='vertic
     # 6. Top Genres
     genre_rows = Database.execute_query(
         f"""
-        SELECT s.genre AS name, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        SELECT COALESCE(NULLIF(s.genre, ''), ph.song_genre) AS name, COUNT(*) AS play_count
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{ph_clause}
-          AND s.genre IS NOT NULL AND s.genre != ''
-        GROUP BY s.genre
-        ORDER BY play_count DESC, s.genre ASC
+          AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) IS NOT NULL
+          AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) != ''
+        GROUP BY COALESCE(NULLIF(s.genre, ''), ph.song_genre)
+        ORDER BY play_count DESC, name ASC
         LIMIT 6
         """,
         (user_id, *ph_params), fetch_all=True,
@@ -505,13 +511,15 @@ def compile_wrapped_story(user_id, period_type, year, month=None, aspect='vertic
     # 7. Top Albums
     album_rows = Database.execute_query(
         f"""
-        SELECT s.album AS name, MIN(s.artist) AS secondary,
+        SELECT COALESCE(NULLIF(s.album, ''), ph.song_album) AS name,
+               MIN(COALESCE(s.artist, ph.song_artist)) AS secondary,
                MAX(s.cover_path) AS cover_path, COUNT(*) AS play_count
-        FROM play_history ph JOIN songs s ON ph.song_id = s.id
+        FROM play_history ph LEFT JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{ph_clause}
-          AND s.album IS NOT NULL AND s.album != ''
-        GROUP BY s.album
-        ORDER BY play_count DESC, s.album ASC
+          AND COALESCE(NULLIF(s.album, ''), ph.song_album) IS NOT NULL
+          AND COALESCE(NULLIF(s.album, ''), ph.song_album) != ''
+        GROUP BY COALESCE(NULLIF(s.album, ''), ph.song_album)
+        ORDER BY play_count DESC, name ASC
         LIMIT 5
         """,
         (user_id, *ph_params), fetch_all=True,

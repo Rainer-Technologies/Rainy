@@ -303,7 +303,8 @@ def generate_mix(user_id):
                        s.track_number, s.year, s.genre, s.cover_path
                 FROM songs s
                 WHERE s.id NOT IN (
-                    SELECT DISTINCT song_id FROM play_history WHERE user_id = %s
+                    SELECT DISTINCT song_id FROM play_history
+                    WHERE user_id = %s AND song_id IS NOT NULL
                 ){disliked_filter}
                 ORDER BY RAND()
                 LIMIT %s

@@ -40,15 +40,26 @@ export class ListenTracker {
     }
 
     get songId() {
-        return this._cur ? this._cur.song.id : null;
+        return this._cur ? this._cur.songId : null;
+    }
+
+    get externalId() {
+        return this._cur ? this._cur.externalId : null;
     }
 
     /** Start a fresh listen (finalises the previous one). */
     begin(song, position = 0) {
         this.end();
-        if (!song || !Number.isFinite(Number(song.id)) || Number(song.id) <= 0) return;
+        if (!song) return;
+        const numId = Number(song.id);
+        const songId = Number.isFinite(numId) && numId > 0 ? numId : null;
+        const externalId = typeof song.videoId === 'string' && song.videoId.trim()
+            ? song.videoId.trim() : null;
+        if (songId === null && externalId === null) return;
         this._cur = {
             song,
+            songId,
+            externalId,
             duration: Number(song.duration) || 0,
             playId: this._newId(),
             startedAt: this._now(),
@@ -59,6 +70,23 @@ export class ListenTracker {
             counted: false,
             sentListened: 0,
         };
+    }
+
+    /**
+     * Upgrade an in-flight preview listen (externalId) to its newly downloaded
+     * library song without resetting playId or accumulated listening time.
+     */
+    adoptSong(song) {
+        const c = this._cur;
+        if (!c || !song) return false;
+        const numId = Number(song.id);
+        const songId = Number.isFinite(numId) && numId > 0 ? numId : null;
+        if (songId === null) return false;
+        c.song = song;
+        c.songId = songId;
+        if (Number(song.duration) > 0) c.duration = Number(song.duration);
+        if (c.started) this._emit(c);
+        return true;
     }
 
     /**
@@ -134,19 +162,26 @@ export class ListenTracker {
 
     _emit(c) {
         c.sentListened = c.listened;
-        this._onEvent({
-            song_id: Number(c.song.id),
+        const payload = {
+            song_id: c.songId,
             play_id: c.playId,
             duration: Math.round(c.listened),
             counted: c.counted,
             started_at: c.startedAt,
             client: 'web',
-        });
+        };
+        if (c.externalId) payload.external_id = c.externalId;
+        if (c.song?.title) payload.title = c.song.title;
+        if (c.song?.artist) payload.artist = c.song.artist;
+        if (c.song?.album) payload.album = c.song.album;
+        if (c.song?.genre) payload.genre = c.song.genre;
+        this._onEvent(payload);
     }
 }
 
 const QUEUE_KEY = 'rainy_play_queue_v1';
 const MAX_QUEUE = 500;
+const MAX_BATCH = 100;
 const MAX_ENTRY_AGE_MS = 25 * 24 * 3600 * 1000;
 const RETRY_MIN_MS = 10_000;
 const RETRY_MAX_MS = 5 * 60_000;
@@ -207,6 +242,12 @@ export class PlayRecorder {
             if (payload.counted && !existing.counted) this._visibleChange = true;
             existing.duration = Math.max(existing.duration, payload.duration);
             existing.counted = existing.counted || payload.counted;
+            if (payload.song_id != null && existing.song_id == null) existing.song_id = payload.song_id;
+            if (payload.external_id && !existing.external_id) existing.external_id = payload.external_id;
+            if (payload.title) existing.title = payload.title;
+            if (payload.artist) existing.artist = payload.artist;
+            if (payload.album) existing.album = payload.album;
+            if (payload.genre) existing.genre = payload.genre;
             existing.v++;
         } else {
             const prev = this._acked.get(payload.play_id);
@@ -218,7 +259,7 @@ export class PlayRecorder {
         this._schedule(0);
     }
 
-    /** Send everything pending; resolves true when the queue drained. */
+    /** Send everything pending (in server-safe chunks); resolves true when drained. */
     async flush() {
         if (this._inFlight) {
             this._dirty = true;
@@ -228,34 +269,40 @@ export class PlayRecorder {
         if (!this._entries.length) return true;
 
         this._inFlight = true;
-        this._dirty = false;
-        const visibleChange = this._visibleChange;
-        this._visibleChange = false;
-        const sent = this._entries.map(e => ({ id: e.play_id, v: e.v, counted: e.counted }));
-        const body = JSON.stringify({ plays: this._entries.map(e => this._wire(e)) });
         let drained = false;
         try {
-            const res = await this._fetch(this._url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'same-origin',
-                body,
-                keepalive: body.length < 60_000,
-            });
-            // 2xx: every item was recorded or permanently rejected. 400/413:
-            // the batch itself is malformed — retrying can never help.
-            if (res.ok || res.status === 400 || res.status === 413) {
-                this._ack(sent);
-                this._retryMs = RETRY_MIN_MS;
-                drained = this._entries.length === 0;
-                if (res.ok && visibleChange && this._onRecorded) this._onRecorded();
-            } else {
-                this._visibleChange ||= visibleChange;
-                // 401 (logged out), 5xx, 429...: keep everything, back off.
-                this._backoff();
+            while (this._entries.length > 0) {
+                this._dirty = false;
+                const hasMore = this._entries.length > MAX_BATCH;
+                const chunk = this._entries.slice(0, MAX_BATCH);
+                const visibleChange = this._visibleChange;
+                this._visibleChange = false;
+                const sent = chunk.map(e => ({ id: e.play_id, v: e.v, counted: e.counted }));
+                const body = JSON.stringify({ plays: chunk.map(e => this._wire(e)) });
+                const res = await this._fetch(this._url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body,
+                    keepalive: body.length < 60_000,
+                });
+                // 2xx: every item was recorded or permanently rejected. 400/413:
+                // the batch itself is malformed — retrying can never help.
+                if (res.ok || res.status === 400 || res.status === 413) {
+                    this._ack(sent);
+                    this._retryMs = RETRY_MIN_MS;
+                    if (res.ok && visibleChange && this._onRecorded) this._onRecorded();
+                    if (!hasMore) break;
+                } else {
+                    this._visibleChange ||= visibleChange;
+                    // 401 (logged out), 5xx, 429...: keep everything, back off.
+                    this._backoff();
+                    break;
+                }
             }
+            drained = this._entries.length === 0;
         } catch {
-            this._visibleChange ||= visibleChange;
+            this._visibleChange = true;
             this._backoff();
         } finally {
             this._inFlight = false;
@@ -271,14 +318,13 @@ export class PlayRecorder {
     flushBeacon() {
         if (!this._beacon || !this._entries.length) return;
         try {
-            const body = JSON.stringify({ plays: this._entries.map(e => this._wire(e)) });
+            const body = JSON.stringify({ plays: this._entries.slice(0, MAX_BATCH).map(e => this._wire(e)) });
             this._beacon(this._url, new Blob([body], { type: 'application/json' }));
         } catch { /* nothing more we can do while unloading */ }
     }
 
     _wire(e) {
-        return {
-            song_id: e.song_id,
+        const wire = {
             play_id: e.play_id,
             duration: e.duration,
             counted: e.counted,
@@ -286,6 +332,13 @@ export class PlayRecorder {
             // Relative so a wrong local clock can't misplace the play.
             age_seconds: Math.max(0, Math.round((this._now() - e.started_at) / 1000)),
         };
+        if (e.song_id != null) wire.song_id = e.song_id;
+        if (e.external_id) wire.external_id = e.external_id;
+        if (e.title) wire.title = e.title;
+        if (e.artist) wire.artist = e.artist;
+        if (e.album) wire.album = e.album;
+        if (e.genre) wire.genre = e.genre;
+        return wire;
     }
 
     _ack(sent) {
@@ -328,7 +381,7 @@ export class PlayRecorder {
             const raw = this._storage?.getItem(QUEUE_KEY);
             const parsed = raw ? JSON.parse(raw) : [];
             return Array.isArray(parsed)
-                ? parsed.filter(e => e && e.play_id && e.song_id).map(e => ({ ...e, v: 0 }))
+                ? parsed.filter(e => e && e.play_id && (e.song_id || e.external_id)).map(e => ({ ...e, v: 0 }))
                 : [];
         } catch {
             return [];

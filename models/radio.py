@@ -145,6 +145,7 @@ class RadioAccessModel:
         return Database.execute_query(
             """
             SELECT s.id, s.file_path, s.cover_path, s.title, s.artist,
+                   s.album, s.genre, s.youtube_id,
                    (SELECT MAX(ra.last_used_at) FROM radio_access ra
                     WHERE ra.song_id = s.id) AS last_used_at,
                    (SELECT COUNT(*) FROM library_access la WHERE la.song_id = s.id) AS library_refs,

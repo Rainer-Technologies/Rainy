@@ -93,6 +93,101 @@ class Database:
         return row[0] if row else None
 
     @classmethod
+    def _migrate_play_history_song_fk(cls, cursor):
+        """Ensure play_history.song_id is nullable with ON DELETE SET NULL.
+
+        Previously song_id was NOT NULL with ON DELETE CASCADE, which wiped
+        listening time whenever transient radio songs were cleaned up (24h).
+        """
+        if cls.is_sqlite():
+            cursor.execute("PRAGMA table_info(play_history)")
+            info = cursor.fetchall()
+            song_col = next((r for r in info if r[1] == 'song_id'), None)
+            notnull = bool(song_col and song_col[3])
+            cursor.execute("PRAGMA foreign_key_list(play_history)")
+            fks = cursor.fetchall()
+            song_fk = next((r for r in fks if r[2] == 'songs' and r[3] == 'song_id'), None)
+            on_delete = (song_fk[6] if song_fk else '').upper()
+            if not notnull and on_delete == 'SET NULL':
+                return
+            conn = cursor._cur.connection
+            if conn.in_transaction:
+                conn.commit()
+            cursor.execute("PRAGMA foreign_keys = OFF")
+            try:
+                cursor.execute("DROP TABLE IF EXISTS play_history_old")
+                cursor.execute("ALTER TABLE play_history RENAME TO play_history_old")
+                cursor.execute("""
+                    CREATE TABLE play_history (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        user_id INT NOT NULL,
+                        song_id INT NULL,
+                        position INT DEFAULT 0,
+                        duration INT DEFAULT 0,
+                        played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        play_id VARCHAR(64) NULL,
+                        counted TINYINT(1) NOT NULL DEFAULT 1,
+                        client VARCHAR(16) NULL,
+                        external_id VARCHAR(64) NULL,
+                        song_title VARCHAR(255) NULL,
+                        song_artist VARCHAR(255) NULL,
+                        song_album VARCHAR(255) NULL,
+                        song_genre VARCHAR(100) NULL,
+                        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                        FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE SET NULL,
+                        INDEX idx_user_played (user_id, played_at),
+                        INDEX idx_user_song (user_id, song_id)
+                    )
+                """)
+                cursor.execute("""
+                    INSERT INTO play_history
+                        (id, user_id, song_id, position, duration, played_at,
+                         play_id, counted, client, external_id,
+                         song_title, song_artist, song_album, song_genre)
+                    SELECT id, user_id, song_id, position, duration, played_at,
+                           play_id, counted, client, external_id,
+                           song_title, song_artist, song_album, song_genre
+                    FROM play_history_old
+                """)
+                cursor.execute("DROP TABLE play_history_old")
+                conn.commit()
+            finally:
+                cursor.execute("PRAGMA foreign_keys = ON")
+            return
+
+        cursor.execute("""
+            SELECT IS_NULLABLE FROM information_schema.columns
+            WHERE table_schema = %s AND table_name = 'play_history' AND column_name = 'song_id'
+        """, (Config.MYSQL_DATABASE,))
+        col_row = cursor.fetchone()
+        is_nullable = bool(col_row and str(col_row[0]).upper() == 'YES')
+
+        cursor.execute("""
+            SELECT kcu.CONSTRAINT_NAME, rc.DELETE_RULE
+            FROM information_schema.KEY_COLUMN_USAGE kcu
+            JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
+              ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+             AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+            WHERE kcu.TABLE_SCHEMA = %s
+              AND kcu.TABLE_NAME = 'play_history'
+              AND kcu.COLUMN_NAME = 'song_id'
+              AND kcu.REFERENCED_TABLE_NAME = 'songs'
+        """, (Config.MYSQL_DATABASE,))
+        fks = cursor.fetchall() or []
+        has_set_null = len(fks) == 1 and str(fks[0][1]).upper() == 'SET NULL'
+        if is_nullable and has_set_null:
+            return
+        for fk_name, _rule in fks:
+            cursor.execute(f"ALTER TABLE play_history DROP FOREIGN KEY `{fk_name}`")
+        if not is_nullable:
+            cursor.execute("ALTER TABLE play_history MODIFY COLUMN song_id INT NULL")
+        cursor.execute("""
+            ALTER TABLE play_history
+            ADD CONSTRAINT fk_play_history_song
+            FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE SET NULL
+        """)
+
+    @classmethod
     def init_db(cls):
         """Initialize the database and create tables if they don't exist."""
         if cls.is_sqlite():
@@ -483,17 +578,21 @@ class Database:
             )
         """)
 
-        # Playback history — records every play event per user
+        # Playback history — records every play event per user.
+        # song_id is nullable with ON DELETE SET NULL so transient radio
+        # downloads (cleaned up after 24h) and deleted songs keep their
+        # listening time, streaks, and metadata snapshot in Insights/Wrapped,
+        # and preview-only streams can also be tracked via external_id.
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS play_history (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 user_id INT NOT NULL,
-                song_id INT NOT NULL,
+                song_id INT NULL,
                 position INT DEFAULT 0,
                 duration INT DEFAULT 0,
                 played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE,
+                FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE SET NULL,
                 INDEX idx_user_played (user_id, played_at),
                 INDEX idx_user_song (user_id, song_id)
             )
@@ -506,12 +605,20 @@ class Database:
         # `counted` separates "started listening" (feeds Recently Played) from
         # a qualifying listen (feeds Most Played / stats); pre-existing rows
         # were all qualifying, hence DEFAULT 1.
+        # Snapshot columns preserve title/artist/album/genre after a transient
+        # radio song is deleted (and identify preview-only tracks via external_id).
         for column, ddl in (
             ('play_id', 'VARCHAR(64) NULL'),
             ('counted', 'TINYINT(1) NOT NULL DEFAULT 1'),
             ('client', 'VARCHAR(16) NULL'),
+            ('external_id', 'VARCHAR(64) NULL'),
+            ('song_title', 'VARCHAR(255) NULL'),
+            ('song_artist', 'VARCHAR(255) NULL'),
+            ('song_album', 'VARCHAR(255) NULL'),
+            ('song_genre', 'VARCHAR(100) NULL'),
         ):
             cls._add_column(cursor, 'play_history', column, ddl)
+        cls._migrate_play_history_song_fk(cursor)
         if cls.is_sqlite():
             cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS play_history_uq_user_play "
                            "ON play_history (user_id, play_id)")

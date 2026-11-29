@@ -105,12 +105,46 @@ test('repeat-one loop starts a new listen', () => {
     assert.ok(h2.events.every(e => e.counted || e.duration >= 8));
 });
 
-test('preview / invalid ids are ignored', () => {
+test('invalid tracks without id or videoId are ignored', () => {
     const events = [];
     const tr = new ListenTracker({ onEvent: (e) => events.push(e) });
     tr.begin({ id: undefined, duration: 100 });
     tr.begin({ id: -1, duration: 100 });
     assert.equal(tr.songId, null);
+    assert.equal(tr.externalId, null);
+});
+
+test('external preview tracks (videoId) are tracked and seamlessly adopt downloaded song id', () => {
+    const h = harness({ videoId: 'vid42', title: 'Preview Track', artist: 'Band', duration: 200 });
+    assert.equal(h.tr.songId, null);
+    assert.equal(h.tr.externalId, 'vid42');
+    h.play(15); // started (8s)
+    assert.equal(h.events.length, 1);
+    assert.equal(h.events[0].song_id, null);
+    assert.equal(h.events[0].external_id, 'vid42');
+    assert.equal(h.events[0].title, 'Preview Track');
+
+    // Download lands mid-song -> same play_id, accumulated seconds preserved!
+    assert.equal(h.tr.adoptSong({ id: 99, title: 'Preview Track', artist: 'Band', duration: 200 }), true);
+    assert.equal(h.tr.songId, 99);
+    h.play(20); // total 35s >= 30s counted
+    h.tr.end();
+    assert.equal(new Set(h.events.map(e => e.play_id)).size, 1);
+    assert.equal(h.events.at(-1).song_id, 99);
+    assert.equal(h.events.at(-1).duration, 35);
+    assert.equal(h.events.at(-1).counted, true);
+});
+
+test('recorder chunks large queues so batches never exceed server MAX_BATCH', async () => {
+    const h = recorderHarness([200, 200, 200]);
+    const r = h.make();
+    for (let i = 0; i < 250; i++) {
+        r.enqueue(P({ play_id: `p-${i}`, duration: 40, counted: true }));
+    }
+    assert.equal(r.pending, 250);
+    assert.equal(await r.flush(), true);
+    assert.equal(r.pending, 0);
+    assert.deepEqual(h.calls.map(c => c.plays.length), [100, 100, 50]);
 });
 
 // ---------------------------------------------------------------- recorder

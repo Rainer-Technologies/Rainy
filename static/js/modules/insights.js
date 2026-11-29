@@ -648,10 +648,15 @@ export class InsightsView {
             </div>
         `;
 
+        const playableTopSongs = topSongs.filter(s => s.id != null || s.videoId);
         slot.querySelectorAll('.insights-song-row[data-index]').forEach(row => {
             row.addEventListener('click', () => {
                 const idx = parseInt(row.dataset.index, 10);
-                this.player.playSong(idx, topSongs, { type: 'insights', id: null });
+                const song = topSongs[idx];
+                const playIdx = playableTopSongs.indexOf(song);
+                if (playIdx >= 0) {
+                    this.player.playSong(playIdx, playableTopSongs, { type: 'insights', id: null });
+                }
             });
         });
         slot.querySelectorAll('.insights-artist-row[data-artist]').forEach(row => {
@@ -925,14 +930,19 @@ export class InsightsView {
         const rows = songs.length ? songs.map((s, i) => {
             const pct = Math.max(4, Math.round(((s.play_count || 0) / max) * 100));
             const artistText = Utils.dedupeArtists(s.artist);
+            const playable = s.id != null || !!s.videoId;
+            const tag = playable ? 'button' : 'div';
+            const attrs = playable
+                ? `type="button" class="insights-song-row is-interactive" data-index="${i}"`
+                : `class="insights-song-row"`;
             return `
-                <button type="button" class="insights-song-row is-interactive" data-index="${i}" style="--bar-pct:${pct}%">
+                <${tag} ${attrs} style="--bar-pct:${pct}%">
                     <span class="insights-rank${i < 3 ? ` rank-${i + 1}` : ''}">${i + 1}</span>
                     <span class="insights-song-cover">
                         ${s.cover_path
                             ? `<img src="/api/music/cover/${encodeURIComponent(s.cover_path)}" alt="" loading="lazy">`
                             : `<span class="insights-no-cover">${ICONS.note}</span>`}
-                        <span class="insights-cover-play" aria-hidden="true">${ICONS.play}</span>
+                        ${playable ? `<span class="insights-cover-play" aria-hidden="true">${ICONS.play}</span>` : ''}
                     </span>
                     <span class="insights-song-info">
                         <span class="insights-song-title">${esc(s.title)}</span>
@@ -942,7 +952,7 @@ export class InsightsView {
                         <span class="insights-rank-count">${t('{count} plays', { count: s.play_count })}</span>
                         ${s.seconds ? `<span class="insights-metric-sub">${Utils.formatHumanDuration(s.seconds)}</span>` : ''}
                     </span>
-                </button>
+                </${tag}>
             `;
         }).join('') : this.emptyCardBody(ICONS.note, t('Nothing yet'));
 

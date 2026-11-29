@@ -85,18 +85,40 @@ def aggregate_top_artists(song_rows, limit):
             for k in ranked[:limit]]
 
 
+def _text(value, limit):
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s[:limit] if s else None
+
+
 class PlaybackHistoryModel:
     @staticmethod
     def normalize_play(data):
-        """Validate/clean one client play report; raises InvalidPlay."""
-        if not isinstance(data, dict) or data.get('song_id') is None:
+        """Validate/clean one client play report; raises InvalidPlay.
+
+        Accepts either a positive library `song_id` or an `external_id`
+        (e.g. YouTube Music videoId for preview-only radio/mix tracks), or both.
+        """
+        if not isinstance(data, dict):
+            raise InvalidPlay('song_id or external_id is required')
+
+        external_id = _text(data.get('external_id'), MAX_PLAY_ID_LEN)
+
+        raw_song_id = data.get('song_id')
+        song_id = None
+        if raw_song_id is not None:
+            try:
+                parsed = int(raw_song_id)
+            except (TypeError, ValueError):
+                raise InvalidPlay('song_id must be an integer')
+            if parsed > 0:
+                song_id = parsed
+            elif not external_id:
+                raise InvalidPlay('song_id must be positive')
+
+        if song_id is None and not external_id:
             raise InvalidPlay('song_id is required')
-        try:
-            song_id = int(data['song_id'])
-        except (TypeError, ValueError):
-            raise InvalidPlay('song_id must be an integer')
-        if song_id <= 0:
-            raise InvalidPlay('song_id must be positive')
 
         play_id = data.get('play_id')
         if play_id is not None:
@@ -104,8 +126,7 @@ class PlaybackHistoryModel:
             if not play_id or len(play_id) > MAX_PLAY_ID_LEN:
                 raise InvalidPlay('invalid play_id')
 
-        client = data.get('client')
-        client = str(client)[:16] if client else None
+        client = _text(data.get('client'), 16)
 
         duration = int(round(min(max(_num(data.get('duration')), 0), MAX_LISTEN_SECONDS)))
         position = int(round(min(max(_num(data.get('position')), 0), MAX_LISTEN_SECONDS)))
@@ -124,16 +145,24 @@ class PlaybackHistoryModel:
             'position': position,
             'counted': counted,
             'age': age,
+            'external_id': external_id,
+            'song_title': _text(data.get('title') or data.get('song_title'), 255),
+            'song_artist': _text(data.get('artist') or data.get('song_artist'), 255),
+            'song_album': _text(data.get('album') or data.get('song_album'), 255),
+            'song_genre': _text(data.get('genre') or data.get('song_genre'), 100),
         }
 
     @staticmethod
     def record_play(user_id, song_id, position=0, duration=0, play_id=None,
-                    counted=True, age_seconds=0, client=None):
+                    counted=True, age_seconds=0, client=None,
+                    external_id=None, title=None, artist=None,
+                    album=None, genre=None):
         """Record (or update) a listen.
 
         With a ``play_id`` the write is an upsert keyed on (user, play_id): a
         repeat report of the same listen raises its listened-seconds and
-        promotes it to ``counted`` but never creates a second row.
+        promotes it to ``counted`` (and links ``song_id`` once a preview
+        finishes downloading) but never creates a second row.
 
         Raises InvalidPlay for unusable input and LookupError when the song
         no longer exists.
@@ -141,27 +170,52 @@ class PlaybackHistoryModel:
         play = PlaybackHistoryModel.normalize_play({
             'song_id': song_id, 'position': position, 'duration': duration,
             'play_id': play_id, 'counted': counted, 'age_seconds': age_seconds,
-            'client': client,
+            'client': client, 'external_id': external_id,
+            'title': title, 'artist': artist, 'album': album, 'genre': genre,
         })
         return PlaybackHistoryModel._insert(user_id, play)
 
     @staticmethod
     def _insert(user_id, play):
+        # Fill metadata snapshot from `songs` so Insights/Wrapped keep the
+        # title/artist/album/genre even after a transient radio song is deleted.
+        if play['song_id'] is not None and not (play['song_title'] and play['song_artist']):
+            row = Database.execute_query(
+                "SELECT title, artist, album, genre, youtube_id FROM songs WHERE id = %s",
+                (play['song_id'],), fetch_one=True,
+            )
+            if isinstance(row, dict):
+                play = dict(play)
+                play['song_title'] = play['song_title'] or _text(row.get('title'), 255)
+                play['song_artist'] = play['song_artist'] or _text(row.get('artist'), 255)
+                play['song_album'] = play['song_album'] or _text(row.get('album'), 255)
+                play['song_genre'] = play['song_genre'] or _text(row.get('genre'), 100)
+                play['external_id'] = play['external_id'] or _text(row.get('youtube_id'), MAX_PLAY_ID_LEN)
+
         # played_at is computed here and stored via FROM_UNIXTIME so it doesn't
         # depend on the DB session timezone (reads use UNIX_TIMESTAMP).
         played_epoch = int(time.time() - play['age'])
         query = """
             INSERT INTO play_history
-                (user_id, song_id, position, duration, played_at, play_id, counted, client)
-            VALUES (%s, %s, %s, %s, FROM_UNIXTIME(%s), %s, %s, %s)
+                (user_id, song_id, position, duration, played_at, play_id, counted, client,
+                 external_id, song_title, song_artist, song_album, song_genre)
+            VALUES (%s, %s, %s, %s, FROM_UNIXTIME(%s), %s, %s, %s, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
+                song_id = COALESCE(song_id, VALUES(song_id)),
                 duration = GREATEST(duration, VALUES(duration)),
-                counted = GREATEST(counted, VALUES(counted))
+                counted = GREATEST(counted, VALUES(counted)),
+                external_id = COALESCE(external_id, VALUES(external_id)),
+                song_title = COALESCE(song_title, VALUES(song_title)),
+                song_artist = COALESCE(song_artist, VALUES(song_artist)),
+                song_album = COALESCE(song_album, VALUES(song_album)),
+                song_genre = COALESCE(song_genre, VALUES(song_genre))
         """
         try:
             return Database.execute_query(query, (
                 user_id, play['song_id'], play['position'], play['duration'],
                 played_epoch, play['play_id'], play['counted'], play['client'],
+                play['external_id'], play['song_title'], play['song_artist'],
+                play['song_album'], play['song_genre'],
             ))
         except IntegrityError as e:
             # FK violation: the song was deleted (or never existed).
@@ -202,7 +256,7 @@ class PlaybackHistoryModel:
             FROM (
                 SELECT song_id, MAX(played_at) AS last_played, MAX(id) AS last_id
                 FROM play_history
-                WHERE user_id = %s
+                WHERE user_id = %s AND song_id IS NOT NULL
                 GROUP BY song_id
                 ORDER BY last_played DESC, last_id DESC
                 LIMIT %s OFFSET %s
@@ -231,7 +285,7 @@ class PlaybackHistoryModel:
                 SELECT song_id, COUNT(*) AS play_count,
                        MAX(played_at) AS last_played, MAX(id) AS last_id
                 FROM play_history
-                WHERE user_id = %s AND counted = 1
+                WHERE user_id = %s AND counted = 1 AND song_id IS NOT NULL
                 GROUP BY song_id
                 ORDER BY play_count DESC, last_played DESC, last_id DESC
                 LIMIT %s
@@ -255,14 +309,18 @@ class PlaybackHistoryModel:
         Plays are aggregated per song first, then collaboration credits are
         split so each credited artist gets the play — grouping by the raw
         credit string would bury featured artists behind one-off "A, B"
-        entries.
+        entries. Uses LEFT JOIN so deleted transient radio songs still credit
+        their artist via the snapshot column.
         """
         query = """
-            SELECT s.artist, COUNT(*) as play_count
+            SELECT COALESCE(s.artist, ph.song_artist) AS artist, COUNT(*) as play_count
             FROM play_history ph
-            JOIN songs s ON ph.song_id = s.id
+            LEFT JOIN songs s ON ph.song_id = s.id
             WHERE ph.user_id = %s AND ph.counted = 1
-            GROUP BY s.id, s.artist
+              AND COALESCE(s.artist, ph.song_artist) IS NOT NULL
+              AND COALESCE(s.artist, ph.song_artist) != ''
+            GROUP BY COALESCE(CAST(s.id AS CHAR), ph.external_id, ph.song_title, CAST(ph.id AS CHAR)),
+                     COALESCE(s.artist, ph.song_artist)
         """
         rows = Database.execute_query(query, (user_id,), fetch_all=True) or []
         return aggregate_top_artists(rows, limit)
@@ -271,13 +329,14 @@ class PlaybackHistoryModel:
     def get_top_genres(user_id, limit=10):
         """Most listened genres by qualifying play count."""
         query = """
-            SELECT s.genre, COUNT(*) as play_count
+            SELECT COALESCE(NULLIF(s.genre, ''), ph.song_genre) AS genre, COUNT(*) as play_count
             FROM play_history ph
-            JOIN songs s ON ph.song_id = s.id
+            LEFT JOIN songs s ON ph.song_id = s.id
             WHERE ph.user_id = %s AND ph.counted = 1
-              AND s.genre IS NOT NULL AND s.genre != ''
-            GROUP BY s.genre
-            ORDER BY play_count DESC, s.genre ASC
+              AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) IS NOT NULL
+              AND COALESCE(NULLIF(s.genre, ''), ph.song_genre) != ''
+            GROUP BY COALESCE(NULLIF(s.genre, ''), ph.song_genre)
+            ORDER BY play_count DESC, genre ASC
             LIMIT %s
         """
         rows = Database.execute_query(query, (user_id, limit), fetch_all=True) or []
@@ -295,7 +354,7 @@ class PlaybackHistoryModel:
         """
         query = """
             SELECT COUNT(*) as total_plays,
-                   COUNT(DISTINCT song_id) as unique_songs,
+                   COUNT(DISTINCT COALESCE(CAST(song_id AS CHAR), external_id, song_title)) as unique_songs,
                    COUNT(DISTINCT DATE(played_at)) as active_days,
                    COALESCE(SUM(duration), 0) as total_seconds
             FROM play_history

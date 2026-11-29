@@ -98,6 +98,29 @@ def _hour(value):
     return dt.hour if dt else None
 
 
+def _year(value):
+    dt = _parse_ts(value)
+    return dt.year if dt else None
+
+
+def _month(value):
+    dt = _parse_ts(value)
+    return dt.month if dt else None
+
+
+def _day(value):
+    dt = _parse_ts(value)
+    return dt.day if dt else None
+
+
+def _dayofweek(value):
+    dt = _parse_ts(value)
+    if dt is None:
+        return None
+    # MySQL DAYOFWEEK: Sunday=1, Monday=2, ..., Saturday=7
+    return ((dt.weekday() + 1) % 7) + 1
+
+
 def _mod(a, b):
     if a is None or b is None or b == 0:
         return None
@@ -142,6 +165,10 @@ def _register_functions(conn):
     conn.create_function('FROM_UNIXTIME', 1, _from_unixtime)
     conn.create_function('RAINY_DATE_ADD', 3, _date_add)
     conn.create_function('HOUR', 1, _hour, deterministic=True)
+    conn.create_function('YEAR', 1, _year, deterministic=True)
+    conn.create_function('MONTH', 1, _month, deterministic=True)
+    conn.create_function('DAY', 1, _day, deterministic=True)
+    conn.create_function('DAYOFWEEK', 1, _dayofweek, deterministic=True)
     conn.create_function('MOD', 2, _mod, deterministic=True)
     conn.create_function('FIELD', -1, _field, deterministic=True)
     conn.create_function('MD5', 1, _md5, deterministic=True)
