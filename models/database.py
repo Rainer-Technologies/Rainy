@@ -970,6 +970,35 @@ class Database:
             )
         """)
 
+        # Rendered "Rainy Wrapped" Remotion video jobs (see utils/wrapped_worker.py).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS wrapped_video_jobs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NOT NULL,
+                period_type VARCHAR(16) NOT NULL,
+                year INT NOT NULL,
+                month INT NULL,
+                aspect VARCHAR(16) NOT NULL DEFAULT 'vertical',
+                style VARCHAR(24) NOT NULL DEFAULT 'auto',
+                language VARCHAR(8) NOT NULL DEFAULT 'en',
+                seed INT NOT NULL DEFAULT 1,
+                status VARCHAR(16) NOT NULL DEFAULT 'queued',
+                progress INT NOT NULL DEFAULT 0,
+                message VARCHAR(500) NULL,
+                output_path VARCHAR(500) NULL,
+                duration_sec DOUBLE NULL,
+                metadata_json MEDIUMTEXT NULL,
+                error_message TEXT NULL,
+                claim_token VARCHAR(36) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                started_at TIMESTAMP NULL,
+                completed_at TIMESTAMP NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                INDEX idx_wrapped_user (user_id, created_at),
+                INDEX idx_wrapped_status (status)
+            )
+        """)
+
         # ── Friends chat ─────────────────────────────────────────────
         # One row per message between two friends (see models/chat.py).
         # created_at is an epoch DOUBLE and ids only grow, so a client that

@@ -78,3 +78,7 @@ class Config:
         'RAINY_THEMES_CACHE', os.path.join(os.path.dirname(SQLITE_PATH), 'themes-cache')))
     THEMES_DEV_DIR = (os.path.abspath(os.path.join(_ROOT, os.getenv('RAINY_THEMES_DEV')))
                       if DEV_MODE and os.getenv('RAINY_THEMES_DEV') else None)
+
+    # Rendered Remotion "Rainy Wrapped" videos (per user).
+    WRAPPED_VIDEOS_DIR = os.path.abspath(os.getenv(
+        'RAINY_WRAPPED_VIDEOS_DIR', os.path.join(os.path.dirname(SQLITE_PATH), 'wrapped-videos')))

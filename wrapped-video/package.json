@@ -1,0 +1,30 @@
+{
+  "name": "rainy-wrapped-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dynamic Spotify/YT Music Wrapped style video renderer for Rainy powered by Remotion",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "node render.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.547",
+    "@remotion/cli": "4.0.547",
+    "@remotion/google-fonts": "4.0.547",
+    "@remotion/light-leaks": "4.0.547",
+    "@remotion/media": "4.0.547",
+    "@remotion/media-utils": "4.0.547",
+    "@remotion/renderer": "4.0.547",
+    "@remotion/transitions": "4.0.547",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "4.0.547",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.3"
+  }
+}

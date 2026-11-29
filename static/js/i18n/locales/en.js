@@ -26,4 +26,9 @@ export default {
     "{count} plays": {"one": "{count} play", "other": "{count} plays"},
     "{count} friends": {"one": "{count} friend", "other": "{count} friends"},
     "Saved “{name}” ({count} songs)": {"one": "Saved “{name}” ({count} song)", "other": "Saved “{name}” ({count} songs)"},
+    "{count} days selected": {"one": "{count} day selected", "other": "{count} days selected"},
+    "{count} active days": {"one": "{count} active day", "other": "{count} active days"},
+    "Nice! {count} days in a row — keep it going.": {"one": "Nice! {count} day in a row — keep it going.", "other": "Nice! {count} days in a row — keep it going."},
+    "Your {count}-day streak is at risk. Play something today to keep it!": {"one": "Your {count}-day streak is at risk. Play something today to keep it!", "other": "Your {count}-day streak is at risk. Play something today to keep it!"},
+    "Your best streak was {count} days. Start a new one today!": {"one": "Your best streak was {count} day. Start a new one today!", "other": "Your best streak was {count} days. Start a new one today!"},
 };

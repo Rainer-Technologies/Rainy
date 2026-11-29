@@ -122,3 +122,12 @@ def test_wrapped_top_artist_credits_collabs(monkeypatch):
     monkeypatch.setattr(insights, 'Database', fake)
     wrapped = insights.build_wrapped(1, 2026)
     assert wrapped['top_artist'] == {'name': 'Y', 'plays': 11}
+
+
+def test_insights_top_albums_group_by_album_with_cover(monkeypatch):
+    from utils import insights
+    fake = _FakeDB([[{'name': 'OST', 'secondary': 'Artist A', 'cover_path': 'ost.jpg', 'play_count': 5}]])
+    monkeypatch.setattr(insights, 'Database', fake)
+    res = insights._top_albums(1, 10)
+    assert res == [{'name': 'OST', 'secondary': 'Artist A', 'cover_path': 'ost.jpg', 'play_count': 5}]
+    assert 'GROUP BY s.album ORDER BY' in fake.calls[0][0]

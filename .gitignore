@@ -29,3 +29,9 @@ venv/
 
 # Packed light show environments (scripts/pack_environment.py)
 dist/
+
+# Remotion Wrapped video renderer
+.remotion/
+wrapped-video/node_modules/
+wrapped-video/.bundle-cache/
+wrapped-video/out/

@@ -183,11 +183,12 @@ def _top_albums(user_id, limit, selected=None):
     clause, params = _sel_clause(selected, 'ph.played_at')
     rows = Database.execute_query(
         f"""
-        SELECT s.album AS name, s.artist AS secondary, COUNT(*) AS play_count
+        SELECT s.album AS name, MIN(s.artist) AS secondary,
+               MAX(s.cover_path) AS cover_path, COUNT(*) AS play_count
         FROM play_history ph JOIN songs s ON ph.song_id = s.id
         WHERE ph.user_id = %s AND ph.counted = 1{clause}
           AND s.album IS NOT NULL AND s.album != ''
-        GROUP BY s.album, s.artist ORDER BY play_count DESC, s.album ASC LIMIT %s
+        GROUP BY s.album ORDER BY play_count DESC, s.album ASC LIMIT %s
         """, (user_id, *params, limit), fetch_all=True) or []
     for r in rows:
         r['play_count'] = int(r['play_count'])

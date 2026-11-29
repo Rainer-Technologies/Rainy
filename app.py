@@ -215,6 +215,7 @@ _lightshow_worker_started = False
 _lyrics_worker_started = False
 _ytdlp_worker_started = False
 _radio_worker_started = False
+_wrapped_worker_started = False
 
 
 @app.before_request
@@ -284,6 +285,16 @@ def _ensure_radio_worker():
         _radio_worker_started = True
         from utils import radio_worker
         radio_worker.start_worker()
+
+
+@app.before_request
+def _ensure_wrapped_worker():
+    """Start the Remotion Wrapped video renderer worker."""
+    global _wrapped_worker_started
+    if not _wrapped_worker_started:
+        _wrapped_worker_started = True
+        from utils import wrapped_worker
+        wrapped_worker.start_worker()
 
 if __name__ == '__main__':
     init_app()

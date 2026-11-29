@@ -147,7 +147,7 @@ Regions of the page carry a `data-part` attribute. Select them with `[data-part~
 | `library-stats` | The song, artist and album counts of the library. *May be hidden.* |
 | `loading`, `empty-state` | The library's loading and empty states. |
 | `song-grid`, `song-list` | The library's songs as a grid (shelves and cards), and as a list. |
-| `view-discover`, `view-friends`, `view-recent`, `view-smartmix` | The Discover, Friends, Recently Played and Smart Mix views. |
+| `view-discover`, `view-friends`, `view-recent`, `view-insights`, `view-smartmix` | The Discover, Friends, Recently Played, Insights and Smart Mix views. |
 | `view-artists`, `artist-profile` | The Artists view, and one artist's page. |
 | `view-albums`, `album-detail` | The Albums view, and one album's page. |
 | `player-bar` | The player at the bottom of the app. |
@@ -303,6 +303,7 @@ An icon file holds shapes only: `path`, `circle`, `rect`, `ellipse`, `line`, `po
 | `image` | A picture, cover |
 | `import` | Import |
 | `info` | About, information |
+| `insights` | Listening insights and stats |
 | `key` | Password |
 | `keyboard` | Keyboard shortcuts |
 | `library-music` | The library |
