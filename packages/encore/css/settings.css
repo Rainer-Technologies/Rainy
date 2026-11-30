@@ -1,9 +1,10 @@
 /* Encore: Settings, as YouTube Music's settings dialog. On wide screens the
-   page becomes a dialog over a dimmed app: the categories on the left, the
-   options on the right as plain rows with red switches. */
+   page becomes a flat dark dialog over a dimmed app: categories in a #212121
+   left column, options in a slightly deeper #181818 right pane as clean rows
+   with YouTube red switches. */
 
 [data-part~="settings"] {
-    background: #212121;
+    background: #181818;
     font-family: Roboto, Arial, sans-serif;
 }
 
@@ -13,30 +14,32 @@
 }
 
 .settings-nav-item {
-    min-height: 48px;
+    min-height: 44px;
     border-radius: 0;
     border: none;
-    color: #fff;
+    color: rgb(255 255 255 / 0.85);
     font-size: 14px;
     font-weight: 400;
 }
 
 .settings-nav-item:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.08);
+    color: #fff;
 }
 
 .settings-nav-item.active {
-    background: rgb(255 255 255 / 0.2);
+    background: rgb(255 255 255 / 0.16);
     color: #fff;
+    font-weight: 500;
     border: none;
 }
 
 .settings-nav-item svg {
-    fill: #fff;
+    fill: currentColor;
 }
 
 [data-part~="settings-main"] {
-    background: #212121;
+    background: #181818;
 }
 
 .settings-card {
@@ -54,26 +57,28 @@
 
 .settings-row-label {
     color: #fff;
-    font-size: 16px;
-    font-weight: 400;
+    font-size: 15px;
+    font-weight: 500;
 }
 
 .settings-row-hint {
-    color: rgb(255 255 255 / 0.7);
-    font-size: 14px;
+    color: rgb(255 255 255 / 0.68);
+    font-size: 13px;
 }
 
 @media (min-width: 900px) {
-    /* A dialog over the dimmed app. */
+    /* A modal sheet over the dimmed app, as YouTube Music's Settings dialog. */
     [data-part~="settings"] {
-        inset: 8vh max(24px, calc(50% - 480px));
-        border-radius: 4px;
+        inset: 7vh max(24px, calc(50% - 490px));
+        border: 1px solid rgb(255 255 255 / 0.12);
+        border-radius: 8px;
         overflow: hidden;
-        box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.7), 0 16px 48px rgb(0 0 0 / 0.6);
+        box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.72), 0 16px 48px rgb(0 0 0 / 0.7);
     }
 
     [data-part~="settings-sidebar"] {
         width: 240px;
-        padding-top: 16px;
+        min-width: 240px;
+        padding-top: 12px;
     }
 }

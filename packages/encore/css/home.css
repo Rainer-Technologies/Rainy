@@ -1,14 +1,16 @@
-/* Encore: the views, as YouTube Music draws them. Home has no big title,
-   only chips; shelves have big bold titles and covers with no box; "All
-   songs" becomes Quick picks (rows of small covers in columns that scroll
-   sideways); lists are 56px rows. */
+/* Encore: every view in YouTube Music's language.
+   Home has filter chips and bold shelf titles; covers sit frameless with
+   subtle hover play buttons; "All songs" becomes Quick picks (4-row sideways
+   columns); Album and Playlist pages are two-column sticky heroes over 56px
+   rows; Artists, Smart Mix, Explore, Recap and Friends follow the same flat
+   #030303 / #212121 Material dark grammar. Contract selectors only. */
 
 [data-part~="main"] {
-    padding: 24px clamp(16px, 4.5vw, 72px) 40px;
+    padding: 24px clamp(16px, 4.5vw, 72px) 48px;
     font-family: Roboto, Arial, sans-serif;
 }
 
-/* ---- Home: chips, no title ---------------------------------------------- */
+/* ---- Home: chips, no giant heading -------------------------------------- */
 
 html[data-view="library"] [data-part~="view-title"],
 html[data-view="library"] [data-part~="view-subtitle"],
@@ -24,70 +26,75 @@ html[data-view="library"] [data-part~="view-subtitle"],
 
 html[data-view="library"] [data-part~="section-header"] {
     justify-content: flex-start;
-    margin-bottom: 8px;
+    margin-bottom: 12px;
 }
 
 .view-toggle {
-    gap: 12px;
+    gap: 10px;
     padding: 0;
     background: none;
     border: none;
 }
 
-/* Playlist pages keep their title, as big as YouTube Music's. */
+/* Playlist pages keep their bold YouTube Music title. */
 [data-part~="view-title"] {
     font-family: Roboto, Arial, sans-serif;
-    font-size: clamp(32px, 3.2vw, 45px);
+    font-size: clamp(28px, 3vw, 42px);
     font-weight: 700;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    line-height: 1.12;
     color: #fff;
 }
 
 [data-part~="view-subtitle"] {
     color: rgb(255 255 255 / 0.7);
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: 400;
 }
 
 /* ---- Shelves ------------------------------------------------------------ */
 
 .library-section {
-    margin-top: 40px;
+    margin-top: 32px;
 }
 
 .library-section + .library-section {
-    margin-top: 56px;
+    margin-top: 48px;
 }
 
 .section-heading {
-    margin: 0 0 20px;
+    margin: 0 0 18px;
     font-family: Roboto, Arial, sans-serif;
-    font-size: clamp(28px, 2.6vw, 40px);
+    font-size: clamp(24px, 2.3vw, 34px);
     font-weight: 700;
     line-height: 1.15;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
     color: #fff;
 }
 
 .section-header-row {
     align-items: flex-end;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
 }
 
 .section-header-row .section-heading {
     margin-bottom: 0;
 }
 
-/* The sort select, as YouTube Music's outlined "More" pill. */
+/* Sort control: YouTube Music's outlined pill. */
 .section-sort {
-    height: 32px;
-    padding: 0 12px;
-    border-radius: 16px;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 18px;
+    border: 1px solid rgb(255 255 255 / 0.22);
     background: transparent;
+    box-shadow: none;
 }
 
-.section-sort:hover {
+.section-sort:hover,
+.section-sort:focus-within {
     background: rgb(255 255 255 / 0.1);
+    border-color: rgb(255 255 255 / 0.35);
 }
 
 #sort-select {
@@ -102,7 +109,7 @@ html[data-view="library"] [data-part~="section-header"] {
     padding: 0 0 8px;
 }
 
-/* ---- Cards: the cover is the card --------------------------------------- */
+/* ---- Cards: frameless artwork, crisp typography ------------------------- */
 
 .song-card,
 .song-card-horizontal,
@@ -130,7 +137,7 @@ html[data-view="library"] [data-part~="section-header"] {
 }
 
 .song-card-horizontal {
-    width: 200px;
+    width: 190px;
 }
 
 .song-artwork,
@@ -140,37 +147,63 @@ html[data-view="library"] [data-part~="section-header"] {
     background: #212121;
 }
 
-.song-artwork-overlay {
-    background: linear-gradient(to bottom, rgb(0 0 0 / 0.5), transparent 40%, transparent 60%, rgb(0 0 0 / 0.5));
+.song-card-horizontal .song-artwork {
+    border-radius: 4px;
 }
 
+.song-artwork-overlay {
+    background: linear-gradient(to bottom, rgb(0 0 0 / 0.48) 0%, transparent 38%, transparent 58%, rgb(0 0 0 / 0.55) 100%);
+}
+
+/* Shelf & grid card play button: YTM's bottom-right dark hover circle. */
 .play-btn-overlay {
-    width: 48px;
-    height: 48px;
-    background: rgb(0 0 0 / 0.6);
-    box-shadow: none;
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    width: 40px;
+    height: 40px;
+    background: rgb(0 0 0 / 0.72);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.45);
     transform: scale(1);
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.song-card:hover .play-btn-overlay,
+.song-card-horizontal:hover .play-btn-overlay {
+    transform: scale(1.06);
+}
+
+.play-btn-overlay:hover {
+    background: #030303;
+    transform: scale(1.12);
 }
 
 .play-btn-overlay svg {
-    width: 32px;
-    height: 32px;
+    width: 24px;
+    height: 24px;
+    margin-left: 0;
     fill: #fff;
 }
 
 .song-menu-btn {
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
     background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: none;
 }
 
 .song-menu-btn:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.14);
     transform: none;
 }
 
 .song-menu-btn svg {
+    width: 20px;
+    height: 20px;
     fill: #fff;
 }
 
@@ -179,11 +212,12 @@ html[data-view="library"] [data-part~="section-header"] {
 }
 
 .song-title {
+    margin-bottom: 2px;
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
-    line-height: 1.4;
+    line-height: 1.35;
 }
 
 .song-artist,
@@ -192,6 +226,12 @@ html[data-view="library"] [data-part~="section-header"] {
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
     font-weight: 400;
+    line-height: 1.35;
+}
+
+.song-duration {
+    font-size: 13px;
+    color: rgb(255 255 255 / 0.55);
 }
 
 .song-card.playing .song-title,
@@ -199,7 +239,7 @@ html[data-view="library"] [data-part~="section-header"] {
     color: #fff;
 }
 
-/* ---- Quick picks: "All songs" as rows of small covers, in columns ------- */
+/* ---- Quick picks: 4-row sideways columns of 56px song items ------------- */
 
 @media (min-width: 900px) {
     .songs-grid-section {
@@ -207,7 +247,7 @@ html[data-view="library"] [data-part~="section-header"] {
         grid-template-rows: repeat(4, 56px);
         grid-template-columns: none;
         grid-auto-flow: column;
-        grid-auto-columns: minmax(320px, 400px);
+        grid-auto-columns: minmax(320px, 416px);
         gap: 4px 24px;
         overflow-x: auto;
         scrollbar-width: none;
@@ -216,16 +256,17 @@ html[data-view="library"] [data-part~="section-header"] {
 
     .songs-grid-section .song-card {
         display: grid;
-        grid-template-columns: 48px minmax(0, 1fr) 40px;
+        grid-template-columns: 48px minmax(0, 1fr) 44px;
         align-items: center;
-        column-gap: 16px;
+        column-gap: 14px;
         height: 56px;
         padding: 0 4px 0 0;
         border-radius: 4px;
     }
 
-    .songs-grid-section .song-card:hover {
-        background: rgb(255 255 255 / 0.1);
+    .songs-grid-section .song-card:hover,
+    .songs-grid-section .song-card.playing {
+        background: rgb(255 255 255 / 0.08);
     }
 
     .songs-grid-section .song-artwork {
@@ -237,11 +278,18 @@ html[data-view="library"] [data-part~="section-header"] {
         border-radius: 2px;
     }
 
+    .songs-grid-section .song-artwork-overlay {
+        background: rgb(0 0 0 / 0.55);
+    }
+
     .songs-grid-section .play-btn-overlay {
+        position: static;
         width: 48px;
         height: 48px;
-        background: rgb(0 0 0 / 0.5);
+        background: transparent;
+        box-shadow: none;
         border-radius: 2px;
+        transform: none;
     }
 
     .songs-grid-section .play-btn-overlay svg {
@@ -261,7 +309,8 @@ html[data-view="library"] [data-part~="section-header"] {
 
     .songs-grid-section .song-title {
         grid-column: 1 / -1;
-        font-size: 16px;
+        margin-bottom: 1px;
+        font-size: 15px;
     }
 
     .songs-grid-section .song-artist {
@@ -269,6 +318,12 @@ html[data-view="library"] [data-part~="section-header"] {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    .songs-grid-section .song-duration {
+        margin-top: 0;
+        font-size: 14px;
+        color: rgb(255 255 255 / 0.7);
     }
 
     .songs-grid-section .song-duration::before {
@@ -283,12 +338,13 @@ html[data-view="library"] [data-part~="section-header"] {
     }
 }
 
-/* ---- Lists: 56px rows --------------------------------------------------- */
+/* ---- Lists: crisp 56px rows with subtle hairlines ----------------------- */
 
 .songs-list,
 .artist-tracks-list,
 .album-detail-tracks,
 .recent-content {
+    background: transparent;
     font-family: Roboto, Arial, sans-serif;
 }
 
@@ -299,26 +355,31 @@ html[data-view="library"] [data-part~="section-header"] {
 .discover-item,
 .friend-row {
     min-height: 56px;
-    border-radius: 0;
+    border-radius: 2px;
     border: none;
     border-bottom: 1px solid rgb(255 255 255 / 0.1);
     background: transparent;
 }
 
 .song-row:hover,
+.song-row.playing,
 .album-track-row:hover,
+.album-track-row.playing,
 .artist-track-row:hover,
+.artist-track-row.playing,
 .recent-song-row:hover,
 .discover-item:hover,
 .friend-row:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.08);
+    transform: none;
+    border-color: rgb(255 255 255 / 0.1);
 }
 
 .song-row-title,
 .recent-song-title,
 .discover-item-title {
     color: #fff;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
 }
 
@@ -328,20 +389,31 @@ html[data-view="library"] [data-part~="section-header"] {
 .discover-item-artist-album {
     color: rgb(255 255 255 / 0.7);
     font-size: 14px;
+    font-weight: 400;
+}
+
+.song-row-duration {
+    font-variant-numeric: tabular-nums;
 }
 
 .song-row-artwork,
 .recent-song-cover,
 .discover-item-cover {
     border-radius: 2px;
+    box-shadow: none;
 }
 
 /* ---- Albums and artists ------------------------------------------------- */
 
+.album-card-cover {
+    margin-bottom: 10px;
+}
+
 .album-card-title {
     color: #fff;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
+    margin-bottom: 2px;
 }
 
 .album-card-artist,
@@ -354,29 +426,55 @@ html[data-view="library"] [data-part~="section-header"] {
     text-align: center;
 }
 
-.album-detail-hero,
 .artist-hero {
+    border-radius: 0;
     font-family: Roboto, Arial, sans-serif;
 }
 
 .artist-hero h1 {
-    font-size: clamp(32px, 3.2vw, 45px);
+    font-size: clamp(34px, 3.8vw, 54px);
     font-weight: 700;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    line-height: 1.08;
 }
 
-/* ---- Smart Mix ---------------------------------------------------------- */
+#artist-play-all-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 20px;
+    border-radius: 18px;
+    border: none;
+    background: #fff;
+    color: #030303;
+    font-family: Roboto, Arial, sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    box-shadow: none;
+}
+
+#artist-play-all-btn:hover {
+    background: rgb(255 255 255 / 0.85);
+    transform: none;
+    box-shadow: none;
+}
+
+#artist-play-all-btn svg {
+    fill: #030303;
+}
+
+/* ---- Smart Mix ("Mixed for you") ---------------------------------------- */
 
 .mix-hero,
 .mix-detail-head {
     background: transparent;
     border: none;
-    padding: 0;
+    border-radius: 0;
+    padding: 8px 0 20px;
 }
 
 .mix-card-title {
     color: #fff;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
 }
 
@@ -389,25 +487,50 @@ html[data-view="library"] [data-part~="section-header"] {
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    border: 1px solid rgb(255 255 255 / 0.22);
     background: transparent;
+    color: #fff;
 }
 
-/* ---- An album's page and a playlist's, as YouTube Music's -----------------
-   Two columns: on the left, centred, the cover, the title, the details and the
-   round buttons (Play a white disc); on the right, the songs as tall rows. */
+.mix-nav .icon-btn-small:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.1);
+}
 
-/* Play: a white disc with a black triangle (its words stay for screen readers). */
+[data-part~="view-smartmix"] button:not(.album-play-btn):not(.album-back-btn):not(.icon-btn-small):not(.recent-tab):not(.view-toggle-btn) {
+    height: 36px;
+    min-height: 36px;
+    border-radius: 18px;
+    border-color: rgb(255 255 255 / 0.22);
+    font-family: Roboto, Arial, sans-serif;
+    font-weight: 500;
+}
+
+.mix-hero .album-play-btn {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+}
+
+.mix-hero .album-play-btn svg {
+    width: 30px;
+    height: 30px;
+}
+
+/* ---- Album & Playlist pages: two-column YouTube Music hero + tracks ----- */
+
 .playlist-actions {
     display: flex;
-    gap: 8px;
+    gap: 12px;
     margin-top: 16px;
 }
 
 .album-play-btn,
 #playlist-play-btn {
-    width: 64px;
-    height: 64px;
+    width: 56px;
+    height: 56px;
+    min-width: 56px;
+    min-height: 56px;
     padding: 0;
     gap: 0;
     justify-content: center;
@@ -428,8 +551,8 @@ html[data-view="library"] [data-part~="section-header"] {
 
 .album-play-btn svg,
 #playlist-play-btn svg {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     fill: #030303;
 }
 
@@ -438,12 +561,30 @@ html[data-view="library"] [data-part~="section-header"] {
     display: none;
 }
 
-/* The other buttons beside it: outlined circles. */
+/* Shuffle & Add to Queue pills beside Play on album pages. */
+.album-detail-info button:not(.album-play-btn) {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 16px;
+    border-radius: 18px;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    background: transparent;
+    color: #fff;
+    font-family: Roboto, Arial, sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.album-detail-info button:not(.album-play-btn):hover {
+    background: rgb(255 255 255 / 0.1);
+    border-color: rgb(255 255 255 / 0.35);
+}
+
 #playlist-settings-btn {
     width: 40px;
     height: 40px;
     border-radius: 50%;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    border: 1px solid rgb(255 255 255 / 0.22);
     background: transparent;
 }
 
@@ -455,11 +596,18 @@ html[data-view="library"] [data-part~="section-header"] {
     fill: #fff;
 }
 
+.album-detail-hero {
+    background: transparent;
+    border: none;
+    padding: 8px 0 16px;
+    font-family: Roboto, Arial, sans-serif;
+}
+
 .album-detail-cover {
     width: 264px;
     height: 264px;
-    border-radius: 8px;
-    box-shadow: none;
+    border-radius: 4px;
+    box-shadow: 0 12px 36px rgb(0 0 0 / 0.55);
     overflow: hidden;
 }
 
@@ -475,13 +623,15 @@ html[data-view="library"] [data-part~="section-header"] {
     color: #fff;
     font-size: 32px;
     font-weight: 700;
-    line-height: 1.2;
+    letter-spacing: -0.02em;
+    line-height: 1.18;
 }
 
 .album-detail-type {
     order: -1;
     color: rgb(255 255 255 / 0.7);
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: 400;
     letter-spacing: 0;
     text-transform: none;
 }
@@ -494,39 +644,29 @@ html[data-view="library"] [data-part~="section-header"] {
 
 .album-detail-meta {
     color: rgb(255 255 255 / 0.7);
-    font-size: 16px;
+    font-size: 14px;
 }
 
-.album-detail-info .album-play-btn {
-    margin-top: 20px;
-}
-
-/* The songs: tall rows, no lines between them. */
+/* Album tracks: clean 56px rows matching YouTube Music's exact density. */
 .album-track-row {
     display: grid;
     grid-template-columns: 40px minmax(0, 1fr) auto;
     align-items: center;
     column-gap: 16px;
-    min-height: 76px;
-    padding: 0 16px 0 8px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-}
-
-.album-track-row:hover {
-    background: rgb(255 255 255 / 0.1);
+    min-height: 56px;
+    padding: 6px 48px 6px 8px;
 }
 
 .album-track-num {
-    color: rgb(255 255 255 / 0.7);
-    font-size: 16px;
+    color: rgb(255 255 255 / 0.65);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
     text-align: center;
 }
 
 .album-track-title {
     color: #fff;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
 }
 
@@ -537,26 +677,30 @@ html[data-view="library"] [data-part~="section-header"] {
 }
 
 .album-track-duration {
-    font-size: 16px;
+    font-variant-numeric: tabular-nums;
 }
 
 .album-back-btn,
 #artist-back-btn {
     color: rgb(255 255 255 / 0.7);
     font-size: 14px;
+    font-weight: 500;
     background: none;
     border: none;
+    border-radius: 18px;
 }
 
-.album-back-btn:hover {
+.album-back-btn:hover,
+#artist-back-btn:hover {
     color: #fff;
+    background: rgb(255 255 255 / 0.1);
 }
 
 @media (min-width: 900px) {
     [data-part~="album-detail"]:not(.hidden) {
         display: grid;
-        grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-        column-gap: clamp(32px, 4vw, 80px);
+        grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+        column-gap: clamp(32px, 4vw, 72px);
         align-items: start;
     }
 
@@ -573,7 +717,7 @@ html[data-view="library"] [data-part~="section-header"] {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 24px;
+        gap: 20px;
         padding: 16px 0 0;
         background: none;
         text-align: center;
@@ -583,16 +727,20 @@ html[data-view="library"] [data-part~="section-header"] {
         align-items: center;
     }
 
-    .album-detail-tracks {
-        grid-column: 2;
-        padding-top: 16px;
+    .album-detail-info > div:last-child {
+        justify-content: center;
     }
 
-    /* A playlist: its head becomes the left column, with a cover of its own. */
+    .album-detail-tracks {
+        grid-column: 2;
+        padding-top: 12px;
+    }
+
+    /* Playlist page: sticky cover + controls on left, tracks on right. */
     html[data-view="playlist"] [data-part~="main"] {
         display: grid;
-        grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-        column-gap: clamp(32px, 4vw, 80px);
+        grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+        column-gap: clamp(32px, 4vw, 72px);
         align-content: start;
         align-items: start;
     }
@@ -613,16 +761,17 @@ html[data-view="library"] [data-part~="section-header"] {
         text-align: center;
     }
 
-    /* The playlist's own cover; with none, a tile in the song's colours. */
+    /* Playlist cover: its real cover, or a subtle tinted tile with a Material note. */
     html[data-view="playlist"] [data-part~="playlist-cover"] {
         display: block;
         width: 264px;
         height: 264px;
-        border-radius: 8px;
+        border-radius: 4px;
         overflow: hidden;
+        box-shadow: 0 12px 36px rgb(0 0 0 / 0.55);
         background:
             url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'><path fill='white' fill-opacity='.9' d='M400-120q-66 0-113-47t-47-113q0-66 47-113t113-47q23 0 42.5 5.5T480-418v-422h240v160H560v400q0 66-47 113t-113 47Z'/></svg>") center / 96px no-repeat,
-            linear-gradient(135deg, rgb(var(--theme-ambient, 255 0 51) / 0.9), rgb(var(--theme-ambient, 255 0 51) / 0.35) 55%, #212121);
+            linear-gradient(135deg, rgb(var(--theme-ambient, 255 0 51) / 0.85), rgb(var(--theme-ambient-2, 33 33 33) / 0.45) 58%, #212121);
     }
 
     html[data-view="playlist"] [data-part~="playlist-cover"] img {
@@ -635,7 +784,7 @@ html[data-view="library"] [data-part~="section-header"] {
     html[data-view="playlist"] .title-row {
         flex-direction: column;
         align-items: center;
-        gap: 16px;
+        gap: 14px;
     }
 
     html[data-view="playlist"] [data-part~="view-title"] {
@@ -644,20 +793,20 @@ html[data-view="library"] [data-part~="section-header"] {
 
     html[data-view="playlist"] .playlist-actions {
         justify-content: center;
-        margin-top: 24px;
+        margin-top: 20px;
     }
 
-    /* One row of round buttons, as YouTube Music's: the view switch, Play, the menu. */
+    /* Centered action cluster: view switch, Play disc, menu button. */
     html[data-view="playlist"] #playlist-menu-container {
         position: absolute;
-        bottom: 12px;
-        left: calc(50% + 48px);
+        bottom: 8px;
+        left: calc(50% + 44px);
     }
 
     html[data-view="playlist"] .view-toggle {
         position: absolute;
-        bottom: 16px;
-        right: calc(50% + 48px);
+        bottom: 10px;
+        right: calc(50% + 44px);
         gap: 8px;
     }
 
@@ -669,7 +818,6 @@ html[data-view="library"] [data-part~="section-header"] {
         margin-top: 0;
     }
 
-    /* Its songs: one column of tall rows, the length on the right. */
     html[data-view="playlist"] .songs-grid-section {
         grid-template-rows: none;
         grid-template-columns: minmax(0, 1fr);
@@ -680,8 +828,10 @@ html[data-view="library"] [data-part~="section-header"] {
     }
 
     html[data-view="playlist"] .songs-grid-section .song-card {
-        height: 64px;
+        height: 58px;
         padding: 0 8px;
+        border-radius: 2px;
+        border-bottom: 1px solid rgb(255 255 255 / 0.1);
     }
 
     html[data-view="playlist"] .songs-grid-section .song-info {
@@ -697,7 +847,8 @@ html[data-view="library"] [data-part~="section-header"] {
         grid-column: 2;
         grid-row: 1 / span 2;
         align-self: center;
-        font-size: 16px;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
     }
 
     html[data-view="playlist"] .songs-grid-section .song-duration::before {
@@ -705,31 +856,79 @@ html[data-view="library"] [data-part~="section-header"] {
     }
 }
 
-/* The library's own search and sort, as YouTube Music's field and pill. */
+/* ---- Discover ("Explore"), Insights ("Recap") & Friends ----------------- */
+
+[data-part~="view-discover"],
+[data-part~="view-insights"],
+[data-part~="view-friends"] {
+    font-family: Roboto, Arial, sans-serif;
+}
+
+[data-part~="view-discover"] input {
+    font-family: Roboto, Arial, sans-serif;
+}
+
+.chat-message {
+    border-radius: 16px;
+    font-family: Roboto, Arial, sans-serif;
+}
+
+.chat-card {
+    background: #212121;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 4px;
+}
+
+[data-part~="listen-banner"] {
+    background: #212121;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 8px;
+}
+
+/* ---- Library search & sort controls ------------------------------------- */
+
 .albums-search-wrapper,
 .artists-search-wrapper {
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.1);
-    border: 1px solid transparent;
+    background: rgb(255 255 255 / 0.12);
+    border: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.albums-search-wrapper:focus-within,
+.artists-search-wrapper:focus-within {
+    background: #030303;
+    border-color: rgb(255 255 255 / 0.3);
 }
 
 .albums-search-input,
 .artists-search-input {
     background: transparent;
     border: none;
+    box-shadow: none;
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
 }
 
+.albums-search-input:focus,
+.artists-search-input:focus {
+    box-shadow: none;
+    border: none;
+}
+
 .albums-sort-select {
-    height: 32px;
-    padding: 0 28px 0 12px;
-    border-radius: 16px;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    height: 36px;
+    min-height: 36px;
+    padding: 0 28px 0 14px;
+    border-radius: 18px;
+    border: 1px solid rgb(255 255 255 / 0.22);
     background-color: transparent;
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
     font-weight: 500;
+}
+
+.albums-sort-select:hover {
+    background-color: rgb(255 255 255 / 0.1);
 }

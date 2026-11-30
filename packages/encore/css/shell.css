@@ -1,16 +1,21 @@
-/* Encore: the shell, as YouTube Music draws it. A black canvas the song's
-   colours wash over (index.js); a 64px top bar with the guide button, the
-   mark, and a wide search box; a 240px guide of rounded 48px rows with
-   Material icons; and menus, dialogs, chips and buttons in the same language.
-   All of it styles what Rainy builds and never removes a control
-   (docs/THEMES.md). */
+/* Encore: the shell, as YouTube Music draws it. A #030303 canvas washed with
+   the playing song's perceptual OKLCH colours (index.js); a 64px top bar with
+   the guide button, the red disc mark, and a clean flat search box; a 240px
+   guide of rounded 48px rows (folding to a 72px mini-guide of icon+label
+   tiles); and menus, dialogs, search palette, chips, buttons and login in the
+   same Material dark language. All rules target contract selectors only. */
+
+* {
+    scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+}
 
 body {
+    background: #030303;
     font-family: Roboto, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
 }
 
-/* ---- The canvas and the wash ------------------------------------------- */
+/* ---- The canvas and the dual-lobe ambient wash ------------------------- */
 
 [data-part~="app"],
 [data-part~="app-body"],
@@ -21,14 +26,29 @@ body {
 #rainy-theme-layer .theme-encore-wash {
     position: absolute;
     inset: 0 0 auto 0;
-    height: 640px;
-    opacity: 0;
-    background: linear-gradient(to bottom, rgb(var(--theme-ambient, 0 0 0) / 0.3), rgb(var(--theme-ambient, 0 0 0) / 0.08) 55%, transparent);
-    transition: opacity 1.4s ease, background 1.4s ease;
+    height: 620px;
+    opacity: 0.75;
+    background:
+        radial-gradient(ellipse 75% 70% at 18% -10%, rgb(135 28 52 / 0.22), transparent 70%),
+        radial-gradient(ellipse 65% 65% at 82% -15%, rgb(38 56 120 / 0.16), transparent 68%),
+        linear-gradient(to bottom, rgb(255 255 255 / 0.03), transparent 55%);
+    transition: opacity 1.1s ease, background 1.4s ease;
 }
 
 #rainy-theme-layer .theme-encore-wash.is-on {
     opacity: 1;
+    background:
+        radial-gradient(ellipse 80% 75% at 20% -12%, rgb(var(--theme-ambient, 0 0 0) / 0.34), transparent 68%),
+        radial-gradient(ellipse 70% 68% at 84% -8%, rgb(var(--theme-ambient-2, 0 0 0) / 0.22), transparent 66%),
+        linear-gradient(to bottom, rgb(var(--theme-ambient, 0 0 0) / 0.24), rgb(var(--theme-ambient, 0 0 0) / 0.06) 58%, transparent);
+}
+
+#rainy-theme-layer .theme-encore-wash.is-low.is-on {
+    background: linear-gradient(to bottom, rgb(var(--theme-ambient, 0 0 0) / 0.24), transparent 65%);
+}
+
+#rainy-theme-layer .theme-encore-wash.is-dim {
+    opacity: 0;
 }
 
 #rainy-theme-layer .theme-encore-wash.is-still {
@@ -39,23 +59,38 @@ body {
 
 [data-part~="header"] {
     height: 64px;
-    padding: 0 16px 0 0;
-    background: rgb(3 3 3 / 0.82);
+    padding: 0 24px 0 0;
+    background: rgb(3 3 3 / 0.78);
     border-bottom: 1px solid rgb(255 255 255 / 0.1);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+html[data-fullscreen="true"] [data-part~="header"] {
+    background: #030303;
+    border-bottom-color: rgb(255 255 255 / 0.12);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 [data-part~="header-start"] {
-    gap: 4px;
-    padding-left: 8px;
+    gap: 8px;
+    padding-left: 16px;
     width: 240px;
     border-right: none;
+}
+
+[data-part~="header-start"] > div:first-child {
+    width: 40px;
 }
 
 #sidebar-toggle {
     width: 40px;
     height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px;
     border-radius: 50%;
     color: #fff;
     background: none;
@@ -71,14 +106,14 @@ body {
     fill: #fff;
 }
 
-/* The mark: a red disc with a ring and a play triangle, then the name. */
+/* The mark: YouTube Music's red disc with concentric ring and play triangle. */
 [data-part~="logo"] {
     display: none;
 }
 
 [data-part~="brand"] {
-    gap: 2px;
-    padding-left: 12px;
+    gap: 4px;
+    padding-left: 8px;
 }
 
 [data-part~="brand"]::before {
@@ -87,11 +122,11 @@ body {
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: #ff0033 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'><circle cx='13' cy='13' r='7.6' fill='none' stroke='white' stroke-width='1.3'/><path d='M11 9.6v6.8l5.6-3.4z' fill='white'/></svg>") center / 26px 26px no-repeat;
+    background: #ff0033 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'><circle cx='13' cy='13' r='7.9' fill='none' stroke='white' stroke-width='1.15'/><path d='M10.8 9.4v7.2l6.1-3.6z' fill='white'/></svg>") center / 26px 26px no-repeat;
 }
 
 [data-part~="brand"] span {
-    margin-left: 4px;
+    margin-left: 3px;
     background: none;
     -webkit-text-fill-color: currentColor;
     color: #fff;
@@ -99,6 +134,7 @@ body {
     font-size: 20px;
     font-weight: 700;
     letter-spacing: -0.04em;
+    line-height: 1;
     animation: none;
 }
 
@@ -106,40 +142,82 @@ body {
     gap: 8px;
 }
 
+/* Flat YouTube Music search box (resets Rainy's pill input inside). */
 [data-part~="search"] {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     height: 40px;
-    padding: 0 12px;
+    padding: 0 16px;
     border-radius: 8px;
     background: rgb(255 255 255 / 0.15);
-    border: 1px solid rgb(255 255 255 / 0.1);
+    border: 1px solid rgb(255 255 255 / 0.15);
     box-shadow: none;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+[data-part~="search"]:hover {
+    background: rgb(255 255 255 / 0.19);
 }
 
 [data-part~="search"]:focus-within {
-    background: #212121;
-    border-color: rgb(255 255 255 / 0.2);
-    box-shadow: none;
+    background: #030303;
+    border-color: rgb(255 255 255 / 0.3);
+    box-shadow: 0 4px 20px rgb(0 0 0 / 0.45);
 }
 
 [data-part~="search"] svg {
-    width: 24px;
-    height: 24px;
-    fill: rgb(255 255 255 / 0.7);
+    position: static;
+    transform: none;
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    fill: rgb(255 255 255 / 0.65);
     opacity: 1;
+    transition: fill 0.15s ease;
+}
+
+[data-part~="search"]:focus-within svg {
+    fill: #fff;
 }
 
 #search-input {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
-    font-size: 16px;
+    font-size: 15px;
+    font-weight: 400;
+    box-shadow: none;
+}
+
+#search-input:focus,
+#search-input:focus-visible {
+    outline: none;
+    border: none;
+    background: transparent;
+    box-shadow: none;
 }
 
 #search-input::placeholder {
-    color: rgb(255 255 255 / 0.5);
+    color: rgb(255 255 255 / 0.55);
 }
 
 @media (min-width: 900px) {
+    /* Stay above the inset full player / light show (z-index: 190) so the account dropdown
+       never paints behind it, while remaining below dialogs, settings and search overlays. */
+    [data-part~="header"] {
+        z-index: 250;
+    }
+
+    [data-part~="sidebar"] {
+        z-index: 195;
+    }
+
     [data-part~="header-actions"] {
         flex: 1;
         min-width: 0;
@@ -148,14 +226,18 @@ body {
 
     [data-part~="search"] {
         flex: 0 1 480px;
+        width: auto;
         margin-right: auto;
-        margin-left: 24px;
+        margin-left: 36px;
     }
 }
 
 .header-icon-btn {
     width: 40px;
     height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px;
     border-radius: 50%;
     background: none;
     border: none;
@@ -170,7 +252,7 @@ body {
     fill: #fff;
 }
 
-/* The account: just the avatar, as a small circle. */
+/* Account: compact circular avatar, no name pill or chevron. */
 [data-part~="user-name"] {
     display: none;
 }
@@ -185,6 +267,12 @@ body {
 
 [data-part~="user-menu-trigger"]:hover {
     background: rgb(255 255 255 / 0.1);
+    border-color: transparent;
+}
+
+[data-part~="user-menu"].open [data-part~="user-menu-trigger"] {
+    background: rgb(255 255 255 / 0.15);
+    border-color: transparent;
 }
 
 [data-part~="user-menu-arrow"] {
@@ -201,13 +289,13 @@ body {
 }
 
 [data-part~="user-dropdown"] {
-    top: calc(100% + 6px);
+    top: calc(100% + 8px);
     min-width: 260px;
     padding: 8px 0;
     border-radius: 8px;
     background: #212121;
-    border: none;
-    box-shadow: 0 4px 32px rgb(0 0 0 / 0.5);
+    border: 1px solid rgb(255 255 255 / 0.1);
+    box-shadow: 0 4px 32px rgb(0 0 0 / 0.6);
 }
 
 /* ---- The guide ---------------------------------------------------------- */
@@ -215,7 +303,7 @@ body {
 [data-part~="sidebar"] {
     width: 240px;
     background: #030303;
-    border-right: 1px solid rgb(255 255 255 / 0.1);
+    border-right: 1px solid rgb(255 255 255 / 0.12);
     padding: 8px 8px 0;
 }
 
@@ -236,7 +324,7 @@ body {
 [data-part~="nav-section"] + [data-part~="nav-section"] {
     margin-top: 12px;
     padding-top: 12px;
-    border-top: 1px solid rgb(255 255 255 / 0.15);
+    border-top: 1px solid rgb(255 255 255 / 0.14);
 }
 
 .nav-item,
@@ -244,15 +332,15 @@ body {
     height: 48px;
     min-height: 48px;
     margin: 0;
-    padding: 0 12px;
-    gap: 24px;
+    padding: 0 16px;
+    gap: 20px;
     border: none;
     border-left: none;
     border-radius: 8px;
     color: #fff;
     background: none;
     font-family: Roboto, Arial, sans-serif;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 400;
     letter-spacing: 0;
 }
@@ -266,20 +354,20 @@ body {
 
 .nav-item:hover,
 .nav-more-toggle:hover {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.08);
     color: #fff;
 }
 
 .nav-item.active {
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.12);
     color: #fff;
-    font-weight: 400;
+    font-weight: 500;
 }
 
-/* Rainy's "More": one more row, its chevron at the end. */
+/* Rainy's "More": rounded row with a subtle trailing chevron. */
 .nav-more-toggle {
     width: 100%;
-    color: rgb(255 255 255 / 0.7);
+    color: rgb(255 255 255 / 0.72);
     font-size: 14px;
     font-weight: 400;
     letter-spacing: 0;
@@ -289,29 +377,29 @@ body {
 .nav-more-toggle svg {
     width: 20px;
     height: 20px;
-    fill: rgb(255 255 255 / 0.7);
+    fill: rgb(255 255 255 / 0.72);
     margin-left: auto;
 }
 
-/* "Browse" becomes the small title of the Library group, still folding it. */
+/* "Browse" becomes Library's compact group toggle. */
 #nav-browse-toggle {
     height: 36px;
-    padding: 0 12px;
-    color: #fff;
+    padding: 0 16px;
+    color: rgb(255 255 255 / 0.9);
     font-family: Roboto, Arial, sans-serif;
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 500;
     letter-spacing: 0;
     text-transform: none;
 }
 
 #nav-browse-toggle svg {
-    fill: rgb(255 255 255 / 0.7);
+    fill: rgb(255 255 255 / 0.65);
 }
 
-/* Playlists: "+ New playlist" as a pill, then the list in plain rows. */
+/* Playlists: "+ New playlist" pill button, then compact rows. */
 .nav-header-row {
-    padding: 4px 4px 8px;
+    padding: 4px 8px 12px;
 }
 
 #sidebar-new-playlist {
@@ -326,6 +414,7 @@ body {
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
     font-weight: 500;
+    transition: background 0.15s ease;
 }
 
 #sidebar-new-playlist::after {
@@ -337,17 +426,18 @@ body {
 }
 
 #sidebar-new-playlist svg {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     fill: #fff;
 }
 
 #sidebar-playlists .nav-item {
     height: auto;
-    min-height: 40px;
-    padding: 8px 12px;
-    gap: 12px;
+    min-height: 44px;
+    padding: 6px 14px;
+    gap: 14px;
     font-size: 14px;
+    font-weight: 400;
 }
 
 #sidebar-playlists .nav-item svg {
@@ -355,31 +445,49 @@ body {
     height: 20px;
 }
 
-/* Folded, the guide is a 72px column of icons with their names under them. */
+#sidebar-playlists .nav-item img {
+    width: 24px;
+    height: 24px;
+    border-radius: 2px;
+    box-shadow: none;
+}
+
+/* Folded mini-guide: 72px rail of centered icon + 10px label tiles. */
 @media (min-width: 900px) {
     html[data-sidebar="collapsed"] [data-part~="sidebar"] {
         width: 72px;
-        padding: 4px 0 0;
+        padding: 4px 4px 0;
+        border-right-color: transparent;
     }
 
     html[data-sidebar="collapsed"] .nav-item,
     html[data-sidebar="collapsed"] .nav-more-toggle {
         flex-direction: column;
         justify-content: center;
-        gap: 4px;
-        height: 74px;
-        padding: 14px 0;
-        border-radius: 10px;
+        align-items: center;
+        gap: 6px;
+        width: 64px;
+        height: 68px;
+        min-height: 68px;
+        margin: 0 auto;
+        padding: 10px 4px;
+        border-radius: 8px;
         font-size: 10px;
+        line-height: 1.2;
     }
 
-    html[data-sidebar="collapsed"] .nav-item span {
+    html[data-sidebar="collapsed"] .nav-item span,
+    html[data-sidebar="collapsed"] .nav-more-toggle span {
         display: block;
-        max-width: 64px;
+        max-width: 60px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
         text-align: center;
+    }
+
+    html[data-sidebar="collapsed"] .nav-more-toggle svg {
+        margin-left: 0;
     }
 
     html[data-sidebar="collapsed"] [data-part~="nav-section"] + [data-part~="nav-section"] {
@@ -388,14 +496,10 @@ body {
         padding-top: 0;
     }
 
-    html[data-sidebar="collapsed"] #sidebar-new-playlist::after {
-        content: none;
-    }
-
-    html[data-sidebar="collapsed"] #sidebar-new-playlist {
-        width: 48px;
-        height: 48px;
-        border-radius: 50%;
+    html[data-sidebar="collapsed"] #sidebar-playlists .nav-item {
+        padding: 10px 4px;
+        gap: 6px;
+        font-size: 10px;
     }
 }
 
@@ -403,16 +507,17 @@ body {
 
 .context-menu {
     padding: 8px 0;
-    border-radius: 8px;
+    border-radius: 4px;
     background: #212121;
-    border: none;
-    box-shadow: 0 4px 32px rgb(0 0 0 / 0.6);
+    border: 1px solid rgb(255 255 255 / 0.1);
+    box-shadow: 0 4px 32px rgb(0 0 0 / 0.65);
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 .context-menu-item,
 .dropdown-item {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 16px;
     gap: 16px;
     border-radius: 0;
@@ -429,24 +534,29 @@ body {
 
 .context-menu-item svg,
 .dropdown-item svg {
-    width: 24px;
-    height: 24px;
-    fill: #fff;
+    width: 22px;
+    height: 22px;
+    fill: rgb(255 255 255 / 0.85);
     opacity: 1;
 }
 
-/* ---- Dialogs ------------------------------------------------------------ */
+/* ---- Dialogs & Overlays ------------------------------------------------- */
 
 .modal-overlay {
-    background: rgb(0 0 0 / 0.7);
+    background: rgb(0 0 0 / 0.72);
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 .modal-content {
     border-radius: 4px;
     background: #212121;
-    border: none;
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.6);
+    border: 1px solid rgb(255 255 255 / 0.1);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.7);
+}
+
+.modal-header {
+    border-bottom-color: rgb(255 255 255 / 0.1);
 }
 
 .modal-header h2 {
@@ -455,10 +565,28 @@ body {
     font-weight: 700;
 }
 
+.global-search-overlay,
+.shortcut-overlay {
+    font-family: Roboto, Arial, sans-serif;
+}
+
+.global-search-overlay > div:first-child {
+    background: rgb(0 0 0 / 0.72);
+    backdrop-filter: none;
+}
+
+.global-search-overlay > div:last-child {
+    background: #212121;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 8px;
+    box-shadow: 0 16px 64px rgb(0 0 0 / 0.75);
+}
+
 /* ---- Buttons, chips, fields --------------------------------------------- */
 
 .btn {
     height: 36px;
+    min-height: 36px;
     padding: 0 16px;
     border-radius: 18px;
     font-family: Roboto, Arial, sans-serif;
@@ -482,25 +610,39 @@ body {
 
 .btn-secondary {
     background: transparent;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    border: 1px solid rgb(255 255 255 / 0.22);
     color: #fff;
 }
 
 .btn-secondary:hover {
     background: rgb(255 255 255 / 0.1);
+    border-color: rgb(255 255 255 / 0.35);
+}
+
+.btn-danger {
+    background: #ff0033;
+    color: #fff;
+    border: none;
+}
+
+.btn-danger:hover {
+    background: #d9002b;
+    box-shadow: none;
 }
 
 .recent-tab,
 .view-toggle-btn {
-    height: 32px;
-    padding: 0 12px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 14px;
     border-radius: 8px;
-    border: none;
+    border: 1px solid rgb(255 255 255 / 0.1);
     background: rgb(255 255 255 / 0.1);
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
     font-weight: 500;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .recent-tab:hover,
@@ -511,6 +653,7 @@ body {
 .recent-tab.active,
 .view-toggle-btn.active {
     background: #fff;
+    border-color: #fff;
     color: #030303;
 }
 
@@ -521,7 +664,7 @@ body {
 .form-input {
     border-radius: 4px;
     background: rgb(255 255 255 / 0.1);
-    border: 1px solid transparent;
+    border: 1px solid rgb(255 255 255 / 0.12);
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
 }
@@ -529,10 +672,10 @@ body {
 .form-input:focus {
     border-color: #fff;
     box-shadow: none;
-    background: rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.12);
 }
 
-/* Switches: red when on. */
+/* Switches: YouTube red when on. */
 .toggle-switch input:checked + .toggle-slider {
     background: rgb(255 0 51 / 0.5);
 }
@@ -541,29 +684,52 @@ body {
     background: #ff0033;
 }
 
-/* ---- Notices: a snackbar at the bottom left ------------------------------ */
+/* ---- Notices: snackbar at bottom left ----------------------------------- */
 
 [data-part~="toasts"] {
     left: 24px;
     right: auto;
-    bottom: calc(var(--player-height) + 24px);
+    bottom: calc(var(--player-height) + 20px);
     top: auto;
     align-items: flex-start;
 }
 
 .toast {
     min-height: 48px;
-    padding: 14px 24px;
+    padding: 12px 20px;
     border-radius: 4px;
     background: #212121;
-    border: none;
+    border: 1px solid rgb(255 255 255 / 0.1);
     color: #fff;
     font-family: Roboto, Arial, sans-serif;
     font-size: 14px;
-    box-shadow: 0 4px 24px rgb(0 0 0 / 0.5);
+    box-shadow: 0 4px 24px rgb(0 0 0 / 0.6);
 }
 
-/* ---- The boot splash: the mark, big ------------------------------------- */
+/* ---- Login & Setup screens ---------------------------------------------- */
+
+[data-part~="login"],
+[data-part~="setup"] {
+    background: #030303;
+    font-family: Roboto, Arial, sans-serif;
+}
+
+[data-part~="login"]::before,
+[data-part~="setup"]::before {
+    background:
+        radial-gradient(ellipse 65% 55% at 50% 0%, rgb(255 0 51 / 0.16), transparent 65%),
+        radial-gradient(ellipse 50% 45% at 80% 100%, rgb(255 255 255 / 0.05), transparent 60%);
+}
+
+[data-part~="login"] > div,
+[data-part~="setup"] > div {
+    background: #161616;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 8px;
+    box-shadow: 0 16px 48px rgb(0 0 0 / 0.7);
+}
+
+/* ---- Boot splash: the red YouTube Music disc ---------------------------- */
 
 [data-part~="splash"] {
     background: #030303;
@@ -578,5 +744,5 @@ body {
     width: 80px;
     height: 80px;
     border-radius: 50%;
-    background: #ff0033 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'><circle cx='13' cy='13' r='7.6' fill='none' stroke='white' stroke-width='1.3'/><path d='M11 9.6v6.8l5.6-3.4z' fill='white'/></svg>") center / 80px 80px no-repeat;
+    background: #ff0033 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'><circle cx='13' cy='13' r='7.9' fill='none' stroke='white' stroke-width='1.15'/><path d='M10.8 9.4v7.2l6.1-3.6z' fill='white'/></svg>") center / 80px 80px no-repeat;
 }
