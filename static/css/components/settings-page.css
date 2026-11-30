@@ -1528,6 +1528,15 @@
     text-decoration: underline;
 }
 
+#about-version a {
+    color: inherit;
+    text-decoration: none;
+}
+
+#about-version a:hover {
+    text-decoration: underline;
+}
+
 /* ---------------------------------------------------------------------
    Light show environments: the picker (a card with a picture each) and the
    packages installed on the server.

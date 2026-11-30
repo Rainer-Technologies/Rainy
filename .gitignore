@@ -26,6 +26,7 @@ data/
 venv/
 .pytest_cache/
 .claude/
+build_info.json
 
 # Packed light show environments (scripts/pack_environment.py)
 dist/

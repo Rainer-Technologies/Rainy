@@ -4402,7 +4402,28 @@ export class RainyApp {
         this._aboutLoaded = true;
 
         const versionEl = document.getElementById('about-version');
-        if (versionEl) versionEl.textContent = `v${about.version}`;
+        if (versionEl) {
+            const expected = about.date && about.short_commit
+                ? `${about.date} (${about.short_commit})`
+                : null;
+            if (about.commit_url && expected && about.version === expected) {
+                const link = document.createElement('a');
+                link.href = about.commit_url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = about.short_commit;
+                versionEl.replaceChildren(`${about.date} (`, link, ')');
+            } else if (about.commit_url) {
+                const link = document.createElement('a');
+                link.href = about.commit_url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = about.version;
+                versionEl.replaceChildren(link);
+            } else {
+                versionEl.textContent = about.version;
+            }
+        }
         const authorEl = document.getElementById('about-author');
         if (authorEl) authorEl.textContent = about.author;
         const licenseEl = document.getElementById('about-license');

@@ -1,5 +1,15 @@
 .env
-.git
+# Keep only minimal git metadata for the source stage to stamp build_info.json
+# (never .git/config, hooks, index, or logs); the stage deletes .git afterwards.
+.git/**
+!.git/HEAD
+!.git/packed-refs
+!.git/shallow
+!.git/refs
+!.git/refs/**
+!.git/objects
+!.git/objects/**
+build_info.json
 .gitignore
 .DS_Store
 __pycache__/

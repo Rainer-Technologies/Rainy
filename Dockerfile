@@ -1,5 +1,19 @@
 FROM node:22-slim AS node_runtime
 
+# Stamp build_info.json from git (or build-args) and strip .git so the final
+# image reports the exact commit date and hash without shipping git metadata.
+FROM python:3.12-slim AS source
+RUN apt-get update -qq >/dev/null \
+    && apt-get install --no-install-recommends -y -qq git >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . ./
+ARG RAINY_VERSION=""
+ARG RAINY_COMMIT=""
+ARG RAINY_COMMIT_DATE=""
+RUN python3 utils/about.py --write-build-info \
+    && rm -rf .git
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -58,7 +72,7 @@ RUN cd /app/wrapped-video \
     && npm ci --no-audit --no-fund \
     && npx remotion browser ensure
 
-COPY . ./
+COPY --from=source /src ./
 RUN chmod +x /app/docker-entrypoint.sh
 
 EXPOSE 6969
