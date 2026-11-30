@@ -62,6 +62,12 @@ export const PLAYLIST_ICON_COLORS = [
     '#ffcc00'  // Yellow
 ];
 
+/** Theme contract icon name (docs/THEMES.md#icons) for a playlist icon id. */
+export function playlistIconName(iconId) {
+    if (iconId === 'like') return 'thumb-up';
+    return PLAYLIST_ICONS[iconId] ? iconId : 'music-note';
+}
+
 /**
  * Get SVG element for a playlist icon
  * @param {string} iconId - Icon identifier
@@ -70,5 +76,5 @@ export const PLAYLIST_ICON_COLORS = [
  */
 export function getPlaylistIconSvg(iconId, color = 'currentColor') {
     const icon = PLAYLIST_ICONS[iconId] || PLAYLIST_ICONS['music-note'];
-    return `<svg viewBox="0 0 24 24" fill="${color}"><path d="${icon.path}"/></svg>`;
+    return `<svg data-icon="${playlistIconName(iconId)}" viewBox="0 0 24 24" fill="${color}"><path d="${icon.path}"/></svg>`;
 }

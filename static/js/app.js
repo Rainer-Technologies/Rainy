@@ -1,4 +1,4 @@
-import { PLAYLIST_ICONS, PLAYLIST_ICON_COLORS } from './data/playlist-icons.js';
+import { PLAYLIST_ICONS, PLAYLIST_ICON_COLORS, playlistIconName } from './data/playlist-icons.js';
 import { useContext } from './helper/context.js';
 import { Logger } from "./helper/logger.js";
 import { ResponseError } from './helper/request.js';
@@ -27,8 +27,9 @@ import * as LoginView from "./view/login.js";
 import * as SetupView from "./view/setup.js";
 import "./components/environments.js";
 import "./components/hardwareLighting.js";
-import { cssColorToHex } from "./theme/color.js";
-import { wearPreferred } from "./theme/host.js";
+import { contrastText, cssColorToHex } from "./theme/color.js";
+import { AUTO_THEME } from "./theme/index.js";
+import { reloadCurrentTheme, wearPreferred } from "./theme/host.js";
 import { useThemesService } from "./services/themes.js";
 import "./components/themes.js";
 
@@ -395,6 +396,7 @@ export class RainyApp {
                 if (e.target.checked) localStorage.setItem('rainy-ls-lowpower', '1');
                 else localStorage.removeItem('rainy-ls-lowpower');
             } catch (err) { /* ignore */ }
+            document.dispatchEvent(new CustomEvent('rainy:low-power', { detail: { enabled: !!e.target.checked } }));
         });
 
         const lightshowOffset = document.getElementById('settings-lightshow-offset');
@@ -832,14 +834,15 @@ export class RainyApp {
         this.handleRoute().catch((error) => Logger.error('Initial route error:', error));
     }
 
-    navigateTo(path, { replace = false } = {}) {
+    navigateTo(path, { replace = false, keepFullscreen = false } = {}) {
         const target = new URL(path, window.location.origin);
         if (target.origin !== window.location.origin) return;
 
         // A page was asked for while the full player covers the main area (a UI theme may
-        // leave the navigation beside it): close the full player to show the page.
+        // leave the navigation beside it): close the full player to show the page, unless
+        // we are just opening/closing the Settings overlay on top of it.
         const fullscreen = window.player?.fsContainer;
-        if (fullscreen && !fullscreen.classList.contains('hidden') && !target.pathname.startsWith('/settings')) {
+        if (!keepFullscreen && fullscreen && !fullscreen.classList.contains('hidden') && !target.pathname.startsWith('/settings')) {
             window.player.toggleFullscreen();
         }
 
@@ -2347,6 +2350,13 @@ export class RainyApp {
         const searchTerm = query.toLowerCase().trim();
         if (!searchTerm && useContext().get('current-view-type') !== 'library') return;
 
+        // If the full player is open while the header search remains accessible (e.g. Encore),
+        // close it so the search results in Library are visible immediately.
+        const fullscreen = window.player?.fsContainer;
+        if (searchTerm && fullscreen && !fullscreen.classList.contains('hidden')) {
+            window.player.toggleFullscreen();
+        }
+
         // The header search belongs to Library, never to the currently open
         // feature panel or playlist. Route first to hide it and restore all songs.
         if (searchTerm && useContext().get('current-view-type') !== 'library') {
@@ -2647,7 +2657,7 @@ export class RainyApp {
         const updatePreviewIcon = (iconId, color) => {
             if (previewContainer) {
                 const path = getIconPath(iconId);
-                previewContainer.innerHTML = `<svg viewBox="0 0 24 24" style="fill: ${color}"><path d="${path}"/></svg>`;
+                previewContainer.innerHTML = `<svg data-icon="${playlistIconName(iconId)}" viewBox="0 0 24 24" style="fill: ${color}"><path d="${path}"/></svg>`;
             }
         };
 
@@ -2668,7 +2678,7 @@ export class RainyApp {
         // Populate icons - all start grey, selected one gets the color
         iconPicker.innerHTML = Object.entries(PLAYLIST_ICONS).map(([id, icon]) => `
             <button type="button" class="icon-picker-btn ${id === selectedIcon ? 'selected' : ''}" data-icon="${id}" title="${Utils.escapeHtml(t(icon.name))}">
-                <svg viewBox="0 0 24 24" style="fill: ${id === selectedIcon ? selectedColor : '#888888'}"><path d="${icon.path}"/></svg>
+                <svg data-icon="${playlistIconName(id)}" viewBox="0 0 24 24" style="fill: ${id === selectedIcon ? selectedColor : '#888888'}"><path d="${icon.path}"/></svg>
             </button>
         `).join('');
 
@@ -3982,11 +3992,24 @@ export class RainyApp {
      */
     applyAccent(color) {
         const root = document.documentElement;
-        if (color) root.style.setProperty('--accent-primary', color);
-        else root.style.removeProperty('--accent-primary');
+        const fg = color ? contrastText(color) : null;
+        if (color) {
+            root.style.setProperty('--accent-primary', color);
+            if (fg) root.style.setProperty('--text-on-accent', fg);
+            else root.style.removeProperty('--text-on-accent');
+        } else {
+            root.style.removeProperty('--accent-primary');
+            root.style.removeProperty('--text-on-accent');
+        }
         try {
-            if (color) localStorage.setItem('rainy-accent', color);
-            else localStorage.removeItem('rainy-accent');
+            if (color) {
+                localStorage.setItem('rainy-accent', color);
+                if (fg) localStorage.setItem('rainy-accent-fg', fg);
+                else localStorage.removeItem('rainy-accent-fg');
+            } else {
+                localStorage.removeItem('rainy-accent');
+                localStorage.removeItem('rainy-accent-fg');
+            }
         } catch (e) { /* ignore */ }
         document.dispatchEvent(new CustomEvent('rainy:accent', { detail: { color: color || null } }));
     }
@@ -4013,7 +4036,11 @@ export class RainyApp {
     async loadInterfaceTheme() {
         const res = await useThemesService().refresh();
         if (res.error) return Logger.error('Could not list the interface themes', res.error);
-        await wearPreferred(this._getPlayerPrefs().ui_theme ?? null);
+        const prefs = this._getPlayerPrefs();
+        await wearPreferred(prefs.ui_theme ?? null, {
+            light: prefs.ui_theme_light ?? null,
+            dark: prefs.ui_theme_dark ?? null,
+        });
         this.syncAccentPicker();
     }
 
@@ -4054,6 +4081,27 @@ export class RainyApp {
         await this.savePreferences({ ui_theme: id, theme_color: null });
     }
 
+    /** Follow the operating system's light/dark setting using the chosen theme pair. */
+    async pickAutoTheme({ light = null, dark = null } = {}) {
+        this.applyAccent(null);
+        await wearPreferred(AUTO_THEME, { light, dark });
+        this.syncAccentPicker();
+        await this.savePreferences({
+            ui_theme: AUTO_THEME,
+            ui_theme_light: light,
+            ui_theme_dark: dark,
+            theme_color: null,
+        });
+    }
+
+    /** Refresh the server theme list and force-reload the theme currently in use (for dev packages). */
+    async reloadInterfaceTheme() {
+        const res = await useThemesService().refresh();
+        if (res.error) return Logger.error('Could not reload the interface theme', res.error);
+        await reloadCurrentTheme();
+        this.syncAccentPicker();
+    }
+
     /** Hide the anime logo everywhere and show the animated Rainy wordmark instead. */
     applyNoAnime(enabled) {
         document.documentElement.classList.toggle('no-anime', !!enabled);
@@ -4075,8 +4123,10 @@ export class RainyApp {
                     return;
                 }
             }
-            // Before UI themes, Reset saved Rainy's own blue: that now means "the theme's accent".
-            const accent = prefs && prefs.theme_color && prefs.theme_color.toLowerCase() !== '#3d7dc4'
+            // Before UI themes, Reset saved Rainy's own blue (#3d7dc4). Treat that as "no override"
+            // only on Rainy's own look; on another theme, picking Rainy Blue explicitly still sticks.
+            const onDefaultLook = !prefs?.ui_theme || prefs.ui_theme === 'rainy';
+            const accent = prefs && prefs.theme_color && !(onDefaultLook && prefs.theme_color.toLowerCase() === '#3d7dc4')
                 ? prefs.theme_color : null;
             this.applyAccent(accent);
             if (prefs && typeof prefs.no_anime !== 'undefined') {
@@ -4265,7 +4315,7 @@ export class RainyApp {
             const returnPath = this._settingsReturnPath || '/library';
             this._settingsReturnPath = null;
             this.closeSettings({ updateUrl: false });
-            return this.navigateTo(returnPath, { replace: true });
+            return this.navigateTo(returnPath, { replace: true, keepFullscreen: true });
         }
 
         this._clearSettingsSearch();
@@ -5456,7 +5506,7 @@ export class RainyApp {
         const updatePreview = (url) => {
             if (imagePreview) {
                 if (url) {
-                    imagePreview.innerHTML = `<img src="${Utils.escapeHtml(url)}" alt="Artist" onerror="this.parentElement.innerHTML='<svg viewBox=\'0 0 24 24\' fill=\'currentColor\'><path d=\'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z\'/></svg>'">`;
+                    imagePreview.innerHTML = `<img src="${Utils.escapeHtml(url)}" alt="Artist" onerror="this.parentElement.innerHTML='<svg data-icon=\'person\' viewBox=\'0 0 24 24\' fill=\'currentColor\'><path d=\'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z\'/></svg>'">`;
                 } else {
                     imagePreview.innerHTML = `<svg data-icon="person" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>`;
                 }

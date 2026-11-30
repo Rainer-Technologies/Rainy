@@ -1584,7 +1584,7 @@
 
 .settings-env-picture {
     aspect-ratio: 16 / 9;
-    background: #08080e;
+    background: var(--bg-primary);
     overflow: hidden;
 }
 
@@ -1769,6 +1769,36 @@
     background: color-mix(in srgb, var(--warning) 10%, transparent);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
+}
+
+.settings-theme-auto {
+    margin-top: var(--spacing-md);
+    padding-top: var(--spacing-sm);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.settings-theme-auto-row {
+    padding: var(--spacing-xs) 0;
+    border-bottom: none;
+}
+
+.settings-theme-auto-pairs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--spacing-md);
+    margin-top: var(--spacing-sm);
+}
+
+.settings-theme-auto-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.settings-theme-auto-select {
+    width: 100%;
 }
 
 .settings-theme-report {

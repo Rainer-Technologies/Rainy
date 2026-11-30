@@ -56,6 +56,7 @@ const PALETTE_KEYS = ['a', 'b', 'c', 'w', 'deep'];
 const MIC_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>';
 const ENV_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.5 7v10l8.5 4.5 8.5-4.5V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>';
 const QUEUE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm14-3v6l5-3z"/></svg>';
+const CHECK_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>';
 const HUD_BTN = 26;          // px, a HUD button
 const HUD_GAP = 4;
 const GENRE_NAMES ={ edm: 'EDM', pop: 'Pop', rock: 'Rock', hiphop: 'Hip-hop', latin: 'Latin', chill: 'Chill', orchestral: 'Orchestral' };
@@ -116,6 +117,11 @@ export class LightShowEngine {
         this._slowFor = 0;
 
         this._hud = null;
+        this._envMenu = null;
+        this._envMenuOpen = false;
+        this._onEnvMenuOutside = null;
+        this._onEnvMenuKey = null;
+        this._onEnvMenuResize = null;
         this._lpPrompt = null;
         this._lpPending = false;
         this._lpTimer = null;
@@ -130,6 +136,13 @@ export class LightShowEngine {
             // The one on stage was removed or switched off on the server: say why the show changes.
             if (this.active && this.env && ids.includes(this.envId) && !ENVIRONMENTS[this.envId]) {
                 window.showToast?.(t('{name} is no longer installed on this server. Back to Classic.', { name: this._stage.def.name }), 'info');
+            }
+            if (this._envMenuOpen) {
+                if (this._usableEnvironments().length < 2) this.closeEnvMenu();
+                else {
+                    this._renderEnvMenu();
+                    this._positionEnvMenu();
+                }
             }
         });
     }
@@ -168,6 +181,7 @@ export class LightShowEngine {
 
     stop() {
         this.active = false;
+        this.closeEnvMenu();
         if (this._raf) cancelAnimationFrame(this._raf);
         this._raf = null;
         this._clearPoll();
@@ -556,10 +570,12 @@ export class LightShowEngine {
     }
 
     _resize(dt, lowPower) {
+        const cssW = (this.container && this.container.clientWidth) || window.innerWidth;
+        const cssH = (this.container && this.container.clientHeight) || window.innerHeight;
         if (lowPower) {
             // Fixed lowest quality; the adaptive state is left as it was.
             this._slowFor = 0;
-            this._tell('resize', window.innerWidth, window.innerHeight, { tier: 2, lowPower: true, scale: LOW_SCALE });
+            this._tell('resize', cssW, cssH, { tier: 2, lowPower: true, scale: LOW_SCALE });
             return;
         }
         // Adaptive quality: drop resolution/effects when frames run long.
@@ -577,11 +593,14 @@ export class LightShowEngine {
         this._slowFor = this._quality === 2 && this._frameEma > 1 / 40 ? this._slowFor + dt : 0;
         if (this._slowFor > SLOW_HINT_AFTER) this._hintLowPower();
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-        this._tell('resize', window.innerWidth, window.innerHeight, { tier: this._quality, lowPower: false, scale: dpr * QUALITY_SCALE[this._quality] });
+        this._tell('resize', cssW, cssH, { tier: this._quality, lowPower: false, scale: dpr * QUALITY_SCALE[this._quality] });
     }
 
     _frame(ts) {
-        if (!this.container || this.container.classList.contains('hidden') || !this.audioEl) return;
+        if (!this.container || this.container.classList.contains('hidden') || !this.audioEl) {
+            if (this._envMenuOpen) this.closeEnvMenu();
+            return;
+        }
         const now = ts / 1000;
         if (!this._lastTs) this._lastTs = now;
         const dt = clamp(now - this._lastTs, 0.001, 0.1);
@@ -708,6 +727,7 @@ export class LightShowEngine {
                 return;
             }
             try { localStorage.setItem(LOW_POWER_KEY, '1'); } catch (e) { /* ignore */ }
+            document.dispatchEvent(new CustomEvent('rainy:low-power', { detail: { enabled: true } }));
             this._prefsAt = -1;   // apply on the next frame
             el.classList.add('done');
             clearTimeout(this._lpTimer);
@@ -727,21 +747,23 @@ export class LightShowEngine {
         el.className = 'ls-hud';
         el.innerHTML = '<span class="ls-hud-side ls-hud-l"><b></b><small>BPM</small></span>'
             + '<span class="ls-hud-mid">'
-            + `<button type="button" class="ls-hud-btn ls-hud-env" hidden>${ENV_ICON}</button>`
+            + `<button type="button" class="ls-hud-btn ls-hud-env" aria-haspopup="menu" aria-expanded="false" hidden>${ENV_ICON}</button>`
             + `<button type="button" class="ls-hud-btn ls-hud-lyrics" title="${t('Lyrics on stage')}" aria-pressed="false">${MIC_ICON}</button>`
             + `<button type="button" class="ls-hud-btn ls-hud-queue" title="${t('Up Next')}" aria-pressed="false" hidden>${QUEUE_ICON}</button>`
             + '</span>'
             + '<span class="ls-hud-side ls-hud-r"><span class="ls-hud-meta"></span></span>';
         el.querySelector('.ls-hud-lyrics').addEventListener('click', (e) => {
             e.stopPropagation();
+            this.closeEnvMenu();
             this._toggleStageLyrics();
         });
         el.querySelector('.ls-hud-env').addEventListener('click', (e) => {
             e.stopPropagation();
-            this._nextEnvironment();
+            this._toggleEnvMenu();
         });
         el.querySelector('.ls-hud-queue').addEventListener('click', (e) => {
             e.stopPropagation();
+            this.closeEnvMenu();
             this.container.classList.toggle('ls-queue-peek');
         });
         this.container.appendChild(el);
@@ -760,15 +782,206 @@ export class LightShowEngine {
         return def.builtin ? t(def.name) : environmentText(id, 'name', getLanguage());
     }
 
-    /** The HUD's environment button: on to the next one, and remember it. */
-    _nextEnvironment() {
+    /** An environment's description as shown to the user. */
+    _envDescription(id) {
+        const def = ENVIRONMENTS[id];
+        if (!def) return '';
+        return def.builtin ? t(def.description) : environmentText(id, 'description', getLanguage());
+    }
+
+    /** Switch to a chosen environment and save the preference. */
+    _selectEnvironment(id) {
+        this.closeEnvMenu({ restoreFocus: true });
         const usable = this._usableEnvironments();
-        if (usable.length < 2) return;
-        const id = usable[(usable.indexOf(this._envWanted) + 1) % usable.length];
+        if (!usable.includes(id)) return;
+        const current = this._envWanted || this.envId || DEFAULT_ENVIRONMENT;
+        if (id === current) return;
         if (window.app && window.app.savePreferences) window.app.savePreferences({ lightshow_environment: id });
         this._prefsAt = -1;   // picked up on the next frame
         window.showToast?.(t('Environment: {name}', { name: this._envName(id) }), 'info');
         this._renderHud(true);
+    }
+
+    _ensureEnvMenu() {
+        if (this._envMenu || !this.container) return this._envMenu;
+        const menu = document.createElement('div');
+        menu.className = 'ls-env-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', t('Environment'));
+        menu.innerHTML = '<div class="ls-env-menu-head"></div><div class="ls-env-menu-list"></div>';
+        menu.addEventListener('click', (e) => e.stopPropagation());
+        this.container.appendChild(menu);
+        this._envMenu = menu;
+        return menu;
+    }
+
+    _renderEnvMenu() {
+        const menu = this._ensureEnvMenu();
+        if (!menu) return;
+        const head = menu.querySelector('.ls-env-menu-head');
+        const list = menu.querySelector('.ls-env-menu-list');
+        const label = t('Environment');
+        menu.setAttribute('aria-label', label);
+        head.textContent = label;
+        const activeId = this._envWanted || this.envId || DEFAULT_ENVIRONMENT;
+        const items = this._usableEnvironments().map((id) => {
+            const def = ENVIRONMENTS[id];
+            const selected = id === activeId;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ls-env-option';
+            btn.dataset.env = id;
+            btn.setAttribute('role', 'menuitemradio');
+            btn.setAttribute('aria-checked', String(selected));
+
+            const thumb = document.createElement('span');
+            thumb.className = 'ls-env-thumb';
+            if (def && def.preview) {
+                const img = document.createElement('img');
+                img.src = def.preview;
+                img.alt = '';
+                img.loading = 'lazy';
+                img.decoding = 'async';
+                img.addEventListener('error', () => img.remove(), { once: true });
+                thumb.appendChild(img);
+            }
+
+            const info = document.createElement('span');
+            info.className = 'ls-env-info';
+            const nameRow = document.createElement('span');
+            nameRow.className = 'ls-env-name';
+            const nameText = document.createElement('span');
+            nameText.className = 'ls-env-name-text';
+            nameText.textContent = this._envName(id);
+            nameRow.appendChild(nameText);
+            if (def && def.dev) {
+                const tag = document.createElement('span');
+                tag.className = 'ls-env-tag';
+                tag.textContent = t('Development');
+                nameRow.appendChild(tag);
+            }
+            info.appendChild(nameRow);
+            const descText = this._envDescription(id);
+            if (descText) {
+                const desc = document.createElement('span');
+                desc.className = 'ls-env-desc';
+                desc.textContent = descText;
+                info.appendChild(desc);
+            }
+
+            const check = document.createElement('span');
+            check.className = 'ls-env-check';
+            check.setAttribute('aria-hidden', 'true');
+            check.innerHTML = CHECK_ICON;
+
+            btn.append(thumb, info, check);
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this._selectEnvironment(id);
+            });
+            return btn;
+        });
+        list.replaceChildren(...items);
+    }
+
+    _positionEnvMenu() {
+        if (!this._envMenu || !this._hud || !this.container) return;
+        const btn = this._hud.querySelector('.ls-hud-env');
+        if (!btn) return;
+        const c = this.container.getBoundingClientRect();
+        const b = btn.getBoundingClientRect();
+        const w = this._envMenu.offsetWidth || 292;
+        const pad = 12;
+        const top = Math.max(pad, Math.round(b.bottom - c.top + 10));
+        const rawLeft = Math.round(b.left - c.left + b.width / 2 - w / 2);
+        const left = clamp(rawLeft, pad, Math.max(pad, Math.round(c.width - w - pad)));
+        this._envMenu.style.top = `${top}px`;
+        this._envMenu.style.left = `${left}px`;
+    }
+
+    _toggleEnvMenu() {
+        if (this._envMenuOpen) this.closeEnvMenu({ restoreFocus: true });
+        else this._openEnvMenu();
+    }
+
+    _openEnvMenu() {
+        if (this._envMenuOpen || this._usableEnvironments().length < 2) return;
+        const menu = this._ensureEnvMenu();
+        if (!menu) return;
+        this._renderEnvMenu();
+        this._envMenuOpen = true;
+        clearTimeout(this._hudTimer);
+        if (this._hud) {
+            this._hud.classList.add('menu-open');
+            const envBtn = this._hud.querySelector('.ls-hud-env');
+            if (envBtn) envBtn.setAttribute('aria-expanded', 'true');
+        }
+        if (this.container) {
+            this.container.classList.add('ls-env-menu-open');
+            this.container.classList.remove('ls-idle');
+        }
+        menu.classList.add('show');
+        this._positionEnvMenu();
+
+        this._onEnvMenuOutside = (e) => {
+            const envBtn = this._hud && this._hud.querySelector('.ls-hud-env');
+            if (menu.contains(e.target) || (envBtn && envBtn.contains(e.target))) return;
+            this.closeEnvMenu();
+        };
+        this._onEnvMenuKey = (e) => {
+            if (!this._envMenuOpen) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                this.closeEnvMenu({ restoreFocus: true });
+                return;
+            }
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            const opts = [...menu.querySelectorAll('.ls-env-option')];
+            if (!opts.length) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const idx = opts.indexOf(document.activeElement);
+            let next = 0;
+            if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % opts.length;
+            else if (e.key === 'ArrowUp') next = idx < 0 ? opts.length - 1 : (idx - 1 + opts.length) % opts.length;
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = opts.length - 1;
+            opts[next].focus();
+        };
+        this._onEnvMenuResize = () => this._positionEnvMenu();
+        document.addEventListener('pointerdown', this._onEnvMenuOutside, true);
+        document.addEventListener('keydown', this._onEnvMenuKey, true);
+        window.addEventListener('resize', this._onEnvMenuResize, { passive: true });
+
+        const focusTarget = menu.querySelector('.ls-env-option[aria-checked="true"]') || menu.querySelector('.ls-env-option');
+        if (focusTarget) focusTarget.focus();
+    }
+
+    /** Close the HUD environment selector popover if open. */
+    closeEnvMenu({ restoreFocus = false } = {}) {
+        if (!this._envMenuOpen) return;
+        this._envMenuOpen = false;
+        if (this._envMenu) this._envMenu.classList.remove('show');
+        if (this._hud) {
+            this._hud.classList.remove('menu-open');
+            const envBtn = this._hud.querySelector('.ls-hud-env');
+            if (envBtn) {
+                envBtn.setAttribute('aria-expanded', 'false');
+                if (restoreFocus) envBtn.focus();
+            }
+        }
+        if (this.container) this.container.classList.remove('ls-env-menu-open');
+        if (this._onEnvMenuOutside) document.removeEventListener('pointerdown', this._onEnvMenuOutside, true);
+        if (this._onEnvMenuKey) document.removeEventListener('keydown', this._onEnvMenuKey, true);
+        if (this._onEnvMenuResize) window.removeEventListener('resize', this._onEnvMenuResize);
+        this._onEnvMenuOutside = null;
+        this._onEnvMenuKey = null;
+        this._onEnvMenuResize = null;
+        if (this.active && this._hud && !this._hud.classList.contains('compact')) {
+            clearTimeout(this._hudTimer);
+            this._hudTimer = setTimeout(() => this._hud && !this._envMenuOpen && this._hud.classList.add('compact'), 4500);
+        }
     }
 
     _toggleStageLyrics() {
@@ -799,9 +1012,11 @@ export class LightShowEngine {
         // The environment button is only there when there is a choice.
         const env = hud.querySelector('.ls-hud-env');
         env.hidden = this._usableEnvironments().length < 2;
+        if (env.hidden && this._envMenuOpen) this.closeEnvMenu();
         if (this.envId && env.dataset.env !== this.envId) {
             env.dataset.env = this.envId;
             env.title = t('Environment: {name}', { name: this._envName(this.envId) });
+            if (this._envMenuOpen) this._renderEnvMenu();
         }
         // An immersive environment folds the queue away: this button brings it back over the show.
         const queue = hud.querySelector('.ls-hud-queue');
@@ -835,6 +1050,7 @@ export class LightShowEngine {
                 this._hudX = null;
                 hud.style.left = '';
                 hud.classList.remove('stage-pos');
+                if (this._envMenuOpen) this._positionEnvMenu();
             }
             return;
         }
@@ -842,6 +1058,7 @@ export class LightShowEngine {
         if (x !== this._hudX) {
             this._hudX = x;
             hud.style.left = `${x}px`;
+            if (this._envMenuOpen) this._positionEnvMenu();
         }
     }
 
@@ -862,7 +1079,9 @@ export class LightShowEngine {
         if (expand) {
             el.classList.remove('compact');
             clearTimeout(this._hudTimer);
-            this._hudTimer = setTimeout(() => el.classList.add('compact'), 4500);
+            this._hudTimer = setTimeout(() => {
+                if (!this._envMenuOpen) el.classList.add('compact');
+            }, 4500);
         }
     }
 }

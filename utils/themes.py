@@ -280,19 +280,70 @@ def _parts_named(compound):
     return set(re.findall(r'\[\s*data-part\s*[~|^*$]?=\s*["\']?([\w-]+)', compound))
 
 
+def _strip_brackets(compound):
+    """Remove [...] attribute selectors and (...) functional pseudo-classes from a compound selector."""
+    out, depth_p, depth_b = [], 0, 0
+    for c in compound:
+        if c == '[' and depth_p == 0:
+            depth_b += 1
+        elif c == ']' and depth_p == 0 and depth_b > 0:
+            depth_b -= 1
+        elif c == '(' and depth_b == 0:
+            depth_p += 1
+        elif c == ')' and depth_b == 0 and depth_p > 0:
+            depth_p -= 1
+        elif depth_p == 0 and depth_b == 0:
+            out.append(c)
+    return ''.join(out)
+
+
+def _in_theme_layer(selector):
+    """Whether ``selector`` targets ``#rainy-theme-layer`` itself or a strict descendant of it
+    (never via a sibling combinator like ``#rainy-theme-layer ~ .btn``)."""
+    tokens, depth, cur, comb = [], 0, [], ''
+    for c in selector:
+        if c in '([':
+            depth += 1
+            cur.append(c)
+        elif c in ')]':
+            depth = max(0, depth - 1)
+            cur.append(c)
+        elif depth == 0 and c in ' >+~':
+            if cur:
+                tokens.append((''.join(cur).strip(), comb))
+                cur, comb = [], ''
+            if c in '>+~':
+                comb = c
+            elif not comb:
+                comb = ' '
+        else:
+            cur.append(c)
+    if cur:
+        tokens.append((''.join(cur).strip(), comb))
+    # Walk from rightmost compound leftward; stop if a sibling combinator separates us.
+    for i in range(len(tokens) - 1, -1, -1):
+        compound, prev_comb = tokens[i]
+        if re.search(r'#rainy-theme-layer(?![\w-])', _strip_brackets(compound)):
+            return True
+        if prev_comb in ('+', '~'):
+            return False
+    return False
+
+
 def _may_hide(selector, prop='', value=''):
     """Whether hiding what this selector selects (with this declaration) is allowed."""
-    if '#rainy-theme-layer' in selector:   # everything in the theme's own layers is the theme's
+    if _in_theme_layer(selector):   # everything inside the theme's own layers is the theme's
         return True
     compound = _rightmost(selector)
+    plain = _strip_brackets(compound)
     if prop == 'display' and ' '.join(value.lower().split()) == 'contents':
         # Flattening a region keeps everything in it on screen, laid out by its grandparent.
         parts = _parts_named(compound)
-        if parts and parts <= CONTAINER_PARTS and not re.search(r'[.#]', re.sub(r'\[[^\]]*\]', '', compound)):
+        if parts and parts <= CONTAINER_PARTS and not re.search(r'[.#]', plain):
             return True
-    if '::' in compound or re.search(r':(before|after|placeholder|first-line|first-letter|marker|selection)\b', compound):
+    if '::' in plain or re.search(r':(before|after|placeholder|first-line|first-letter|marker|selection)\b', plain):
         return True
-    if re.search(r'\.theme-[\w-]+', compound):
+    if re.search(r'\.theme-[\w-]+', plain):
         return True
     parts = _parts_named(compound)
     return bool(parts) and parts <= HIDEABLE_PARTS
@@ -329,9 +380,10 @@ def _external(url):
 def lint_css(text, path='style.css'):
     """Check a theme's stylesheet. Returns (errors, warnings), lists of messages."""
     errors, warnings = [], []
-    if re.search(r'!\s*important', re.sub(r'/\*.*?\*/', '', text, flags=re.S), re.I):
+    no_comments = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    if re.search(r'!\s*important', no_comments, re.I):
         errors.append(f'{path}: !important is not allowed in a theme (it would beat Rainy\'s own state rules).')
-    for url in re.findall(r'url\(\s*([^)]*)\)', text, re.I):
+    for url in re.findall(r'url\(\s*([^)]*)\)', no_comments, re.I):
         if _external(url):
             errors.append(f'{path}: url({url.strip()}) loads from elsewhere; carry the file in the package.')
     unknown_parts, internal = set(), set()
@@ -363,12 +415,13 @@ def lint_css(text, path='style.css'):
                 sels = selectors_of(prelude, selectors)
                 for sel in _split_selectors(prelude):
                     unknown_parts.update(_parts_named(sel) - PARTS)
-                    if '#rainy-theme-layer' in sel:   # the theme's own drawings: its own names
+                    if _in_theme_layer(sel):   # the theme's own drawings: its own names
                         continue
-                    for cls in re.findall(r'\.([\w-]+)', sel):
+                    no_attrs = re.sub(r'\[[^\]]*\]', '', sel)
+                    for cls in re.findall(r'\.([\w-]+)', no_attrs):
                         if not cls.startswith('theme-') and cls not in PUBLIC_CLASSES:
                             internal.add('.' + cls)
-                    for ident in re.findall(r'#([\w-]+)', sel):
+                    for ident in re.findall(r'#([\w-]+)', no_attrs):
                         if ident not in PUBLIC_IDS:
                             internal.add('#' + ident)
                 walk(inner, sels, in_keyframes)
@@ -421,6 +474,9 @@ def inspect(manifest, read):
     errors, warnings = [], []
     for path in sorted(set(manifest.get('icons', {}).values())):
         errors += check_svg(read(path), path)
+    preview = manifest.get('preview')
+    if preview and preview.lower().endswith('.svg'):
+        errors += check_svg(read(preview), preview)
     for path in manifest['styles']:
         raw = read(path)
         if len(raw) > MAX_STYLESHEET_BYTES:
@@ -439,6 +495,31 @@ def inspect(manifest, read):
         more = f'\n…and {len(errors) - 8} more.' if len(errors) > 8 else ''
         raise PackageError('The theme\'s styles break the rules for themes:\n' + '\n'.join(shown) + more)
     return warnings
+
+
+def build_icon_bundle(manifest, directory):
+    """Read every icon SVG of a theme into a {name: svg_text} dict (deduplicating shared files)."""
+    icons = manifest.get('icons') or {}
+    if not icons:
+        return {}
+    by_path = {}
+    out = {}
+    root = os.path.realpath(directory)
+    for name, rel in icons.items():
+        if rel not in by_path:
+            full = os.path.realpath(os.path.join(root, *rel.split('/')))
+            if not full.startswith(root + os.sep) or not os.path.isfile(full):
+                by_path[rel] = None
+            else:
+                try:
+                    with open(full, 'rb') as fh:
+                        raw = fh.read(MAX_ICON_BYTES + 1)
+                    by_path[rel] = raw.decode('utf-8') if len(raw) <= MAX_ICON_BYTES else None
+                except (OSError, UnicodeDecodeError):
+                    by_path[rel] = None
+        if by_path[rel]:
+            out[name] = by_path[rel]
+    return out
 
 
 KIND = PackageKind(

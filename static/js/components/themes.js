@@ -1,7 +1,7 @@
 import { getLanguage, onLanguageChange, t } from "../i18n/index.js";
 import { useThemesService } from "../services/themes.js";
-import { THEMES, onThemesChange, themeIds, themeText, unsupportedReason } from "../theme/index.js";
-import { currentTheme, isSafe, onThemeChange, setSafeMode } from "../theme/host.js";
+import { THEMES, onThemesChange, themeIds, themeIdsByScheme, themeText, unsupportedReason } from "../theme/index.js";
+import { autoTargets, currentTheme, isAutoMode, isSafe, onThemeChange, setSafeMode } from "../theme/host.js";
 import { a, Component, h, on, useRef } from "./index.js";
 import { formatSize, packagePicture } from "./packageUi.js";
 
@@ -50,6 +50,11 @@ export class ThemePicker extends Component {
     created() {
         this._group = useRef(null);
         this._safe = useRef(null);
+        this._autoWrap = useRef(null);
+        this._autoToggle = useRef(null);
+        this._autoPairs = useRef(null);
+        this._lightSelect = useRef(null);
+        this._darkSelect = useRef(null);
         this._stops = [
             onThemesChange(() => this._fill()),
             onThemeChange(() => this._select()),
@@ -66,6 +71,48 @@ export class ThemePicker extends Component {
         if (isSafe()) await setSafeMode(false);
         await window.app?.pickInterfaceTheme?.(id);
         this._select();
+    }
+
+    async _toggleAuto(enabled) {
+        if (isSafe()) await setSafeMode(false);
+        if (!enabled) {
+            await window.app?.pickInterfaceTheme?.(currentTheme());
+            this._select();
+            return;
+        }
+        const light = this._lightSelect.value?.value || themeIdsByScheme('light')[0] || null;
+        const dark = this._darkSelect.value?.value || themeIdsByScheme('dark')[0] || 'rainy';
+        await window.app?.pickAutoTheme?.({ light, dark });
+        this._select();
+    }
+
+    async _changeAutoPair() {
+        if (!isAutoMode()) return;
+        const light = this._lightSelect.value?.value || null;
+        const dark = this._darkSelect.value?.value || 'rainy';
+        await window.app?.pickAutoTheme?.({ light, dark });
+        this._select();
+    }
+
+    _fillAutoSelects() {
+        const lights = themeIdsByScheme('light');
+        const darks = themeIdsByScheme('dark');
+        const wrap = this._autoWrap.value;
+        if (!wrap) return;
+        const canAuto = lights.length > 0 && darks.length > 0;
+        wrap.classList.toggle('hidden', !canAuto);
+        if (!canAuto) return;
+        const targets = autoTargets() || {};
+        const prefs = window.app?._getPlayerPrefs?.() || {};
+        const wantedLight = targets.light || prefs.ui_theme_light || lights[0];
+        const wantedDark = targets.dark || prefs.ui_theme_dark || 'rainy';
+        const populate = (select, ids, chosen) => {
+            if (!select) return;
+            select.replaceChildren(...ids.map((id) => new Option(texts(id).name, id)));
+            select.value = ids.includes(chosen) ? chosen : ids[0];
+        };
+        populate(this._lightSelect.value, lights, wantedLight);
+        populate(this._darkSelect.value, darks, wantedDark);
     }
 
     _option(id) {
@@ -100,6 +147,7 @@ export class ThemePicker extends Component {
         const group = this._group.value;
         if (!group) return;
         group.replaceChildren(...themeIds().map((id) => this._option(id)));
+        this._fillAutoSelects();
         this._select();
     }
 
@@ -113,6 +161,9 @@ export class ThemePicker extends Component {
             item.setAttribute('aria-checked', String(on));
         }
         if (this._safe.value) this._safe.value.classList.toggle('hidden', !isSafe());
+        const auto = isAutoMode();
+        if (this._autoToggle.value) this._autoToggle.value.checked = auto;
+        if (this._autoPairs.value) this._autoPairs.value.classList.toggle('hidden', !auto);
     }
 
     render() {
@@ -123,6 +174,33 @@ export class ThemePicker extends Component {
                     on.click(async () => { await setSafeMode(false); this._select(); }), t('Turn off'))),
             h.div(this._group, a.class('settings-env-grid'), a.role('radiogroup'),
                 a['aria-label'](t('Interface theme'))),
+            h.div(this._autoWrap, a.class('settings-theme-auto', 'hidden'),
+                h.div(a.class('settings-row', 'settings-theme-auto-row'),
+                    h.div(a.class('settings-row-info'),
+                        h.div(a.class('settings-row-label'), t('Match system appearance')),
+                        h.div(a.class('settings-row-hint'), t('Switch automatically between a light and a dark theme')),
+                    ),
+                    h.div(a.class('settings-row-control'),
+                        h.label(a.class('toggle-switch'),
+                            h.input(this._autoToggle, a.type('checkbox'),
+                                on.change((e) => this._toggleAuto(e.target.checked))),
+                            h.span(a.class('toggle-slider')),
+                        ),
+                    ),
+                ),
+                h.div(this._autoPairs, a.class('settings-theme-auto-pairs', 'hidden'),
+                    h.label(a.class('settings-theme-auto-field'),
+                        h.span(t('Light theme')),
+                        h.select(this._lightSelect, a.class('form-input', 'settings-theme-auto-select'),
+                            on.change(() => this._changeAutoPair())),
+                    ),
+                    h.label(a.class('settings-theme-auto-field'),
+                        h.span(t('Dark theme')),
+                        h.select(this._darkSelect, a.class('form-input', 'settings-theme-auto-select'),
+                            on.change(() => this._changeAutoPair())),
+                    ),
+                ),
+            ),
         );
         queueMicrotask(() => this._fill());
         return root;
@@ -213,6 +291,19 @@ export class ThemeManager extends Component {
         window.app?.loadInterfaceTheme?.();
     }
 
+    async _reloadDev(item, button) {
+        if (button) button.disabled = true;
+        try {
+            await this.refresh();
+            if (currentTheme() === item.id) {
+                await window.app?.reloadInterfaceTheme?.();
+            }
+            window.showToast?.(t('{name} reloaded', { name: item.name }), 'success');
+        } finally {
+            if (button) button.disabled = false;
+        }
+    }
+
     /** Check the theme in use on every view for controls it hides, covers or makes unreadable. */
     async _audit(button) {
         button.disabled = true;
@@ -257,8 +348,12 @@ export class ThemeManager extends Component {
                 item.enabled ? h.button(a.class('btn', 'btn-secondary', 'btn-sm'), a.type('button'),
                     a['aria-pressed'](String(isDefault)), on.click(() => this._makeDefault(item)),
                     isDefault ? t('Not default') : t('Make default')) : null,
-                // A package served from the development folder is not installed: nothing to switch or remove.
-                item.dev ? null : h.label(a.class('toggle-switch'), a.title(t('Enabled')),
+                // A package served from the development folder is not installed: reload from disk without cutting playback.
+                item.dev ? (() => {
+                    const btn = h.button(a.class('btn', 'btn-secondary', 'btn-sm'), a.type('button'),
+                        on.click(() => this._reloadDev(item, btn)), t('Reload'));
+                    return btn;
+                })() : h.label(a.class('toggle-switch'), a.title(t('Enabled')),
                     (() => {
                         const input = h.input(a.type('checkbox'), on.change((e) => this._toggle(item, e.target.checked)));
                         input.checked = !!item.enabled;

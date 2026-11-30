@@ -1363,4 +1363,10 @@ export default {
     "Download MP4": "Descarregar MP4",
     "Remix Style": "Canviar estil",
     "Could not start video render": "No s'ha pogut iniciar el renderitzat",
+    "Match system appearance": "Seguir l'aparença del sistema",
+    "Switch automatically between a light and a dark theme": "Canvia automàticament entre un tema clar i un de fosc",
+    "Light theme": "Tema clar",
+    "Dark theme": "Tema fosc",
+    "Reload": "Recarregar",
+    "{name} reloaded": "{name} recarregat",
 };

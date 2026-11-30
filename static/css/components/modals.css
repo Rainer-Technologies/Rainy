@@ -5,7 +5,7 @@
 .modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.7);
+    background: var(--scrim);
     backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
@@ -2245,7 +2245,7 @@ rainy-song-settings-modal .ss-cover svg {
     background: var(--bg-secondary);
     border-radius: var(--radius-lg);
     margin-bottom: var(--spacing-md);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--shadow-sm);
     transition: all var(--transition-normal);
 }
 
@@ -2402,12 +2402,12 @@ rainy-song-settings-modal .ss-cover svg {
     cursor: pointer;
     transition: all var(--transition-fast);
     padding: 0;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-sm);
 }
 
 .color-preset:hover {
     transform: scale(1.15);
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--shadow-md);
 }
 
 .color-preset.selected {

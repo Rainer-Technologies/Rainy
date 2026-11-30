@@ -73,6 +73,8 @@ def serve_file(kind, model, pkg_id, rev, filename):
     response = send_from_directory(directory, filename, mimetype=kind.mime_type(filename),
                                    max_age=_YEAR if immutable else 0)
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    if filename.lower().endswith('.svg'):
+        response.headers['Content-Security-Policy'] = 'sandbox'
     if immutable:
         response.headers['Cache-Control'] = f'private, max-age={_YEAR}, immutable'
     else:

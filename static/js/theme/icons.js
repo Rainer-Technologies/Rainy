@@ -112,26 +112,92 @@ function watch() {
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-icon'] });
 }
 
+function unwatch() {
+    if (!observer) return;
+    observer.disconnect();
+    observer = null;
+}
+
+const bundleCache = new Map();  // bundleUrl → Map(name → { viewBox, shapes })
+const svgCache = new Map();     // iconUrl → { viewBox, shapes } | null
+const isDevUrl = (url) => typeof url === 'string' && /\/dev-[^/]+\//.test(url);
+
+function cachePut(map, key, value, limit) {
+    if (isDevUrl(key)) return;
+    map.delete(key);
+    map.set(key, value);
+    if (map.size > limit) map.delete(map.keys().next().value);
+}
+
+async function fetchText(url) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LOAD_TIMEOUT);
+    try {
+        const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
+        return res.ok ? await res.text() : null;
+    } catch (e) {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function loadFromBundle(bundleUrl) {
+    if (!isDevUrl(bundleUrl) && bundleCache.has(bundleUrl)) return bundleCache.get(bundleUrl);
+    const text = await fetchText(bundleUrl);
+    if (!text) return null;
+    try {
+        const raw = JSON.parse(text);
+        if (!raw || typeof raw !== 'object') return null;
+        const parsedByText = new Map();
+        const out = new Map();
+        for (const [name, svgText] of Object.entries(raw)) {
+            if (typeof svgText !== 'string') continue;
+            let icon = parsedByText.get(svgText);
+            if (icon === undefined) {
+                icon = sanitizeSvg(svgText);
+                parsedByText.set(svgText, icon);
+            }
+            if (icon) out.set(name, icon);
+        }
+        cachePut(bundleCache, bundleUrl, out, 8);
+        return out;
+    } catch (e) {
+        return null;
+    }
+}
+
 /**
  * Fetch and check a theme's icons: { name: url } → Map(name → { viewBox, shapes }).
- * An icon that does not load or is not a clean SVG is left out (Rainy's stays).
+ * Prefers the single-request `_icons.json` bundle when provided, falling back to
+ * deduplicated per-file fetches. An icon that does not load or is not a clean SVG
+ * is left out (Rainy's stays).
  */
-export async function loadIcons(urls) {
+export async function loadIcons(urls, bundleUrl = null) {
+    if (bundleUrl) {
+        const bundled = await loadFromBundle(bundleUrl);
+        if (bundled) return bundled;
+    }
     const entries = Object.entries(urls || {});
-    const loaded = await Promise.all(entries.map(async ([name, url]) => {
-        try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), LOAD_TIMEOUT);
-            const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
-            clearTimeout(timer);
-            if (!res.ok) return null;
-            const icon = sanitizeSvg(await res.text());
-            return icon ? [name, icon] : null;
-        } catch (e) {
-            return null;
+    if (!entries.length) return new Map();
+    const uniqueUrls = [...new Set(entries.map(([, url]) => url))];
+    const byUrl = new Map();
+    await Promise.all(uniqueUrls.map(async (url) => {
+        if (!isDevUrl(url) && svgCache.has(url)) {
+            byUrl.set(url, svgCache.get(url));
+            return;
         }
+        const text = await fetchText(url);
+        const icon = text ? sanitizeSvg(text) : null;
+        if (icon) cachePut(svgCache, url, icon, 256);
+        byUrl.set(url, icon);
     }));
-    return new Map(loaded.filter(Boolean));
+    const out = new Map();
+    for (const [name, url] of entries) {
+        const icon = byUrl.get(url);
+        if (icon) out.set(name, icon);
+    }
+    return out;
 }
 
 /** Show these icons (from loadIcons) in place of Rainy's, now and from now on. An empty map puts Rainy's back. */
@@ -142,4 +208,5 @@ export function useIcons(icons) {
         else restoreIcon(svg);
     }
     if (current.size) watch();
+    else unwatch();
 }

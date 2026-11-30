@@ -1,7 +1,8 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v70';
+const CACHE_NAME = 'rainy-v74';
+const THEME_CACHE = 'rainy-themes-v1';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
@@ -18,6 +19,7 @@ const SHELL_ASSETS = [
   '/css/components/friends.css',
   '/css/components/chat.css',
   '/css/components/fullscreen.css',
+  '/css/components/lightshow.css',
   '/css/components/header.css',
   '/css/components/modals.css',
   '/css/components/new-features.css',
@@ -143,21 +145,40 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
-// Activate: clean old caches
+// Activate: clean old caches (keep the dedicated immutable theme cache)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+        keys.filter((k) => k !== CACHE_NAME && k !== THEME_CACHE).map((k) => caches.delete(k))
       );
     })
   );
   self.clients.claim();
 });
 
-// Fetch: API never cached; CODE assets (js/css) are NETWORK-FIRST so a
-// deployed fix is live on the next reload (cache is only an offline
-// fallback); images/icons keep cache-first with network fallback.
+const DEV_THEME_RE = /^\/themes\/[^/]+\/dev-/;
+const THEME_REV_RE = /^(\/themes\/[^/]+\/)([^/]+)\//;
+
+/** Drop cached entries of earlier revisions of the same theme. */
+function pruneThemeRevisions(cache, pathname) {
+  const m = pathname.match(THEME_REV_RE);
+  if (!m) return;
+  const [, prefix, rev] = m;
+  cache.keys().then((keys) => {
+    for (const req of keys) {
+      const p = new URL(req.url).pathname;
+      if (p.startsWith(prefix) && !p.startsWith(prefix + rev + '/')) {
+        cache.delete(req);
+      }
+    }
+  }).catch(() => {});
+}
+
+// Fetch: API never cached; immutable installed theme packages are CACHE-FIRST
+// in their own cache (dev-* themes bypass the SW completely); CODE assets
+// (js/css) are NETWORK-FIRST; images/icons keep cache-first with network
+// fallback. Non-navigation requests never fall back to index.html.
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
@@ -166,7 +187,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Code assets: network-first â€” the server is on the user's LAN, so a
+  // UI theme package files: dev-* always goes straight to the server; installed
+  // revisions are content-addressed and immutable, so serve cache-first.
+  if (url.pathname.startsWith('/themes/')) {
+    if (DEV_THEME_RE.test(url.pathname)) {
+      return;
+    }
+    event.respondWith(
+      caches.open(THEME_CACHE).then((cache) =>
+        cache.match(event.request).then((cached) => {
+          if (cached) return cached;
+          return fetch(event.request).then((response) => {
+            if (response.ok) {
+              cache.put(event.request, response.clone());
+              pruneThemeRevisions(cache, url.pathname);
+            }
+            return response;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  // Code assets: network-first — the server is on the user's LAN, so a
   // stale cache must never outlive a deploy. The last-good copy is kept
   // as an offline fallback.
   if (url.pathname.match(/\.(js|css)$/)) {
@@ -179,7 +223,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(event.request).then((r) => r || caches.match('/')))
+        .catch(() => caches.match(event.request).then((r) => r || Response.error()))
     );
     return;
   }
@@ -196,7 +240,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         });
-      }).catch(() => caches.match('/'))
+      }).catch(() => Response.error())
     );
     return;
   }
@@ -211,6 +255,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((r) => r || caches.match('/')))
+      .catch(() => caches.match(event.request).then((r) => r || (event.request.mode === 'navigate' ? caches.match('/') : Response.error())))
   );
 });

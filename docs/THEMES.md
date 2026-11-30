@@ -105,7 +105,7 @@ The full player is a dark stage over the album art whatever the theme. Its own l
 
 ## Stylesheets
 
-Your stylesheets are loaded into the **`theme` cascade layer**, which comes after Rainy's own (`@layer guard, rainy, theme`). Your rules therefore win over Rainy's on order alone: `.nav-item { … }` beats Rainy's `.app-sidebar .nav-section .nav-item { … }`, whatever the specificity. The only rules you cannot beat are Rainy's guard rules, which keep its state and the way back. Relative `url()`s and `@font-face` work as usual; files must come from the package (no outside addresses, no `@import`).
+Your stylesheets are loaded into the **`theme` cascade layer**, which comes after Rainy's own (`@layer guard, rainy, theme, lightshow`). Your rules therefore win over Rainy's on order alone: `.nav-item { … }` beats Rainy's `.app-sidebar .nav-section .nav-item { … }`, whatever the specificity. The only rules you cannot beat are Rainy's guard rules (which keep its state and the way back) and the active light show stage (`lightshow`), which keeps kinetic lyrics and immersive environments aligned while a light show is on. Relative `url()`s and `@font-face` work as usual; files must come from the package (no outside addresses, no `@import`).
 
 Write your rules against the **contract**: the parts, classes and states below. They are Rainy's promise. Within an `api` version they are only ever added, never removed or renamed. Anything else is internal and may change in any release. Packing or installing a theme warns you about internal names it uses; it still installs, and such rules simply stop matching if Rainy changes.
 
@@ -228,7 +228,7 @@ What Rainy builds over and over has a class of its own, and a few controls have 
 | `#now-playing-title`, `#now-playing-artist`, `#volume-slider` | In the player bar: the title and artist of the song playing, and the volume slider. |
 | `.settings-nav-item`, `.settings-row-label`, `.settings-row-hint`, `.toggle-slider` | In Settings: an entry of the navigation (`.active` when open), a setting's name and the line under it, and the track and knob of a switch. |
 | `.modal-overlay` | The dimmed backdrop of a dialog (it holds `.modal-content`). |
-| `#fs-volume-btn`, `#fs-lightshow-btn`, `#fs-close-btn`, `.fs-buttons`, `.fs-progress-bar`, `.fs-time` | In the full player: its volume, light show and close buttons, the row of its own buttons, its progress bar and the times beside it. |
+| `#fs-volume-btn`, `#fs-lightshow-btn`, `#fs-close-btn`, `#fs-tab-queue`, `#fs-tab-lyrics`, `.fs-buttons`, `.fs-progress-bar`, `.fs-time` | In the full player: its volume, light show and close buttons, its Up Next and Lyrics tabs (use `:not(.lyrics-active) #fs-tab-queue` / `.lyrics-active #fs-tab-lyrics`), the row of its own buttons, its progress bar and the times beside it. |
 | `.fs-queue-cover`, `.fs-queue-title`, `.fs-queue-artist`, `.fs-queue-duration`, `.fs-queue-menu-btn`, `.fs-queue-drag-handle` | In a song of the full player's queue: its cover, title, artist, length, menu button and the handle to reorder it. |
 | `.title-row`, `#playlist-menu-container`, `#playlist-settings-btn`, `.playlist-actions`, `#playlist-play-btn` | A playlist's head: the row of its title and menu, the menu (button and dropdown), its button, and its Play (Rainy's own look does not show `.playlist-actions`; a theme may). |
 | `.album-detail-info`, `.album-track-num`, `.album-track-title`, `.album-track-artist`, `.album-track-duration` | An album's page: the words and buttons beside the cover, and a track's number, title, artist and length. |
@@ -244,7 +244,7 @@ Attributes on `<html>` say what the app is doing, so a theme can follow it: `htm
 | `data-theme` | the id of the theme in use (`rainy` is Rainy's own) | Which theme is on. |
 | `data-color-scheme` | `dark`, `light` | The theme's colour scheme. |
 | `data-auth` | `setup`, `login`, `app` | Which screen is showing. |
-| `data-view` | `library`, `playlist`, `albums`, `artists`, `recent`, `smartmix`, `discover`, `friends` | The view in the main area. |
+| `data-view` | `library`, `playlist`, `albums`, `artists`, `recent`, `insights`, `smartmix`, `discover`, `friends` | The view in the main area. |
 | `data-playing` | `true`, `false` | Music is playing. |
 | `data-has-track` | `true`, `false` | There is a song in the player. |
 | `data-fullscreen` | `true`, `false` | The full player is open. |
@@ -273,6 +273,7 @@ An icon file holds shapes only: `path`, `circle`, `rect`, `ellipse`, `line`, `po
 | `bolt` | Energy |
 | `bookmark` | Saved |
 | `build` | Maintenance (a wrench) |
+| `calendar` | Calendar, date |
 | `cast` | Cast to a device, Rainy Connect |
 | `check` | Done |
 | `check-circle` | Success |
@@ -299,7 +300,7 @@ An icon file holds shapes only: `path`, `circle`, `rect`, `ellipse`, `line`, `po
 | `headphones` | Listening |
 | `heart` | Loved |
 | `help` | Help |
-| `history` | Recently played |
+| `history` | Recently played *(deprecated: Insights uses `insights`)* |
 | `image` | A picture, cover |
 | `import` | Import |
 | `info` | About, information |
@@ -315,6 +316,7 @@ An icon file holds shapes only: `path`, `circle`, `rect`, `ellipse`, `line`, `po
 | `moon` | Night, sleep |
 | `more-horiz` | More (three dots in a row) |
 | `more-vert` | More actions (three dots in a column) |
+| `movie` | Video, Wrapped reel |
 | `music-note` | A song, music, no cover |
 | `palette` | Colour, appearance |
 | `pause` | Pause |
@@ -347,6 +349,7 @@ An icon file holds shapes only: `path`, `circle`, `rect`, `ellipse`, `line`, `po
 | `star` | Favourite |
 | `sun` | Day |
 | `sync` | Sync |
+| `tag` | Genre, label |
 | `thumb-down` | Dislike |
 | `thumb-up` | Like |
 | `timer` | Sleep timer |
@@ -376,7 +379,7 @@ A theme can move almost anything. Encore turns the player bar into one row with 
 - **Do not count children.** `:nth-child(3)` is "the third button today". Use the ids and classes above.
 - **Keep phones in mind.** Your rules apply at every width. Encore keeps its big layout changes inside `@media (min-width: 900px)` and only recolours on phones, where Rainy's own layout already fits.
 - **Move the insets with the chrome.** If the player or the navigation moves, update `--shell-inset-*` so the content is not hidden behind them.
-- **Mind the light show.** While an environment is on stage it styles the full player too, and its rules win over yours there. Leave the full player mostly to it.
+- **Mind the light show and stacking.** While a light show is on stage, Rainy's `lightshow` layer and any active environment stylesheet sit above `theme` so stage lyrics and immersive layouts stay aligned. If your layout keeps `[data-part~="header"]` visible above `[data-part~="fullscreen"]` on wide screens (as Encore does), raise `[data-part~="header"]`'s `z-index` above `190` (e.g. `250`, still below dialogs and settings) so `[data-part~="user-dropdown"]` opens over the full player and light show.
 
 ## A theme's module
 
@@ -409,11 +412,11 @@ export default class MyTheme {
 | --- | --- |
 | `ctx.layers.back`, `ctx.layers.front` | Your own layers, each filling the window: one behind the app, one over it. They never take a click. Rainy's backgrounds are opaque, so to see the back layer make the regions over it transparent in your stylesheet (`[data-part~="app"] { background: transparent }`); Encore does. |
 | `ctx.state.get()` | `{ view, auth, playing, hasTrack, fullscreen, settings, sidebar, track }`. `track` is `{ id, title, artist, album, cover }` or `null`. |
-| `ctx.on(event, fn)` | `'track'`, `'view'`, `'playing'`, `'fullscreen'`, `'settings'`: the new value of that state. `'state'`: `(name, value, state)` for any of them. `'accent'`: the accent in effect, as `#rrggbb`. `'visibility'`: whether the page is visible. Returns a function that stops. |
+| `ctx.on(event, fn)` | `'track'`, `'view'`, `'playing'`, `'fullscreen'`, `'settings'`: the new value of that state. `'state'`: `(name, value, state)` for any of them. `'accent'`: the accent in effect, as `#rrggbb`. `'visibility'`: whether the page is visible. `'reducedMotion'`, `'lowPower'`: live changes to motion/performance preferences. `'locale'`: interface language changes. Returns a function that stops. |
 | `ctx.setVar(name, value)` | Set one of your own `--theme-*` variables on the page (`null` removes it), for your stylesheets to use. |
-| `ctx.colors(url)` | `{ average, vivid }`, each `[r, g, b]`, of a picture from this server (a cover). |
+| `ctx.colors(url)` | `{ average, vivid, secondary }`, each `[r, g, b]` (`secondary` may be `null` on monochrome covers), extracted perceptually in OKLCH from a picture on this server. |
 | `ctx.asset(path)` | The address of a file of your package. |
-| `ctx.reducedMotion`, `ctx.lowPower` | The user asked for less motion, or for Low Performance Mode. Keep still, or keep it light. |
+| `ctx.reducedMotion`, `ctx.lowPower` | Live getters: the user asked for less motion, or for Low Performance Mode. Keep still, or keep it light. |
 | `ctx.signal` | An `AbortSignal`, aborted when your theme comes off. |
 | `ctx.locale`, `ctx.id`, `ctx.manifest`, `ctx.api` | Language of the interface, who you are, and the contract version. |
 | `ctx.toast(message)` | A short notice. |

@@ -3,7 +3,7 @@
  * Handles playlist operations
  */
 
-import { PLAYLIST_ICONS } from '../data/playlist-icons.js';
+import { PLAYLIST_ICONS, playlistIconName } from '../data/playlist-icons.js';
 import { Logger } from '../helper/logger.js';
 import { t } from '../i18n/index.js';
 
@@ -129,7 +129,7 @@ export const Playlists = {
                 ? `<img src="/api/music/cover/${encodeURIComponent(playlist.cover_path)}"
                         class="playlist-icon playlist-cover" alt="" loading="lazy"
                         onerror="this.style.display='none'" />`
-                : `<svg viewBox="0 0 24 24" fill="${iconColor}" class="playlist-icon"><path d="${icon.path}"/></svg>`;
+                : `<svg data-icon="${playlistIconName(iconId)}" viewBox="0 0 24 24" fill="${iconColor}" class="playlist-icon"><path d="${icon.path}"/></svg>`;
 
             const badge = isShared
                 ? `<svg data-icon="group" viewBox="0 0 24 24" class="nav-shared-badge" fill="currentColor"
@@ -178,7 +178,7 @@ export const Playlists = {
 
             return `
             <div class="context-menu-item" data-id="${playlist.id}">
-                <svg viewBox="0 0 24 24" fill="${iconColor}"><path d="${icon.path}"/></svg>
+                <svg data-icon="${playlistIconName(iconId)}" viewBox="0 0 24 24" fill="${iconColor}"><path d="${icon.path}"/></svg>
                 <span>${escapeHtml(playlist.name)}</span>
             </div>
         `}).join('');

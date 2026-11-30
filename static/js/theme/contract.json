@@ -98,7 +98,7 @@
     },
     {
       "name": "data-view",
-      "values": "library | playlist | albums | artists | recent | smartmix | discover | friends",
+      "values": "library | playlist | albums | artists | recent | insights | smartmix | discover | friends",
       "description": "The view in the main area."
     },
     {
@@ -327,7 +327,8 @@
       "hideable": true,
       "sources": [
         "static/index.html",
-        "static/js/modules/newViews.js"
+        "static/js/modules/newViews.js",
+        "static/js/modules/mixes.js"
       ]
     },
     {
@@ -1054,7 +1055,23 @@
       "sources": [
         "static/index.html"
       ],
-      "description": "A tab of the full player's side panel (queue, lyrics); .active when chosen."
+      "description": "A tab of the full player's side panel (queue, lyrics); active state follows .lyrics-active on [data-part~=\"fullscreen\"]."
+    },
+    {
+      "part": "fs-tab-queue",
+      "selector": "#fs-tab-queue",
+      "sources": [
+        "static/index.html"
+      ],
+      "description": "The Up Next tab button in the full player's side panel."
+    },
+    {
+      "part": "fs-tab-lyrics",
+      "selector": "#fs-tab-lyrics",
+      "sources": [
+        "static/index.html"
+      ],
+      "description": "The Lyrics tab button in the full player's side panel."
     },
     {
       "part": "fs-artwork",
@@ -1865,6 +1882,10 @@
       "description": "Maintenance (a wrench)"
     },
     {
+      "name": "calendar",
+      "description": "Calendar, date"
+    },
+    {
       "name": "cast",
       "description": "Cast to a device, Rainy Connect"
     },
@@ -1970,7 +1991,8 @@
     },
     {
       "name": "history",
-      "description": "Recently played"
+      "description": "Recently played (deprecated: Insights now uses insights)",
+      "deprecated": true
     },
     {
       "name": "image",
@@ -2031,6 +2053,10 @@
     {
       "name": "more-vert",
       "description": "More actions (three dots in a column)"
+    },
+    {
+      "name": "movie",
+      "description": "Video, Wrapped reel"
     },
     {
       "name": "music-note",
@@ -2159,6 +2185,10 @@
     {
       "name": "sync",
       "description": "Sync"
+    },
+    {
+      "name": "tag",
+      "description": "Genre, label"
     },
     {
       "name": "thumb-down",

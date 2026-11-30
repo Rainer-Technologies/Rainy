@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-    THEMES, THEME_API, DEFAULT_THEME, buildTokenCss, cacheEntry, chooseTheme, cleanIcons, cleanStrings, cleanTokens,
-    isThemeUrl,
-    readCache, readSafeMode, setInstalled, themeIds, themeText, unsupportedReason, defaultTheme,
+    THEMES, THEME_API, DEFAULT_THEME, buildTokenCss, cacheEntry, chooseAutoTheme, chooseTheme, cleanIcons,
+    cleanIconsBundle, cleanStrings, cleanTokens, isThemeUrl, readCache, readSafeMode, setInstalled, themeIds,
+    themeIdsByScheme, themeText, unsupportedReason, defaultTheme,
 } from '../../static/js/theme/index.js';
 import { compareSignatures, usable } from '../../static/js/theme/audit.js';
-import { composite, contrastRatio, parseColor } from '../../static/js/theme/color.js';
+import { composite, contrastRatio, contrastText, parseColor } from '../../static/js/theme/color.js';
 
 const view = (id, extra = {}) => ({
     id, name: id[0].toUpperCase() + id.slice(1), version: '1.0.0', api: THEME_API, rev: 'abc123def456',
@@ -152,15 +152,45 @@ test('icons point at the theme\'s own SVG files, words are plain text', () => {
     }), { es: { Library: 'Inicio' } });
 });
 
-test('what the page remembers carries the icons and the words', () => {
+test('what the page remembers carries the icons, bundle and words', () => {
     setInstalled([view('alpha', {
         rev: 'bbbbbbbbbbbb',
         icons: { play: '/themes/alpha/bbbbbbbbbbbb/icons/play.svg', evil: 'javascript:alert(1)' },
+        icons_bundle: '/themes/alpha/bbbbbbbbbbbb/_icons.json',
         strings: { es: { Library: 'Inicio', Bad: '<i>x</i>' } },
     })], null);
     const entry = cacheEntry(THEMES.alpha);
     assert.deepEqual(entry.icons, { play: '/themes/alpha/bbbbbbbbbbbb/icons/play.svg' });
+    assert.equal(entry.iconsBundle, '/themes/alpha/bbbbbbbbbbbb/_icons.json');
     assert.deepEqual(entry.strings, { es: { Library: 'Inicio' } });
-    assert.deepEqual(readCache(JSON.stringify(entry)).strings, { es: { Library: 'Inicio' } });
+    assert.equal(readCache(JSON.stringify(entry)).iconsBundle, '/themes/alpha/bbbbbbbbbbbb/_icons.json');
+    assert.equal(cleanIconsBundle('https://evil.example/_icons.json'), null);
+    assert.equal(cleanIconsBundle('/themes/alpha/bbbbbbbbbbbb/other.json'), null);
+    assert.equal(THEMES.rainy.iconsBundle, null);
     assert.deepEqual(THEMES.rainy.icons, {});
+});
+
+test('auto light/dark theme follows system preference with smart fallbacks', () => {
+    setInstalled([
+        view('daylight', { colorScheme: 'light' }),
+        view('encore', { colorScheme: 'dark' }),
+    ], null);
+    assert.deepEqual(themeIdsByScheme('light'), ['daylight']);
+    assert.deepEqual(themeIdsByScheme('dark'), ['rainy', 'encore']);
+    assert.equal(chooseAutoTheme('daylight', 'encore', { prefersDark: false }), 'daylight');
+    assert.equal(chooseAutoTheme('daylight', 'encore', { prefersDark: true }), 'encore');
+    assert.equal(chooseAutoTheme(null, null, { prefersDark: false }), 'daylight', 'falls back to first light theme');
+    assert.equal(chooseAutoTheme(null, null, { prefersDark: true }), 'rainy', 'falls back to first dark theme');
+    assert.equal(chooseAutoTheme('gone', 'encore', { prefersDark: false }), 'daylight');
+    assert.equal(chooseAutoTheme('daylight', 'encore', { prefersDark: false, safe: true }), DEFAULT_THEME);
+    assert.equal(chooseAutoTheme('daylight', 'encore', { prefersDark: true, failed: new Set(['encore']) }), 'rainy');
+});
+
+test('contrastText picks a readable foreground over custom accent colours', () => {
+    assert.equal(contrastText('#ffffff'), '#111111');
+    assert.equal(contrastText('#facc15'), '#111111');
+    assert.equal(contrastText('#030303'), '#ffffff');
+    assert.equal(contrastText('#2563eb'), '#ffffff');
+    assert.equal(contrastText('#3d7dc4'), '#ffffff');
+    assert.equal(contrastText('not-a-color'), '');
 });

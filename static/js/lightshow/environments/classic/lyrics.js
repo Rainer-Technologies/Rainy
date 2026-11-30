@@ -321,8 +321,8 @@ export class StageLyrics {
         let top = artist ? artist.bottom - c.top + 18 : c.height * 0.45;
         let bottom = (controls ? controls.top : (info ? info.bottom : c.bottom)) - c.top - 12;
         if (bottom - top < 140) { top = c.height * 0.52; bottom = c.height * 0.9; }
-        const band = { top: Math.round(top), height: Math.round(bottom - top) };
-        if (!this._band || band.top !== this._band.top || band.height !== this._band.height) {
+        const band = { top: Math.round(top), height: Math.round(bottom - top), width: Math.round(c.width) };
+        if (!this._band || band.top !== this._band.top || band.height !== this._band.height || band.width !== this._band.width) {
             this._band = band;
             this.el.style.top = `${band.top}px`;
             this.el.style.height = `${band.height}px`;

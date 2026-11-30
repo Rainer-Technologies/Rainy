@@ -13,6 +13,7 @@
 export const THEME_API = 1;
 
 export const DEFAULT_THEME = 'rainy';
+export const AUTO_THEME = 'auto';
 
 /** localStorage key of what the page wears before it has talked to the server. */
 export const CACHE_KEY = 'rainy-theme';
@@ -29,6 +30,7 @@ const BUILTIN = {
         tokens: {},
         styles: [],
         icons: {},
+        iconsBundle: null,
         strings: {},
         fullscreen: null,
         entry: null,
@@ -87,6 +89,7 @@ export function setInstalled(list, defaultId = null) {
             tokens: view.tokens && typeof view.tokens === 'object' ? view.tokens : {},
             styles: Array.isArray(view.styles) ? view.styles : [],
             icons: cleanIcons(view.icons),
+            iconsBundle: cleanIconsBundle(view.icons_bundle || view.iconsBundle),
             strings: cleanStrings(view.strings),
             fullscreen: view.fullscreen === 'standard' || view.fullscreen === 'modern' ? view.fullscreen : null,
             entry: view.entry || null,
@@ -155,6 +158,27 @@ export function chooseTheme(wanted, { safe = false, failed = null } = {}) {
     return DEFAULT_THEME;
 }
 
+/** Ids of every theme on offer matching a colour scheme ('light' | 'dark'). */
+export function themeIdsByScheme(scheme) {
+    return themeIds().filter((id) => THEMES[id]?.colorScheme === scheme && !unsupportedReason(id));
+}
+
+/**
+ * The theme to wear when following the operating system's light/dark preference.
+ * Picks the user's configured light or dark theme (falling back to the first
+ * usable theme of that scheme, then the server default / Rainy).
+ */
+export function chooseAutoTheme(lightId, darkId, { prefersDark = true, safe = false, failed = null } = {}) {
+    if (safe) return DEFAULT_THEME;
+    const scheme = prefersDark ? 'dark' : 'light';
+    const usable = (id) => id && THEMES[id] && !unsupportedReason(id) && !(failed && failed.has(id));
+    const preferred = prefersDark ? darkId : lightId;
+    if (usable(preferred)) return preferred;
+    const match = themeIdsByScheme(scheme).find(usable);
+    if (match) return match;
+    return chooseTheme(null, { safe, failed });
+}
+
 const TOKEN_NAME = /^--[a-z][a-z0-9-]{0,63}$/;
 const BAD_VALUE = /[;{}<>\\]|!\s*important|url\s*\(|expression\s*\(/i;
 
@@ -179,6 +203,11 @@ export function cleanIcons(icons) {
         if (ICON_NAME.test(name) && isThemeUrl(url) && /\.svg$/i.test(url)) out[name] = url;
     }
     return out;
+}
+
+/** A theme's single-request icons bundle URL, or null. */
+export function cleanIconsBundle(url) {
+    return isThemeUrl(url) && /\/_icons\.json$/i.test(url) ? url : null;
 }
 
 /** A theme's words, plain text only: { lang: { english source: text } }. */
@@ -213,7 +242,7 @@ export function isThemeUrl(url) {
 /** What the page remembers of a theme, to put it on before it has talked to the server. */
 export function cacheEntry(def) {
     if (!def || def.builtin) return null;
-    return {
+    const entry = {
         id: def.id,
         rev: def.rev,
         api: def.api,
@@ -223,6 +252,9 @@ export function cacheEntry(def) {
         icons: cleanIcons(def.icons),
         strings: cleanStrings(def.strings),
     };
+    const bundle = cleanIconsBundle(def.iconsBundle);
+    if (bundle) entry.iconsBundle = bundle;
+    return entry;
 }
 
 /** Read back a remembered theme (null for none, or for anything malformed). */
@@ -232,7 +264,7 @@ export function readCache(raw) {
         const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (!v || typeof v.id !== 'string' || !TOKEN_NAME.test('--' + v.id) || v.id === DEFAULT_THEME) return null;
         if (v.api !== THEME_API) return null;
-        return {
+        const out = {
             id: v.id,
             rev: String(v.rev || ''),
             api: v.api,
@@ -242,6 +274,9 @@ export function readCache(raw) {
             icons: cleanIcons(v.icons),
             strings: cleanStrings(v.strings),
         };
+        const bundle = cleanIconsBundle(v.iconsBundle);
+        if (bundle) out.iconsBundle = bundle;
+        return out;
     } catch (e) {
         return null;
     }

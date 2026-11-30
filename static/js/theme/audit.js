@@ -12,7 +12,7 @@
  *
  * compareSignatures and the colour maths are pure, for tests/js/theme.test.mjs.
  */
-import { composite, contrastRatio, parseColor } from './color.js';
+import { composite, contrastRatio, cssColorToRgb } from './color.js';
 
 export const CONTROL_SELECTOR = [
     'button', 'a[href]', 'input:not([type="hidden"])', 'select', 'textarea',
@@ -65,14 +65,14 @@ function backdropOf(el) {
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
         const cs = getComputedStyle(n);
         if (cs.backgroundImage && cs.backgroundImage !== 'none') return null; // a picture or gradient: cannot tell
-        const c = parseColor(cs.backgroundColor);
+        const c = cssColorToRgb(cs.backgroundColor);
         if (c && c[3] > 0) {
             layers.push(c);
             if (c[3] >= 1) break;
         }
     }
     let colour = [255, 255, 255, 1];
-    const canvas = parseColor(getComputedStyle(document.documentElement).backgroundColor);
+    const canvas = cssColorToRgb(getComputedStyle(document.documentElement).backgroundColor);
     if (canvas && canvas[3] > 0) colour = composite(canvas, colour);
     for (let i = layers.length - 1; i >= 0; i--) colour = composite(layers[i], colour);
     return colour;
@@ -81,7 +81,7 @@ function backdropOf(el) {
 function textContrast(el) {
     const target = hasOwnText(el) ? el : [...el.querySelectorAll('*')].find((c) => hasOwnText(c) && c.offsetParent !== null);
     if (!target) return null;
-    const fg = parseColor(getComputedStyle(target).color);
+    const fg = cssColorToRgb(getComputedStyle(target).color);
     const bg = backdropOf(target);
     if (!fg || !bg) return null;
     return contrastRatio(composite(fg, bg), bg);
@@ -216,7 +216,7 @@ export function auditPage(scope = viewScope()) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const VIEWS = ['/library', '/albums', '/artists', '/recent', '/smart-mix', '/discover', '/friends',
+export const VIEWS = ['/library', '/albums', '/artists', '/insights', '/smart-mix', '/discover', '/friends',
     '/settings/appearance', '/settings/player', '/settings/lightshow', '/settings/account', '/settings/about'];
 
 /**

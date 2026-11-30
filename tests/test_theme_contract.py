@@ -35,7 +35,7 @@ VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'met
 
 # Baselines of what Rainy's own CSS may not grow (lower them as the CSS improves).
 MAX_CORE_IMPORTANT = 12
-MAX_CORE_COLOUR_LITERALS = 71
+MAX_CORE_COLOUR_LITERALS = 62
 
 
 def read(*parts):
@@ -192,11 +192,16 @@ def test_states_are_documented(contract):
 def test_core_css_is_layered():
     style = read('static', 'css', 'style.css')
     body = re.sub(r'/\*.*?\*/', '', style, flags=re.S)
-    assert re.search(r'^\s*@layer guard, rainy, theme;', body)
+    assert re.search(r'^\s*@layer guard, rainy, theme, lightshow;', body)
     imports = re.findall(r"@import url\('([^']+)'\)\s*(layer\((\w+)\))?;", body)
     assert imports
     for path, _layer, name in imports:
-        expected = 'guard' if path.endswith('guard.css') else 'rainy'
+        if path.endswith('guard.css'):
+            expected = 'guard'
+        elif path.endswith('lightshow.css'):
+            expected = 'lightshow'
+        else:
+            expected = 'rainy'
         assert name == expected, f'{path} must be imported into layer({expected})'
 
 
@@ -204,7 +209,7 @@ def test_layer_order_is_the_first_thing_in_head():
     html = read('static', 'index.html')
     head = html.split('<head>', 1)[1]
     first_tag = re.search(r'<(\w+)[^>]*>([^<]*)', re.sub(r'<!--.*?-->', '', head, flags=re.S))
-    assert first_tag.group(1) == 'style' and '@layer guard, rainy, theme;' in first_tag.group(2)
+    assert first_tag.group(1) == 'style' and '@layer guard, rainy, theme, lightshow;' in first_tag.group(2)
 
 
 def test_guard_keeps_hidden_hidden():
@@ -232,7 +237,7 @@ def test_core_css_does_not_grow_important_rules():
 def test_core_css_does_not_grow_colour_literals():
     count = 0
     for f in _core_css_files():
-        if f.endswith('fullscreen.css'):   # the full player is a dark stage over the album art
+        if f.endswith(('fullscreen.css', 'lightshow.css')):   # the full player / light show is a dark stage over the album art
             continue
         text = re.sub(r'/\*.*?\*/', '', open(f).read(), flags=re.S)
         count += len(re.findall(r'#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d', text))
@@ -302,16 +307,29 @@ def _icon_names_in_use():
 
 
 def test_every_icon_is_named():
-    """Every icon of the page carries data-icon, so a theme can replace it."""
+    """Every UI icon (in index.html and UI JS modules) carries data-icon, so a theme can replace it."""
     html = read('static', 'index.html')
     unnamed = [m.start() for m in re.finditer(r'<svg\b(?![^>]*data-icon=)', html)]
     assert not unnamed, f'{len(unnamed)} <svg> in index.html without data-icon (name it from contract.json icons)'
+    # Also guard UI JS templates (lightshow glyphs are decorative stage art, not UI chrome).
+    stray_js = []
+    for source in ICON_SOURCES:
+        if source == 'static/index.html' or 'lightshow' in source.replace('\\', '/'):
+            continue
+        text = read(*source.split(os.sep))
+        text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+        text = re.sub(r'(?m)^\s*//.*$', '', text)
+        hits = re.findall(r'<svg\b(?![^>]*data-icon=)[^>]*>', text)
+        if hits:
+            stray_js.append(f'{source}: {len(hits)}')
+    assert not stray_js, f'<svg> in UI JS without data-icon (name it from contract.json icons): {stray_js}'
 
 
 def test_icon_names_match_the_contract(contract):
     listed = {i['name'] for i in contract['icons']}
+    active = {i['name'] for i in contract['icons'] if not i.get('deprecated')}
     used = _icon_names_in_use()
     unknown = {name: src for name, src in used.items() if name not in listed}
     assert not unknown, f'Icons not in contract.json (add them, and to docs/THEMES.md): {unknown}'
-    unused = sorted(listed - set(used))
-    assert not unused, f'contract.json lists icons nothing draws: {unused}'
+    unused = sorted(active - set(used))
+    assert not unused, f'contract.json lists active icons nothing draws (mark deprecated or remove): {unused}'

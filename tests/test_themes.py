@@ -134,6 +134,7 @@ def test_rejects_malformed_packages():
     '@keyframes in { from { opacity: 0 } to { opacity: 1 } }',
     '.btn::after { content: "} .btn { display: none }"; }',
     '@font-face { font-family: X; src: url(fonts/display.woff2); } .x { background: url("data:image/png;base64,AA") }',
+    '/* inspired by url(https://example.com/ref) */ .nav-item { color: red }',
     '.nav-item { &::after { display: none } &:hover { color: red } }',
 ])
 def test_lint_allows(css):
@@ -152,6 +153,11 @@ def test_lint_allows(css):
     ('@import url("more.css");', '@import'),
     ('.x { background: url(https://cdn.example/x.png) }', 'loads from elsewhere'),
     ('.x { background: url(//cdn.example/x.png) }', 'loads from elsewhere'),
+    ('#rainy-theme-layer ~ .btn { display: none }', 'could hide'),
+    ('#rainy-theme-layer + div .btn { visibility: hidden }', 'could hide'),
+    ('.btn:not(.theme-fake) { display: none }', 'could hide'),
+    ('.btn:not(::after) { display: none }', 'could hide'),
+    ('.btn[data-x="::"] { opacity: 0 }', 'could hide'),
 ])
 def test_lint_refuses(css, message):
     errors, _warnings = lint_css(css)
@@ -354,7 +360,7 @@ def test_rejects_bad_icon_maps(icons, extra, message):
     '<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>',
     '<html><body>not an icon</body></html>',
     '<svg xmlns="http://www.w3.org/2000/svg"><path d="' + 'M0 0 ' * 8000 + '"/></svg>',
-])
+], ids=['script', 'onload', 'image', 'a-js', 'foreignObject', 'use', 'entity', 'html', 'oversized'])
 def test_rejects_icons_that_are_not_plain_shapes(svg):
     with pytest.raises(PackageError):
         packages.read_package(with_icons({'play': 'icons/play.svg'}, {'icons/play.svg': svg}))
@@ -377,9 +383,76 @@ def test_the_listing_carries_icons_and_words(admin, anon_client):
                                    strings={'es': {'Library': 'Inicio'}}))
     theme = res.get_json()['theme']
     assert theme['icons'] == {'play': theme['base'] + 'icons/play.svg'}
+    assert theme['icons_bundle'] == theme['base'] + '_icons.json'
     assert theme['strings'] == {'es': {'Library': 'Inicio'}}
     icon = anon_client.get(theme['icons']['play'])
     assert icon.status_code == 200 and icon.mimetype == 'image/svg+xml'
+    assert icon.headers.get('Content-Security-Policy') == 'sandbox'
+    bundle = anon_client.get(theme['icons_bundle'])
+    assert bundle.status_code == 200 and bundle.get_json() == {'play': SVG}
+    assert 'immutable' in bundle.headers['Cache-Control']
+
+
+def test_public_default_theme_route(admin, anon_client):
+    assert anon_client.get('/api/themes/default').get_json()['theme'] is None
+    upload(admin, make_zip())
+    admin.put('/api/themes/default', json={'id': 'test-theme'})
+    pub = anon_client.get('/api/themes/default').get_json()
+    assert pub['theme']['id'] == 'test-theme'
+    assert 'sha256' not in pub['theme']
+    admin.patch('/api/themes/test-theme', json={'enabled': False})
+    assert anon_client.get('/api/themes/default').get_json()['theme'] is None
+
+
+def test_svg_preview_is_validated():
+    bad = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    with pytest.raises(PackageError, match='only hold shapes'):
+        packages.read_package(make_zip({**MANIFEST, 'preview': 'preview.svg'},
+                                       files={**FILES, 'preview.svg': bad}))
+    ok = packages.read_package(make_zip({**MANIFEST, 'preview': 'preview.svg'},
+                                        files={**FILES, 'preview.svg': SVG}))
+    assert ok['preview'] == 'preview.svg'
+
+
+def test_build_icon_bundle_deduplicates_files(tmp_path):
+    (tmp_path / 'icons').mkdir()
+    (tmp_path / 'icons' / 'more.svg').write_text(SVG, encoding='utf-8')
+    bundle = packages.build_icon_bundle(
+        {'icons': {'more-horiz': 'icons/more.svg', 'more-vert': 'icons/more.svg', 'missing': 'icons/no.svg'}},
+        str(tmp_path))
+    assert bundle == {'more-horiz': SVG, 'more-vert': SVG}
+
+
+def test_dev_packages_cache_reuses_until_file_changes(monkeypatch, tmp_path):
+    dev = tmp_path / 'dev'
+    src = dev / 'cached-theme'
+    src.mkdir(parents=True)
+    (src / packages.MANIFEST_NAME).write_text(json.dumps({
+        **MANIFEST, 'id': 'cached-theme', 'preview': None, 'entry': None, 'styles': ['style.css']
+    }), encoding='utf-8')
+    css = src / 'style.css'
+    css.write_text('[data-part~="sidebar"] { width: 72px; }\n', encoding='utf-8')
+    monkeypatch.setattr(packages.Config, 'THEMES_DEV_DIR', str(dev))
+    packages.KIND._dev_cache.clear()
+
+    reads = 0
+    orig = packages.KIND.read_directory
+
+    def counting(directory, warnings=None):
+        nonlocal reads
+        reads += 1
+        return orig(directory, warnings=warnings)
+
+    monkeypatch.setattr(packages.KIND, 'read_directory', counting)
+    first = packages.dev_packages()
+    second = packages.dev_packages()
+    assert 'cached-theme' in first and first['cached-theme'][2] == second['cached-theme'][2]
+    assert reads == 1
+
+    # Editing the stylesheet changes size/mtime -> cache invalidates immediately.
+    css.write_text('[data-part~="sidebar"] { width: 80px; padding: 4px; }\n', encoding='utf-8')
+    third = packages.dev_packages()
+    assert 'cached-theme' in third and reads == 2
 
 
 def test_a_theme_may_choose_its_full_player():

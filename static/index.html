@@ -2,9 +2,9 @@
 <html lang="en">
 
 <head>
-    <!-- Cascade layer order: Rainy's guard rules, Rainy, then the UI theme (static/css/style.css).
+    <!-- Cascade layer order: Rainy's guard rules, Rainy, the UI theme, then the active light show stage (static/css/style.css).
          First in <head> so nothing can name a layer before the order is fixed. -->
-    <style>@layer guard, rainy, theme;</style>
+    <style>@layer guard, rainy, theme, lightshow;</style>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Rainy - Your self-hosted music streaming service">
@@ -30,7 +30,11 @@
         try {
             if (!localStorage.getItem('rainy-authed')) document.documentElement.classList.add('rs-skip');
             var accent = localStorage.getItem('rainy-accent');
-            if (accent) document.documentElement.style.setProperty('--accent-primary', accent);
+            if (accent) {
+                document.documentElement.style.setProperty('--accent-primary', accent);
+                var accentFg = localStorage.getItem('rainy-accent-fg');
+                if (accentFg) document.documentElement.style.setProperty('--text-on-accent', accentFg);
+            }
             // "No anime" mode: swap the mascot logo for the animated Rainy wordmark everywhere.
             if (localStorage.getItem('rainy-no-anime') === '1') document.documentElement.classList.add('no-anime');
         } catch (e) { document.documentElement.classList.add('rs-skip'); }
@@ -64,6 +68,11 @@
                 });
                 document.documentElement.setAttribute('data-theme', th.id);
                 document.documentElement.setAttribute('data-color-scheme', scheme);
+                var bgTok = th.tokens && th.tokens['--bg-primary'];
+                var metaTc = document.querySelector('meta[name="theme-color"]');
+                if (metaTc && typeof bgTok === 'string' && /^#[0-9a-f]{3,8}$/i.test(bgTok.trim())) {
+                    metaTc.setAttribute('content', bgTok.trim());
+                }
             }
         } catch (e) { /* Rainy's own look */ }
     </script>

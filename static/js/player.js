@@ -120,6 +120,9 @@ export class AudioPlayer {
         this.restoreEq();
         this.restoreCrossfade();
 
+        // Keep fullscreen mode in sync if the user switches themes or toggles safe mode while it is open.
+        document.addEventListener('rainy:theme', () => this._syncFullscreenMode());
+
         // Media Session API (lock screen / media keys)
         this.mediaSession = new MediaSessionController(this);
         // Sleep timer with fade-out
@@ -1908,6 +1911,23 @@ export class AudioPlayer {
         menu.show({ x: e.clientX, y: e.clientY });
     }
 
+    /** Re-apply the effective fullscreen mode (`standard` | `modern`) when the fullscreen player is open. */
+    _syncFullscreenMode() {
+        if (!this.fsContainer || this.fsContainer.classList.contains('hidden')) return;
+        let mode = 'standard';
+        if (window.app && window.app.user && window.app.user.preferences) {
+            let prefs = window.app.user.preferences;
+            if (typeof prefs === 'string') {
+                try { prefs = JSON.parse(prefs); } catch (e) { prefs = null; }
+            }
+            if (prefs && prefs.fullscreen_mode) mode = prefs.fullscreen_mode;
+        }
+        const theme = THEMES[document.documentElement.getAttribute('data-theme')];
+        if (theme && (theme.fullscreen === 'standard' || theme.fullscreen === 'modern')) mode = theme.fullscreen;
+        this.fsContainer.classList.remove('mode-modern', 'mode-standard');
+        this.fsContainer.classList.add(`mode-${mode}`);
+    }
+
     toggleFullscreen() {
         if (!this.fsContainer) return;
 
@@ -1962,6 +1982,7 @@ export class AudioPlayer {
         } else {
             this.fsContainer.classList.remove('active');
             this._stopLyricsFillLoop();
+            this.lightShow?.closeEnvMenu?.();
             // Wait for transition to finish
             setTimeout(() => {
                 this.fsContainer.classList.add('hidden');
@@ -2011,10 +2032,10 @@ export class AudioPlayer {
             if (this.fsLightShowBtn) this.fsLightShowBtn.classList.remove('active');
             if (this.lightShow) this.lightShow.stop();
 
-            // Reset backdrop to original styles
+            // Reset backdrop to stylesheet defaults so UI themes regain their opacity/filter.
             if (this.fsBackdrop) {
-                this.fsBackdrop.style.transform = 'none';
-                this.fsBackdrop.style.opacity = '1';
+                this.fsBackdrop.style.removeProperty('transform');
+                this.fsBackdrop.style.removeProperty('opacity');
             }
             window.showToast?.('Light show disabled', 'info');
         }

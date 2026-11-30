@@ -89,20 +89,21 @@ export class Icon extends Component {
     render() {
         const variant = (this.get('variant') ?? 'note');
         const color = (this.get('color') ?? 'currentColor');
-        // The thumb is turned on its path, so a theme's own thumb-down is not turned too.
-        const pathAttrs = variant === 'dislike' ? [Attr.of('transform', 'rotate(180 12 12)')] : [];
-        const attrs = Object.entries({
+        // Keep transforms and stroke attributes on the path so a theme's own filled
+        // icon isn't rotated or stroked when icons.js replaces the <svg>'s children.
+        const pathAttrs = [
+            ...(variant === 'dislike' ? [Attr.of('transform', 'rotate(180 12 12)')] : []),
             ...(variant === 'times'
-                ? {
-                    'stroke': color,
-                    'stroke-width': '2',
-                    'stroke-linecap': 'round'
-                }
-                : {})
-        }).map(([key, value]) => Attr.of(key, value));
+                ? [
+                    Attr.of('stroke', 'currentColor'),
+                    Attr.of('stroke-width', '2'),
+                    Attr.of('stroke-linecap', 'round'),
+                ]
+                : []),
+        ];
 
         this.style.display = 'inline-flex';
-        return s.svg(a.viewBox('0 0 24 24'), a.fill(color), a['data-icon'](themeIconName(variant)), ...attrs,
+        return s.svg(a.viewBox('0 0 24 24'), a.fill(color), a['data-icon'](themeIconName(variant)),
             s.path(a.d(Icons[variant]), ...pathAttrs)
         );
     }

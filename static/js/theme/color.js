@@ -81,3 +81,18 @@ export function contrastRatio(a, b) {
     const la = luminance(a), lb = luminance(b);
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
+
+/**
+ * Readable text colour ('#ffffff' or '#111111') over a given CSS background colour
+ * (for `--text-on-accent` when the user picks a custom accent). Prefers crisp white
+ * whenever white has comfortable UI contrast (>= 3.8), falling back to dark text on
+ * bright accents (white, yellow, bright green/orange). Returns '' if unparseable.
+ */
+export function contrastText(bg) {
+    const c = cssColorToRgb(bg);
+    if (!c) return '';
+    const opaque = c[3] < 1 ? composite(c, [13, 13, 13, 1]) : c;
+    const onWhite = contrastRatio(opaque, [255, 255, 255]);
+    if (onWhite >= 3.8) return '#ffffff';
+    return onWhite >= contrastRatio(opaque, [17, 17, 17]) ? '#ffffff' : '#111111';
+}

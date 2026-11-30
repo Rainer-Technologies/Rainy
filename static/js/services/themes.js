@@ -91,6 +91,14 @@ export class ThemesService extends Service {
     }
 
     /**
+     * The server's public default theme (no session needed, for the login screen).
+     * @returns {Promise<Result<{ theme: ThemeInfo|null }, ErrorModel | ResponseError>>}
+     */
+    getDefault() {
+        return this.wrap(RequestHelper.request(this.url('/default')));
+    }
+
+    /**
      * The theme of users who have not picked one (null: Rainy's own).
      * @param {string|null} id
      * @returns {Promise<Result<{ default: string|null }, ErrorModel | ResponseError>>}

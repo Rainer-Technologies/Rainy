@@ -214,6 +214,8 @@ class PackageKind:
         self.limits = limits
         self.cache_attr = cache_attr
         self.dev_attr = dev_attr
+        self._dev_cache = {}
+        self._dev_lock = threading.Lock()
 
     # -- zips
 
@@ -396,35 +398,71 @@ class PackageKind:
         base = os.path.join(getattr(Config, self.cache_attr), pkg_id)
         if not os.path.isdir(base):
             return
+        keep_rev = revision(keep) if keep else None
         for name in os.listdir(base):
-            if keep and name == revision(keep):
+            if keep_rev and name == keep_rev:
                 continue
-            shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+            target = os.path.join(base, name)
+            shutil.rmtree(target, ignore_errors=True)
+            with _locks_guard:
+                _locks.pop(target, None)
         if not keep:
             shutil.rmtree(base, ignore_errors=True)
 
     # -- development
+
+    def _dir_signature(self, directory):
+        """Cheap stat-only fingerprint of an unpacked package folder: (sig_tuple, newest_mtime)."""
+        files = self._walk(directory)
+        sig = []
+        newest = 0
+        for rel, full in sorted(files.items()):
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            sig.append((rel, st.st_mtime_ns, st.st_size))
+            mtime = int(st.st_mtime)
+            if mtime > newest:
+                newest = mtime
+        return tuple(sig), newest
 
     def dev_packages(self):
         """Unpacked packages served straight from the kind's development folder.
 
         Returns {id: (manifest, directory, revision)}; a folder that does not
         validate is reported on the console and left out. Folders holding
-        another kind's manifest are not this kind's business.
+        another kind's manifest are not this kind's business. Validated folders
+        are cached by their file stat signature so serving many assets does not
+        re-read and re-lint the whole package on every request.
         """
         base = getattr(Config, self.dev_attr, None)
         found = {}
         if not base or not os.path.isdir(base):
             return found
+        active_dirs = set()
         for name in sorted(os.listdir(base)):
             directory = os.path.join(base, name)
             if not os.path.isfile(os.path.join(directory, self.manifest_name)):
                 continue
-            try:
-                manifest, files = self.read_directory(directory)
-            except PackageError as e:
-                print(f'{self.label.capitalize()} package {name} skipped: {e}')
-                continue
-            newest = max(int(os.path.getmtime(p)) for p in files.values())
-            found[manifest['id']] = (manifest, directory, f'dev-{newest:x}')
+            active_dirs.add(directory)
+            sig, newest = self._dir_signature(directory)
+            with self._dev_lock:
+                cached = self._dev_cache.get(directory)
+            if cached and cached[0] == sig:
+                result = cached[1]
+            else:
+                try:
+                    manifest, _files = self.read_directory(directory)
+                    result = (manifest, directory, f'dev-{newest:x}')
+                except PackageError as e:
+                    print(f'{self.label.capitalize()} package {name} skipped: {e}')
+                    result = None
+                with self._dev_lock:
+                    self._dev_cache[directory] = (sig, result)
+            if result is not None:
+                found[result[0]['id']] = result
+        with self._dev_lock:
+            for stale in [d for d in self._dev_cache if d not in active_dirs]:
+                del self._dev_cache[stale]
         return found

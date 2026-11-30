@@ -1363,4 +1363,10 @@ export default {
     "Download MP4": "Descargar MP4",
     "Remix Style": "Cambiar estilo",
     "Could not start video render": "No se pudo iniciar el renderizado",
+    "Match system appearance": "Seguir la apariencia del sistema",
+    "Switch automatically between a light and a dark theme": "Cambia automáticamente entre un tema claro y uno oscuro",
+    "Light theme": "Tema claro",
+    "Dark theme": "Tema oscuro",
+    "Reload": "Recargar",
+    "{name} reloaded": "{name} recargado",
 };

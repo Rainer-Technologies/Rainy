@@ -7,10 +7,13 @@
 /* Cascade layers (docs/THEMES.md). Everything of Rainy's own is in `rainy`,
    in this order, so source order and specificity work as they always did.
    A UI theme's stylesheets go in `theme`, after it, so they win without
-   specificity games. `guard` holds the few !important rules no theme may
-   undo (for !important, earlier layers win). index.html declares the same
-   order first thing in <head>, before anything can name a layer. */
-@layer guard, rainy, theme;
+   specificity games. `lightshow` sits after `theme` so an active light show's
+   stage layout, immersive card and kinetic lyrics cannot be broken by a theme
+   (while unlayered environment stylesheets still win over `lightshow`).
+   `guard` holds the few !important rules no theme may undo (for !important,
+   earlier layers win). index.html declares the same order first thing in
+   <head>, before anything can name a layer. */
+@layer guard, rainy, theme, lightshow;
 @import url('./guard.css') layer(guard);
 
 /* Core */
@@ -26,6 +29,7 @@
 @import url('./components/sidebar.css') layer(rainy);
 @import url('./components/player-bar.css') layer(rainy);
 @import url('./components/fullscreen.css') layer(rainy);
+@import url('./components/lightshow.css') layer(lightshow);
 @import url('./components/toast.css') layer(rainy);
 @import url('./components/context-menu.css') layer(rainy);
 @import url('./components/settings-page.css') layer(rainy);

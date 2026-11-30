@@ -120,7 +120,9 @@ export class EnvironmentStage {
 
     /** Once a frame while it is on stage. */
     tick(now) {
-        if (this.layout === 'immersive' && now > this._idleAt) this.container.classList.add('ls-idle');
+        if (this.layout === 'immersive' && now > this._idleAt && !this.container.classList.contains('ls-env-menu-open')) {
+            this.container.classList.add('ls-idle');
+        }
     }
 
     /** Another environment is taking over: give the layout back and fade out. */
@@ -165,7 +167,10 @@ export class EnvironmentStage {
             if (r && r.height > 0 && r.top < bottom) bottom = r.top;
         }
         // Standard mode keeps the app's player bar over the bottom of the stage.
-        if (this.container.classList.contains('mode-standard')) bottom = Math.min(bottom, c.bottom - 90);
+        if (this.container.classList.contains('mode-standard')) {
+            const pad = parseFloat(getComputedStyle(this.container).paddingBottom);
+            bottom = Math.min(bottom, c.bottom - (Number.isFinite(pad) && pad > 0 ? pad : 90));
+        }
         this._safe = { top: clamp01((top - c.top) / h), right: 0, bottom: clamp01((c.bottom - bottom) / h), left: 0 };
         return this._safe;
     }

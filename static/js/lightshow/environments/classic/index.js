@@ -34,6 +34,10 @@ export class ClassicEnvironment {
         this._lowPower = false;
         this._backdropKey = '';
         this._look = null;
+        this._lastCssW = 0;
+        this._lastCssH = 0;
+        this._lastStd = null;
+        this._floorPx = 0;
     }
 
     /**
@@ -84,7 +88,16 @@ export class ClassicEnvironment {
 
     resize(cssW, cssH, { tier, lowPower, scale }) {
         const r = this.renderer;
-        r.floorPx = this.container.classList.contains('mode-standard') ? 90 : 0;
+        const std = this.container.classList.contains('mode-standard');
+        if (cssW !== this._lastCssW || cssH !== this._lastCssH || std !== this._lastStd) {
+            this._lastCssW = cssW;
+            this._lastCssH = cssH;
+            this._lastStd = std;
+            const pad = std ? parseFloat(getComputedStyle(this.container).paddingBottom) : 0;
+            this._floorPx = std ? (Number.isFinite(pad) && pad > 0 ? pad : 90) : 0;
+            if (this.stage) this.stage.invalidateLayout();
+        }
+        r.floorPx = this._floorPx;
         r.quality = lowPower ? 2 : tier;
         r.lowPower = lowPower;
         if (lowPower !== this._lowPower) {

@@ -30,10 +30,12 @@
  *   signal                      an AbortSignal, aborted when the theme comes off
  *   toast(message), fail(error)
  */
-import { getLanguage, setThemeStrings, t } from '../i18n/index.js';
+import { getLanguage, onLanguageChange, setThemeStrings, t } from '../i18n/index.js';
+import { extractCoverPaletteFromPixels } from '../lightshow/coverPalette.js';
+import { oklch } from '../lightshow/palette.js';
 import {
-    CACHE_KEY, DEFAULT_THEME, SAFE_KEY, THEME_API, THEMES, buildTokenCss, cacheEntry, chooseTheme, isThemeUrl,
-    readCache, readSafeMode,
+    AUTO_THEME, CACHE_KEY, DEFAULT_THEME, SAFE_KEY, THEME_API, THEMES, buildTokenCss, cacheEntry,
+    chooseAutoTheme, chooseTheme, isThemeUrl, readCache, readSafeMode,
 } from './index.js';
 import { cssColorToHex } from './color.js';
 import { loadIcons, useIcons } from './icons.js';
@@ -49,6 +51,9 @@ const root = document.documentElement;
 
 let worn = null;            // id of the theme on the page
 let wanted = undefined;     // the user's pick (ui_theme), as last given
+let autoConfig = null;      // { light, dark } when following prefers-color-scheme
+let schemeMedia = null;
+let schemeHandler = null;
 let safe = false;
 let mounted = null;         // { instance, abort, stops: [], vars: Set, layers }
 let token = 0;              // newest change wins
@@ -65,9 +70,47 @@ function storage(kind) {
     try { return kind === 'session' ? window.sessionStorage : window.localStorage; } catch (e) { return null; }
 }
 
+function readLowPower() {
+    return storage('local')?.getItem('rainy-ls-lowpower') === '1';
+}
+
+function systemPrefersDark() {
+    return !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function setAutoWatch(enabled) {
+    if (enabled && !schemeHandler && window.matchMedia) {
+        schemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+        schemeHandler = () => { if (autoConfig) wearPreferred(); };
+        schemeMedia.addEventListener?.('change', schemeHandler);
+    } else if (!enabled && schemeHandler) {
+        schemeMedia?.removeEventListener?.('change', schemeHandler);
+        schemeMedia = null;
+        schemeHandler = null;
+    }
+}
+
+/** Sync the browser/PWA `<meta name="theme-color">` with the active theme's primary background. */
+export function syncThemeColor() {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) return;
+    const bg = cssColorToHex(getComputedStyle(root).getPropertyValue('--bg-primary'));
+    if (bg) meta.setAttribute('content', bg);
+}
+
 /** The theme on the page right now. */
 export function currentTheme() {
     return worn || DEFAULT_THEME;
+}
+
+/** Whether the theme follows the operating system's light/dark preference. */
+export function isAutoMode() {
+    return !!autoConfig;
+}
+
+/** The configured light/dark pair when in auto mode, or null. */
+export function autoTargets() {
+    return autoConfig ? { ...autoConfig } : null;
 }
 
 /** Whether safe mode (Rainy's own look for this tab) is on. */
@@ -94,20 +137,23 @@ export function startThemes() {
     worn = root.getAttribute('data-theme') || DEFAULT_THEME;
     if (!root.hasAttribute('data-theme')) root.setAttribute('data-theme', worn);
     if (!root.hasAttribute('data-color-scheme')) root.setAttribute('data-color-scheme', 'dark');
+    syncThemeColor();
     // The boot script put the remembered theme's styles on, and i18n its words; its icons follow
     // as soon as they load, without waiting for the server's list.
     const cached = !safe && worn !== DEFAULT_THEME ? readCache(storage('local')?.getItem(CACHE_KEY)) : null;
     if (cached && cached.id === worn) {
         dressed = `${cached.id}@${cached.rev}`;
         const mine = token;
-        loadIcons(cached.icons).then((icons) => { if (mine === token && worn === cached.id) useIcons(icons); });
+        loadIcons(cached.icons, cached.iconsBundle).then((icons) => {
+            if (mine === token && worn === cached.id) useIcons(icons);
+        });
     }
 }
 
 /** Put a theme's words on the page at once, and its icons once they load (Rainy's own for a built-in theme). */
-async function dress(def, iconsJob, mine) {
+async function dress(def, iconsJob, mine, { force = false } = {}) {
     const key = `${def.id}@${def.rev || 'builtin'}`;
-    if (dressed === key) return;
+    if (!force && dressed === key) return;
     dressed = key;
     setThemeStrings(def.builtin ? {} : def.strings);
     const icons = iconsJob ? await iconsJob : new Map();
@@ -115,13 +161,26 @@ async function dress(def, iconsJob, mine) {
 }
 
 /**
- * Wear the theme the user wants (their `ui_theme` preference), or the best
- * stand-in: the server's default, or Rainy's own.
+ * Wear the theme the user wants (their `ui_theme` preference, or `'auto'` with
+ * `{ light, dark }` for system light/dark matching), or the best stand-in: the
+ * server's default, or Rainy's own.
  * @param {string|null|undefined} pick
+ * @param {{ light?: string|null, dark?: string|null }} [autoOpts]
  */
-export function wearPreferred(pick) {
-    if (pick !== undefined) wanted = pick;
-    return wear(chooseTheme(wanted, { safe, failed }));
+export function wearPreferred(pick, autoOpts) {
+    if (pick === AUTO_THEME) {
+        wanted = AUTO_THEME;
+        autoConfig = { light: autoOpts?.light || null, dark: autoOpts?.dark || null };
+        setAutoWatch(true);
+    } else if (pick !== undefined) {
+        wanted = pick;
+        autoConfig = null;
+        setAutoWatch(false);
+    }
+    const target = autoConfig
+        ? chooseAutoTheme(autoConfig.light, autoConfig.dark, { prefersDark: systemPrefersDark(), safe, failed })
+        : chooseTheme(wanted, { safe, failed });
+    return wear(target);
 }
 
 /** Turn safe mode on or off for this tab, and wear what follows from it. */
@@ -132,6 +191,12 @@ export function setSafeMode(on) {
         else storage('session').removeItem(SAFE_KEY);
     } catch (e) { /* ignore */ }
     return wearPreferred();
+}
+
+/** Force-reload the current theme's stylesheets, icons and module (useful in development mode). */
+export function reloadCurrentTheme() {
+    failed.delete(currentTheme());
+    return wear(currentTheme(), { force: true });
 }
 
 function themeElements() {
@@ -160,16 +225,24 @@ function sheetElement(url) {
  * Put a theme on (an id of the registry). Resolves once it is on, or once
  * the page went back to Rainy's own because it could not be.
  */
-export async function wear(id) {
+export async function wear(id, { force = false } = {}) {
     const def = THEMES[id] || THEMES[DEFAULT_THEME];
     const mine = ++token;
-    if (def.id === worn && themeElements().every((el) => el.dataset.rev === (def.rev || 'builtin'))) {
+    const cacheBust = force && def.dev ? `?r=${Date.now()}` : '';
+    if (!force && def.id === worn && themeElements().every((el) => el.dataset.rev === (def.rev || 'builtin'))) {
         if (!mounted && def.entry) mountModule(def, mine);
-        if (dressed !== `${def.id}@${def.rev || 'builtin'}`) dress(def, def.builtin ? null : loadIcons(def.icons), mine);
+        if (dressed !== `${def.id}@${def.rev || 'builtin'}`) {
+            const job = def.builtin || !def.icons || !Object.keys(def.icons).length
+                ? null : loadIcons(def.icons, def.iconsBundle);
+            dress(def, job, mine);
+        }
+        syncThemeColor();
         return def.id;
     }
-    // The icons load while the styles do.
-    const iconsJob = def.builtin || !def.icons || !Object.keys(def.icons).length ? null : loadIcons(def.icons);
+    // The icons load in one bundle while the styles load.
+    const hasIcons = !def.builtin && def.icons && Object.keys(def.icons).length > 0;
+    const bundleUrl = hasIcons && def.iconsBundle ? def.iconsBundle + cacheBust : null;
+    const iconsJob = hasIcons ? loadIcons(def.icons, bundleUrl) : null;
 
     const old = themeElements();
     const added = [];
@@ -177,7 +250,7 @@ export async function wear(id) {
     if (!def.builtin) {
         const tokens = styleElement('tokens', buildTokenCss(def));
         added.push(tokens);
-        const sheets = def.styles.filter(isThemeUrl).map(sheetElement);
+        const sheets = def.styles.filter(isThemeUrl).map((u) => sheetElement(u + cacheBust));
         for (const el of [tokens, ...sheets.map((s) => s.el)]) {
             el.dataset.rev = def.rev;
             el.dataset.themeId = def.id;
@@ -201,16 +274,17 @@ export async function wear(id) {
     unmountModule();
     for (const el of old) el.remove();
     dressed = null;
-    dress(def, iconsJob, mine);
+    dress(def, iconsJob, mine, { force });
     worn = def.id;
     root.setAttribute('data-theme', def.id);
     root.setAttribute('data-color-scheme', def.colorScheme || 'dark');
+    syncThemeColor();
     remember(def);
     for (const fn of [...listeners]) {
         try { fn(def.id); } catch (e) { console.error(e); }
     }
     document.dispatchEvent(new CustomEvent('rainy:theme', { detail: { id: def.id } }));
-    if (def.entry) mountModule(def, mine);
+    if (def.entry) mountModule(def, mine, cacheBust);
     return def.id;
 }
 
@@ -237,7 +311,7 @@ function layerHost() {
     return host;
 }
 
-async function mountModule(def, mine) {
+async function mountModule(def, mine, cacheBust = '') {
     const abort = new AbortController();
     const host = layerHost();
     const back = document.createElement('div');
@@ -271,6 +345,19 @@ async function mountModule(def, mine) {
             const h = () => call(!document.hidden);
             document.addEventListener('visibilitychange', h);
             stop = () => document.removeEventListener('visibilitychange', h);
+        } else if (event === 'reducedMotion') {
+            const mql = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+            const h = (e) => call(!!e.matches);
+            mql?.addEventListener?.('change', h);
+            stop = () => mql?.removeEventListener?.('change', h);
+        } else if (event === 'lowPower') {
+            const h = () => call(readLowPower());
+            const s = (e) => { if (e.key === 'rainy-ls-lowpower') h(); };
+            document.addEventListener('rainy:low-power', h);
+            window.addEventListener('storage', s);
+            stop = () => { document.removeEventListener('rainy:low-power', h); window.removeEventListener('storage', s); };
+        } else if (event === 'locale') {
+            stop = onLanguageChange((lang) => call(lang));
         } else if (event === 'state') {
             stop = onStateChange((name, value, s) => call(name, value, s));
         } else {
@@ -285,9 +372,9 @@ async function mountModule(def, mine) {
         api: THEME_API,
         id: def.id,
         manifest: { id: def.id, name: def.name, version: def.version, colorScheme: def.colorScheme },
-        locale: getLanguage(),
-        reducedMotion: !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-        lowPower: storage('local')?.getItem('rainy-ls-lowpower') === '1',
+        get locale() { return getLanguage(); },
+        get reducedMotion() { return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; },
+        get lowPower() { return readLowPower(); },
         asset: (path) => (def.base || '') + String(path || '').replace(/^\/+/, ''),
         layers: { back, front },
         state: { get: getState },
@@ -307,7 +394,7 @@ async function mountModule(def, mine) {
     };
 
     try {
-        const Theme = await withTimeout(import(def.entry).then((m) => m.default), MOUNT_TIMEOUT, 'Loading');
+        const Theme = await withTimeout(import(def.entry + cacheBust).then((m) => m.default), MOUNT_TIMEOUT, 'Loading');
         if (typeof Theme !== 'function') throw new Error('the module\'s default export is not a class');
         if (mine !== token || mounted !== state) return;
         state.instance = new Theme();
@@ -341,16 +428,24 @@ function unmountModule() {
 
 const colorCache = new Map();
 
-/** The average and the most vivid colour of a picture (same-origin), as [r, g, b]. */
+/**
+ * Perceptual OKLCH colours of a picture (same-origin): `{ average, vivid, secondary }`,
+ * each `[r, g, b]` (`secondary` may be `null` on monochrome artwork). Transient failures
+ * resolve to `null` and are not cached.
+ */
 function pictureColors(url) {
     if (!url) return Promise.resolve(null);
     if (colorCache.has(url)) return colorCache.get(url);
     const job = new Promise((resolve) => {
+        const finish = (value) => {
+            if (!value) colorCache.delete(url);
+            resolve(value);
+        };
         const img = new Image();
         img.decoding = 'async';
         img.onload = () => {
             try {
-                const size = 24;
+                const size = 32;
                 const canvas = document.createElement('canvas');
                 canvas.width = canvas.height = size;
                 const g = canvas.getContext('2d', { willReadFrequently: true });
@@ -364,12 +459,20 @@ function pictureColors(url) {
                     const score = (max - min) * (0.4 + max / 255);
                     if (score > bestScore) { bestScore = score; best = [cr, cg, cb]; }
                 }
-                resolve({ average: [r / n, gr / n, b / n].map(Math.round), vivid: best });
+                const average = [r / n, gr / n, b / n].map(Math.round);
+                const pal = extractCoverPaletteFromPixels(data);
+                const vivid = pal
+                    ? oklch(0.66, Math.max(0.11, Math.min(0.24, pal.chroma * 1.15)), pal.primaryHue).map(Math.round)
+                    : (best || average);
+                const secondary = pal
+                    ? oklch(0.62, Math.max(0.09, Math.min(0.20, pal.chroma)), pal.secondaryHue).map(Math.round)
+                    : null;
+                finish({ average, vivid, secondary });
             } catch (e) {
-                resolve(null);
+                finish(null);
             }
         };
-        img.onerror = () => resolve(null);
+        img.onerror = () => finish(null);
         img.src = url;
     });
     colorCache.set(url, job);

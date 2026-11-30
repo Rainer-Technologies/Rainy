@@ -218,7 +218,7 @@ export class MixesView {
                     <p class="mix-hero-sub">${esc(mixSubtitle(mix))}</p>
                     <p class="mix-hero-meta">${this._meta(mix)}</p>
                     <div class="mix-actions">
-                        <button class="album-play-btn mix-play" type="button" data-play="${esc(mix.id)}">${ICON.play}${t('Play')}</button>
+                        <button class="album-play-btn mix-play" type="button" data-play="${esc(mix.id)}" aria-label="${esc(t('Play'))}">${ICON.play}<span data-part="button-label">${t('Play')}</span></button>
                         <button class="mix-btn" type="button" data-mix="${esc(mix.id)}">${t('See tracks')}</button>
                     </div>
                 </div>
@@ -493,7 +493,7 @@ export class MixesView {
                     <p class="mix-hero-sub">${esc(mixSubtitle(mix))}</p>
                     <p class="mix-hero-meta">${mix.tag ? `${esc(mixTag(mix))} · ` : ''}${this._meta(mix)}</p>
                     <div class="mix-actions">
-                        <button class="album-play-btn mix-play" id="mix-play" type="button">${ICON.play}${t('Play')}</button>
+                        <button class="album-play-btn mix-play" id="mix-play" type="button" aria-label="${esc(t('Play'))}">${ICON.play}<span data-part="button-label">${t('Play')}</span></button>
                         <button class="mix-btn" id="mix-shuffle" type="button">${t('Shuffle')}</button>
                         <button class="mix-btn" id="mix-save" type="button">${t('Save as playlist')}</button>
                     </div>

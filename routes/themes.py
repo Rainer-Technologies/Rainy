@@ -9,11 +9,14 @@ A theme's files are served without a session, so the sign-in screen can wear
 the theme too; only enabled themes are served, and only at the revision
 installed.
 """
-from flask import Blueprint, jsonify, request
+import json
+
+from flask import Blueprint, Response, jsonify, request
+from werkzeug.exceptions import NotFound
 
 from models.audit import AuditModel
 from models.theme import ThemeModel
-from routes._packages import install_upload, serve_file
+from routes._packages import _YEAR, install_upload, serve_file
 from routes.auth import get_current_user_id, is_sysadmin, require_auth, require_sysadmin, server_error
 from utils import themes as packages
 
@@ -23,6 +26,7 @@ themes_bp = Blueprint('themes', __name__)
 def _view(manifest, rev, *, enabled=True, dev=False, row=None, admin=False):
     """A theme as the frontend's registry takes it."""
     base = f"/themes/{manifest['id']}/{rev}/"
+    icons = {name: base + path for name, path in manifest.get('icons', {}).items()}
     out = {
         'id': manifest['id'],
         'name': manifest['name'],
@@ -38,7 +42,8 @@ def _view(manifest, rev, *, enabled=True, dev=False, row=None, admin=False):
         'i18n': manifest.get('i18n', {}),
         'base': base,
         'styles': [base + s for s in manifest.get('styles', [])],
-        'icons': {name: base + path for name, path in manifest.get('icons', {}).items()},
+        'icons': icons,
+        'icons_bundle': base + '_icons.json' if icons else None,
         'strings': manifest.get('strings', {}),
         'fullscreen': manifest.get('fullscreen'),
         'entry': base + manifest['entry'] if manifest.get('entry') else None,
@@ -99,6 +104,18 @@ def install_theme():
         row['manifest'], packages.revision(digest), enabled=row['enabled'], row=row, admin=True))
 
 
+@themes_bp.route('/api/themes/default', methods=['GET'])
+def get_default_theme():
+    """The server's default theme (no session needed, so fresh browsers on /login can wear it)."""
+    try:
+        listing = _listing(False)
+        default_id = _default(listing)
+        theme = next((t for t in listing if t['id'] == default_id), None) if default_id else None
+        return jsonify({'success': True, 'theme': theme})
+    except Exception:
+        return server_error('get the default theme')
+
+
 @themes_bp.route('/api/themes/default', methods=['PUT'])
 @require_sysadmin
 def set_default_theme():
@@ -155,6 +172,32 @@ def remove_theme(theme_id):
         return jsonify({'success': True})
     except Exception:
         return server_error('remove the theme')
+
+
+@themes_bp.route('/themes/<theme_id>/<rev>/_icons.json', methods=['GET'])
+def theme_icons_bundle(theme_id, rev):
+    """All icon SVGs of a theme in one immutable JSON request ({ name: svg_text })."""
+    manifest, directory, immutable = None, None, True
+    if rev.startswith('dev-'):
+        found = packages.dev_packages().get(theme_id)
+        if found:
+            manifest, directory, immutable = found[0], found[1], False
+    else:
+        row = ThemeModel.get(theme_id)
+        if row and row['enabled'] and packages.revision(row['sha256']) == rev:
+            directory = packages.ensure_unpacked(
+                theme_id, row['sha256'], lambda: ThemeModel.get_package(theme_id))
+            manifest = row['manifest']
+    if not manifest or not directory or not manifest.get('icons'):
+        raise NotFound()
+    bundle = packages.build_icon_bundle(manifest, directory)
+    response = Response(json.dumps(bundle, separators=(',', ':')), mimetype='application/json')
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if immutable:
+        response.headers['Cache-Control'] = f'private, max-age={_YEAR}, immutable'
+    else:
+        response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @themes_bp.route('/themes/<theme_id>/<rev>/<path:filename>', methods=['GET'])
