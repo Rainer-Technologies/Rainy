@@ -9,7 +9,8 @@
  *  - StageLyrics — optional kinetic, word-synced lyrics with follow spots,
  *                  in the band under the (shrunk) artwork.
  */
-import { lerp, mixRgb } from '../../palette.js';
+import { clamp, lerp, mixRgb } from '../../palette.js';
+import { hash } from '../../motion.js';
 import { Director } from './scenes.js';
 import { Renderer } from './fixtures.js';
 import { StageLyrics } from './lyrics.js';
@@ -126,10 +127,11 @@ export class ClassicEnvironment {
         const running = S.running;
 
         // ---- Direction ----
-        const look = this._look = this.director.update(F, P, { I, lasers: !prefs.disableLasers, phrase: S.phrase });
+        const look = this._look = this.director.update(F, P, { I, lasers: !prefs.disableLasers, phrase: S.phrase, dna: S.dna });
         const { a, b, mix } = look;
 
         // ---- Triggers ----
+        const turn = F.turnaround || 0;
         const St = blendNum(a.strobe, b && b.strobe, mix);
         const flashScale = 0.4 + 0.6 * I;
         let fl = 0;
@@ -147,11 +149,17 @@ export class ClassicEnvironment {
         let bl = 0;
         if (F.hits.s >= 0.5) bl = Math.max(bl, Bl.snare * F.hits.s);
         if (F.newBar && F.hits.k > 0.2) bl = Math.max(bl, Bl.bar);
+        // Sub-phrase 4-bar turnaround fill: snare hits near the end of bar 4 punch the blinders.
+        if (turn > 0.6 && F.hits.s >= 0.45) bl = Math.max(bl, 0.35 * turn * F.hits.s);
         if (bl > 0.05 && running) S.blind(bl * (prefs.reduceFlashing ? 0.4 : 1) * flashScale);
 
         const R = blendNum(a.rings, b && b.rings, mix);
         if (running) {
             if (F.newBar && R.bar > 0.1) r.ring('floor', P.a, 0.5 * R.bar);
+            else if (F.newBar && F.sectionBar > 0 && (F.sectionBar % 4 === 0) && I > 0.45) {
+                // Clean visual release on bar 1 after a 4-bar sub-phrase turnaround.
+                r.ring('floor', P.b, 0.36 * I, 0.85);
+            }
             if (F.hits.k > 0.6 && R.kick > 0.1) r.ring('halo', P.b, 0.4 * R.kick * F.hits.k, 1.3);
             const sp = lerp(b ? b.sparks : a.sparks, a.sparks, mix);
             if (sp > 0.05 && F.hits.k > 0.75 && F.newBeat) r.burst(Math.round(10 * sp * I), [P.a, P.b, P.w], 0.6);
@@ -180,7 +188,7 @@ export class ClassicEnvironment {
             const cue = stage.cue;
             if (running && cue && I > 0.4) {
                 if (cue.type === 'slam') {
-                    S.flashAmt = Math.max(S.flashAmt, 0.3 * I);
+                    S.flash(0.3 * I, P.w);
                     r.ring('floor', P.a, 0.5 * I, 1);
                 } else if (cue.type === 'fall') {
                     r.ring('floor', P.b, 0.4 * I, 0.7);
@@ -210,6 +218,9 @@ export class ClassicEnvironment {
             S.burst(0.5);
             r.ring('halo', P.a, 0.7, 1.1);
             r.burst(Math.round(40 * I), [P.a, P.w], 0.8);
+        } else if (ev.type === 'riser') {
+            S.burst(0.25);
+            r.ring('floor', P.c, 0.45 * I, 0.65);
         }
     }
 
@@ -255,21 +266,53 @@ export class ClassicEnvironment {
         const { a, b, mix } = this._look;
         const r = this.renderer;
         const dim = S.dim;
-        const boost = 1 + 0.6 * S.burstAmt;
-        r.begin(lerp(b ? b.trail : a.trail, a.trail, mix) * (F.stopDepth > 0 ? 0.3 : 1));
+        const boost = 1 + 0.55 * S.burstAmt;
+        r.begin(lerp(b ? b.trail : a.trail, a.trail, mix) * (F.stopDepth > 0 ? 0.3 : 1), dt);
+
+        const panBias = ((F.bands.pan ?? 0.5) - 0.5) * 2;  // -1 left .. +1 right
+        const vocal = F.bands.vocal || 0;
+        const bright = F.bands.bright ?? F.bands.high;
+        const turn = F.turnaround || 0;
+        const hatD = F.hatDensity || 0;
+        const lbl = F.section && F.section.label;
+        const hot = lbl === 'drop' || lbl === 'chorus';
+        // Protect readability during strong vocals when stage lyrics are up;
+        // open the laser rig slightly during instrumental hooks/solos or rapid hi-hat rolls.
+        const laserVocMul = (this._stageOn && vocal > 0.4
+            ? 1 - 0.22 * clamp((vocal - 0.4) / 0.6, 0, 1)
+            : hot && vocal < 0.2 ? 1.12 : 1) * (1 + 0.14 * hatD);
 
         const wash = blendWash(a.wash, b && b.wash, mix);
+        if (Math.abs(panBias) > 0.02) {
+            wash.l *= clamp(1 - 0.45 * panBias, 0.5, 1.45);
+            wash.r *= clamp(1 + 0.45 * panBias, 0.5, 1.45);
+        }
         r.wash(wash, dim);
-        const halo = { alpha: lerp(b ? b.halo.alpha : a.halo.alpha, a.halo.alpha, mix), r: lerp(b ? b.halo.r : a.halo.r, a.halo.r, mix), color: a.halo.color };
+        const haloColor = a.halo.color === P.w ? mixRgb(P.a, P.w, 0.35) : a.halo.color;
+        const halo = {
+            alpha: clamp(lerp(b ? b.halo.alpha : a.halo.alpha, a.halo.alpha, mix) * (1 + 0.08 * vocal), 0, 0.55),
+            r: lerp(b ? b.halo.r : a.halo.r, a.halo.r, mix) * (1 - 0.1 * turn),
+            color: haloColor,
+        };
         r.halo(halo, dim);
 
+        const beamPan = (x) => (Math.abs(panBias) <= 0.02 ? 1 : clamp(1 + (x < 0.45 ? -1 : x > 0.55 ? 1 : 0) * 0.22 * panBias, 0.72, 1.28));
+        const shapeBeam = (beam) => {
+            if (turn <= 0.01) return beam;
+            const center = beam.y > 0.5 ? 0 : Math.PI;
+            return {
+                ...beam,
+                angle: lerp(beam.angle, center, turn * 0.28),
+                width: beam.width * (1 - 0.28 * turn),
+            };
+        };
         const ka = mix * dim * boost, kb = (1 - mix) * dim * boost;
         if (b && kb > 0.01) {
-            for (const beam of b.beams) r.beam(beam, kb);
-            for (const f of b.lasers) r.fan(f, kb);
+            for (const beam of b.beams) r.beam(shapeBeam(beam), kb * beamPan(beam.x));
+            for (const f of b.lasers) r.fan(f, kb * laserVocMul);
         }
-        for (const beam of a.beams) r.beam(beam, ka);
-        for (const f of a.lasers) r.fan(f, ka);
+        for (const beam of a.beams) r.beam(shapeBeam(beam), ka * beamPan(beam.x));
+        for (const f of a.lasers) r.fan(f, ka * laserVocMul);
 
         // The lone laser through the blackout before a drop.
         if (F.stopDepth > 0) {
@@ -280,7 +323,7 @@ export class ClassicEnvironment {
         const hazeAmt = lerp(b ? b.haze : a.haze, a.haze, mix);
         const lights = r.lightsOf(a, ka);
         if (b && kb > 0.05) lights.push(...r.lightsOf(b, kb));
-        r.hazeLayer(hazeAmt, lights.slice(0, this._lowPower ? 6 : 16), S.pulse.h * dim, dt);
+        r.hazeLayer(hazeAmt, lights.slice(0, this._lowPower ? 6 : 16), (S.pulse.h * 0.8 + bright * 0.35 + hatD * 0.3) * dim, dt);
 
         // Follow spots on the word being sung.
         const stage = this.stage;
@@ -322,7 +365,24 @@ export class ClassicEnvironment {
         }
 
         const px = b ? blendPixels(a.pixels, b.pixels, mix) : a.pixels;
-        r.pixels(px, dim);
+        if (turn > 0.05 || hatD > 0.35) {
+            const n = px.cells.length;
+            const cells = new Float32Array(px.cells);
+            const q = Math.floor(F.beat * 4 * ((S.dna && S.dna.chaseMul) || 1));
+            for (let i = 0; i < n; i++) {
+                if (turn > 0.05) {
+                    const edge = 1 - Math.abs(i / (n - 1) - 0.5) * 2;
+                    const wave = 0.5 + 0.5 * Math.sin(F.beat * Math.PI * 4 - edge * 5);
+                    cells[i] = clamp(lerp(cells[i], Math.max(cells[i], wave), turn * 0.7), 0, 1);
+                }
+                if (hatD > 0.35 && hash(q * 37 + i) > 1 - 0.32 * hatD) {
+                    cells[i] = Math.max(cells[i], 0.85);
+                }
+            }
+            r.pixels({ ...px, cells, colB: turn > 0.5 ? mixRgb(px.colB, P.w, (turn - 0.5) * 0.9) : px.colB }, dim);
+        } else {
+            r.pixels(px, dim);
+        }
         r.effects(dt, Math.max(dim, 0.3));
         r.blinders(S.blinderAmt * dim, P.w);
         r.flash(S.flashAmt, S.flashColor);

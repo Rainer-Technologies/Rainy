@@ -26,6 +26,7 @@ import * as AppView from "./view/app.js";
 import * as LoginView from "./view/login.js";
 import * as SetupView from "./view/setup.js";
 import "./components/environments.js";
+import "./components/hardwareLighting.js";
 import { cssColorToHex } from "./theme/color.js";
 import { wearPreferred } from "./theme/host.js";
 import { useThemesService } from "./services/themes.js";
@@ -4172,6 +4173,7 @@ export class RainyApp {
         let currentFsMode = 'standard'; // default for new/no-pref accounts — keep in sync with player.js toggleFullscreen
         let currentLyricsEffect = 'word';
         let currentLightshowIntensity = 'auto';
+        let currentLightshowPaletteMode = 'key';
         let currentLightshowEnvironment = 'classic';
         let lightshowReduceFlashing = false;
         let lightshowLyrics = true;
@@ -4191,6 +4193,7 @@ export class RainyApp {
                 if (prefs.fullscreen_mode) currentFsMode = prefs.fullscreen_mode;
                 if (prefs.lyrics_effect) currentLyricsEffect = prefs.lyrics_effect;
                 if (prefs.lightshow_intensity) currentLightshowIntensity = prefs.lightshow_intensity;
+                if (prefs.lightshow_palette_mode) currentLightshowPaletteMode = prefs.lightshow_palette_mode;
                 if (prefs.lightshow_environment) currentLightshowEnvironment = prefs.lightshow_environment;
                 if (typeof prefs.lightshow_reduce_flashing !== 'undefined') lightshowReduceFlashing = !!prefs.lightshow_reduce_flashing;
                 if (typeof prefs.lightshow_lyrics !== 'undefined') lightshowLyrics = !!prefs.lightshow_lyrics;
@@ -4208,6 +4211,7 @@ export class RainyApp {
         const radioValues = {
             fullscreen_mode: currentFsMode, lyrics_effect: currentLyricsEffect,
             lightshow_intensity: currentLightshowIntensity,
+            lightshow_palette_mode: currentLightshowPaletteMode,
         };
         document.getElementById('settings-environment-picker')?.set('value', currentLightshowEnvironment);
         document.querySelectorAll('.settings-radio-group').forEach(group => {
@@ -4363,8 +4367,10 @@ export class RainyApp {
         }
         if (sectionName === 'lightshow') {
             const manager = document.getElementById('settings-environment-manager');
-            if (this.user?.role === 'sysadmin') manager?.refresh();
-            else useEnvironmentsService().refresh();
+            if (this.user?.role === 'sysadmin') {
+                manager?.refresh();
+                document.getElementById('settings-hardware-lighting')?.refresh();
+            } else useEnvironmentsService().refresh();
         }
 
         if (sectionName === 'syncs') {

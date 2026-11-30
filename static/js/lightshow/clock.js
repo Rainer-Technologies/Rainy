@@ -15,6 +15,7 @@ export class PlaybackClock {
         this._mediaAnchor = 0;
         this._perfAnchor = 0;
         this._lastMedia = NaN;
+        this._lastRate = 1;
     }
 
     /**
@@ -31,17 +32,29 @@ export class PlaybackClock {
         if (!running) {
             this._mediaAnchor = media;
             this._perfAnchor = perfNow;
-        } else if (media !== this._lastMedia) {
-            const predicted = this._mediaAnchor + (perfNow - this._perfAnchor) * rate;
-            const err = media - predicted;
-            if (Math.abs(err) > 0.15) {
+        } else {
+            if (isNaN(this._lastMedia)) {
                 this._mediaAnchor = media;
                 this._perfAnchor = perfNow;
-            } else {
-                this._mediaAnchor += err * 0.2;
+            } else if (rate !== this._lastRate) {
+                // Re-anchor at the current continuous media time so changing
+                // playbackRate never multiplies the whole elapsed duration.
+                this._mediaAnchor += (perfNow - this._perfAnchor) * this._lastRate;
+                this._perfAnchor = perfNow;
+            }
+            if (media !== this._lastMedia) {
+                const predicted = this._mediaAnchor + (perfNow - this._perfAnchor) * rate;
+                const err = media - predicted;
+                if (Math.abs(err) > 0.15) {
+                    this._mediaAnchor = media;
+                    this._perfAnchor = perfNow;
+                } else {
+                    this._mediaAnchor += err * 0.2;
+                }
             }
         }
         this._lastMedia = media;
+        this._lastRate = rate;
 
         let t = running ? this._mediaAnchor + (perfNow - this._perfAnchor) * rate : media;
         t -= offset;
@@ -57,5 +70,6 @@ export class PlaybackClock {
     reset() {
         this.jumped = true;
         this._lastMedia = NaN;
+        this._lastRate = 1;
     }
 }

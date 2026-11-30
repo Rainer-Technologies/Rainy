@@ -641,10 +641,11 @@ export class AudioPlayer {
         this.nowPlayingTitle.textContent = song.title;
 
         // Swap in the choreographed light show for this song, if one exists
-        // (library songs only — preview tracks have no choreography)
+        // (library songs only — preview tracks clear any previous score/lyrics)
         if (this.lightShow) {
             this.lightShow.setTrack(this._lightShowTrack(song));
-            if (!song.videoId) this.lightShow.loadScript(song.id);
+            if (song.id != null && !song.videoId) this.lightShow.loadScript(song.id);
+            else this.lightShow.clearScript();
         }
 
         // Render clickable artist links in player bar (deduplicated)
@@ -1132,6 +1133,21 @@ export class AudioPlayer {
 
         // Check if we should trigger a crossfade
         this._checkCrossfade();
+
+        // Prefetch the next track's light show score ~10s before the end so
+        // track changes land in 'synced' without a network dip.
+        if (this.lightShow?.active && !this.isShuffle && this.repeatMode !== 'one'
+            && Number.isFinite(this.audio.duration) && this.audio.duration > 12) {
+            const rem = (this.audio.duration - this.audio.currentTime) / (this.audio.playbackRate || 1);
+            if (rem > 0 && rem <= 10) {
+                let nextIdx = this.currentIndex + 1;
+                if (nextIdx >= this.playlist.length && this.repeatMode === 'all') nextIdx = 0;
+                const next = this.playlist[nextIdx];
+                if (next && next.id != null && !next.videoId && nextIdx !== this.currentIndex) {
+                    this.lightShow.prefetchScript?.(next.id);
+                }
+            }
+        }
 
         if (this.audio.duration) {
             const percent = (this.audio.currentTime / this.audio.duration) * 100;
@@ -1984,7 +2000,11 @@ export class AudioPlayer {
             this.lightShow.start(this.audio);
             if (this.currentSong) {
                 this.lightShow.setTrack(this._lightShowTrack(this.currentSong));
-                this.lightShow.loadScript(this.currentSong.id);
+                if (this.currentSong.id != null && !this.currentSong.videoId) {
+                    this.lightShow.loadScript(this.currentSong.id);
+                } else {
+                    this.lightShow.clearScript();
+                }
             }
             window.showToast?.('Light show enabled', 'success');
         } else {
@@ -3662,7 +3682,11 @@ export class AudioPlayer {
         const session = this._crossfadeSession = {
             nextIndex, nextSong, volume: outgoing.volume, started: false,
             startPosition: outgoing.currentTime, span: 1, progress: 0,
+            lightshowSwapped: false,
         };
+        if (nextSong.id != null && !nextSong.videoId) {
+            this.lightShow?.prefetchScript?.(nextSong.id);
+        }
         this._crossfading = true;
         this._crossfadeTriggered = true;
         if (this._eqContext || this._eqEnabled) this._ensureEqGraph(cf);
@@ -3698,6 +3722,16 @@ export class AudioPlayer {
             (this.audio.currentTime - session.startPosition) / session.span));
         this.audio.volume = session.volume * Math.cos(session.progress * Math.PI / 2);
         this.crossfadeAudio.volume = session.volume * Math.sin(session.progress * Math.PI / 2);
+        if (session.progress >= 0.5 && !session.lightshowSwapped && this.lightShow) {
+            session.lightshowSwapped = true;
+            this.lightShow.setAudioElement(this.crossfadeAudio);
+            this.lightShow.setTrack(this._lightShowTrack(session.nextSong));
+            if (session.nextSong.id != null && !session.nextSong.videoId) {
+                this.lightShow.loadScript(session.nextSong.id);
+            } else {
+                this.lightShow.clearScript();
+            }
+        }
         if (session.progress >= 1 || this.audio.ended) {
             this._completeCrossfade(session.nextIndex, session.nextSong);
         }
@@ -3750,6 +3784,17 @@ export class AudioPlayer {
         this.crossfadeAudio.removeAttribute('src');
         this.crossfadeAudio.load();
         this.audio.volume = session.volume;
+        if (session.lightshowSwapped && this.lightShow) {
+            this.lightShow.setAudioElement(this.audio);
+            if (this.currentSong) {
+                this.lightShow.setTrack(this._lightShowTrack(this.currentSong));
+                if (this.currentSong.id != null && !this.currentSong.videoId) {
+                    this.lightShow.loadScript(this.currentSong.id);
+                } else {
+                    this.lightShow.clearScript();
+                }
+            }
+        }
         // Keep the attempted flag for this song. Pausing, seeking or a failed
         // incoming stream must not start the same intro again on every tick.
     }

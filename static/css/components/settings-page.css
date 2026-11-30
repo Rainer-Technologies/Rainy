@@ -1793,3 +1793,146 @@
     flex-wrap: wrap;
     gap: var(--spacing-sm);
 }
+
+/* --- Physical lighting bridge manager --- */
+
+.hw-manager {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.hw-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.hw-empty {
+    padding: var(--spacing-md);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-xs);
+    color: var(--text-tertiary);
+    line-height: 1.5;
+}
+
+.hw-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-tertiary);
+}
+
+.hw-item.disabled {
+    opacity: 0.6;
+}
+
+.hw-item-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.hw-item-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.hw-item-sub {
+    margin-top: 2px;
+    font-size: var(--font-size-xs);
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+}
+
+.hw-badge {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    color: var(--accent-primary);
+}
+
+.hw-badge.subtle {
+    background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    color: var(--text-secondary);
+}
+
+.hw-item-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
+}
+
+.hw-btn {
+    padding: 5px 10px;
+    font-size: var(--font-size-xs);
+}
+
+.hw-btn.danger {
+    color: var(--error);
+    border-color: color-mix(in srgb, var(--error) 30%, transparent);
+}
+
+.hw-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding-top: var(--spacing-sm);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.hw-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: var(--spacing-sm);
+}
+
+.hw-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.hw-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-xs);
+}
+
+.hw-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.hw-val {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-primary);
+}
+
+.hw-input {
+    height: 34px;
+    padding: 0 var(--spacing-sm);
+    font-size: var(--font-size-xs);
+}
+
+.hw-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: var(--spacing-xs);
+}

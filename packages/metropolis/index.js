@@ -17,7 +17,7 @@
  *  - Camera         — butter-smooth 2-stage IMAX gimbal with 8 non-linear flight trajectories
  *  - Lyrics         — 3D holographic neon lyrics riding cleanly in the camera reading frame
  */
-import { clamp, lerp } from '@rainy/lightshow';
+import { clamp, lerp, MIN_FLASH_GAP } from '@rainy/lightshow';
 import { THREE, createGlobals, setLinear, blankTexture, rowsTexture } from './glsl.js';
 import {
     LABEL_HEAT, PAL_COLS, speedFor, bakeEnvelopes, bakePalettes,
@@ -105,10 +105,13 @@ export default class MetropolisEnvironment {
         this._hz = [0, 0, 0];
         this._still = false;
         this._lastSpark = 0;
+        this._lightning = 0;
+        this._lastLightningAt = -1;
         this._title = null;
         this._extra = [];
         this._p = new THREE.Vector3();
         this._fwd = new THREE.Vector3();
+        this._up = new THREE.Vector3();
         this._colA = new THREE.Vector3();
         this._colB = new THREE.Vector3();
     }
@@ -260,6 +263,8 @@ export default class MetropolisEnvironment {
         this.drones.reset();
         this.weather.clearBursts();
         this._liveDrop = -1e3;
+        this._lightning = 0;
+        this._lastLightningAt = -1;
     }
 
     resize(cssW, cssH, { tier, lowPower, scale }) {
@@ -296,10 +301,10 @@ export default class MetropolisEnvironment {
 
     _syncWorld(S) {
         const score = S.F.scripted ? this.score : null;
-        const hue = Math.round(S.accentHue);
-        if (score === this._baked && (!score || hue === this._bakedHue)) return;
+        const sig = S.paletteSig || String(Math.round(S.accentHue));
+        if (score === this._baked && (!score || sig === this._bakedHue)) return;
         this._baked = score;
-        this._bakedHue = hue;
+        this._bakedHue = sig;
         this._disposeWorld();
         this.cine.reset();
         this.beams.reset();
@@ -315,7 +320,11 @@ export default class MetropolisEnvironment {
             return;
         }
         const env = bakeEnvelopes(score);
-        const palettes = sectionPalettes(score, S.accentHue);
+        const palettes = sectionPalettes(score, S.accentHue, {
+            paletteMode: S.paletteMode,
+            coverPalette: S.coverPalette,
+            hueShift: S.dna ? S.dna.hueShift : 0,
+        });
         const pal = bakePalettes(score, palettes, env.rows);
         const a = rowsTexture(env.a, 1, env.rows);
         const b = rowsTexture(env.b, 1, env.rows);
@@ -352,7 +361,7 @@ export default class MetropolisEnvironment {
         G.uDim.value = S.dim;
         G.uKick.value = S.pulse.k;
         G.uSnare.value = S.pulse.s;
-        G.uHat.value = S.pulse.h;
+        G.uHat.value = Math.max(S.pulse.h, (F.hatDensity || 0) * 0.45);
         G.uRms.value = F.bands.rms;
         G.uSub.value = F.bands.sub;
         G.uBass.value = F.bands.bass;
@@ -400,6 +409,8 @@ export default class MetropolisEnvironment {
             } else if (ev.type === 'impact') {
                 S.flash(0.45, P.w);
                 S.burst(0.5);
+            } else if (ev.type === 'riser') {
+                S.burst(0.28);
             }
         }
         if (!score && t - this._liveDrop < 6) drop = { t: this._liveDrop };
@@ -429,8 +440,17 @@ export default class MetropolisEnvironment {
         const skyU = this.sky.uniforms;
         skyU.uStars.value = skin.stars;
         skyU.uClouds.value = skin.clouds;
-        skyU.uEnergy.value = lerp(skyU.uEnergy.value, F.bands.rms * (0.45 + this._heat), 1 - Math.exp(-dt / 0.4));
-        skyU.uLightning.value = label === 'drop' ? S.pulse.s * S.I * skin.lightning * (prefs.reduceFlashing ? 0.25 : 1) : 0;
+        const bright = F.bands.bright ?? F.bands.high;
+        skyU.uEnergy.value = lerp(skyU.uEnergy.value, (F.bands.rms * 0.78 + bright * 0.22) * (0.45 + this._heat), 1 - Math.exp(-dt / 0.4));
+        // Rate-limit sky lightning to WCAG 2.3.1 (<= 3 Hz), matching the conductor's flash cap.
+        this._lightning *= Math.exp(-dt / 0.14);
+        if (S.running && label === 'drop' && F.hits.s >= 0.45 && S.now - this._lastLightningAt >= MIN_FLASH_GAP) {
+            this._lastLightningAt = S.now;
+            this._lightning = Math.max(this._lightning, F.hits.s * S.I * skin.lightning * (prefs.reduceFlashing ? 0.25 : 1));
+        } else if (F.jumped || label !== 'drop') {
+            this._lightning = 0;
+        }
+        skyU.uLightning.value = this._lightning;
 
         // ---- Butter-Smooth IMAX Navigating River Camera ----
         const pose = this.cine.update(S, {
@@ -558,7 +578,7 @@ export default class MetropolisEnvironment {
         title.tint(setLinear(this._colA, P.a), setLinear(this._colB, P.b), this.globals.uPalC.value);
         if (artist) {
             const au = Math.min(14 / artist.w, 1.9 / artist.h);
-            const up = new THREE.Vector3(0, -(title.h * unit) / 2 - 1.4, 0).applyQuaternion(cam.quaternion);
+            const up = this._up.set(0, -(title.h * unit) / 2 - 1.4, 0).applyQuaternion(cam.quaternion);
             artist.mesh.position.copy(pos).add(up);
             artist.mesh.quaternion.copy(cam.quaternion);
             artist.mesh.scale.setScalar(au);

@@ -4,7 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PlaybackClock } from '../../static/js/lightshow/clock.js';
 import { Conductor, MIN_FLASH_GAP } from '../../static/js/lightshow/conductor.js';
+import { Score } from '../../static/js/lightshow/score.js';
+import { ScoreSource, LiveSource } from '../../static/js/lightshow/sources.js';
+import { extractCoverPaletteFromPixels } from '../../static/js/lightshow/coverPalette.js';
+import { Renderer } from '../../static/js/lightshow/environments/classic/fixtures.js';
 import { LyricsTimeline, buildLines, pickTransition, tokenize, LEAD, REST_AFTER } from '../../static/js/lightshow/lyricsTimeline.js';
 import {
     ENVIRONMENTS, DEFAULT_ENVIRONMENT, environmentIds, environmentText, environmentsLoaded, normalizeEnvironment,
@@ -253,15 +259,16 @@ test('sdk: the names a package may import are a contract', () => {
     assert.equal(sdk.API_VERSION, 1);
     assert.deepEqual(Object.keys(sdk).sort(), [
         'API_VERSION', 'HELD', 'HOLD_MAX', 'LEAD', 'MIN_FLASH_GAP', 'PHRASE_BARS', 'REST_AFTER', 'TAU',
-        'altBeat', 'clamp', 'floorIndex', 'hash', 'hsl', 'lerp', 'mixHue', 'mixRgb', 'paletteFor', 'pickTransition',
-        'rgba', 'smooth', 'stepEase', 'toWhite',
+        'altBeat', 'clamp', 'floorIndex', 'hash', 'hsl', 'lerp', 'mixHue', 'mixOklab', 'mixRgb',
+        'oklabToRgb', 'oklch', 'paletteFor', 'pickTransition', 'rgbToOklab', 'rgba', 'smooth', 'songDna',
+        'stepEase', 'toWhite', 'wheelToOklchHue',
     ].sort());
 });
 
 test('styling hooks: the parts of the player a package may restyle are still there', () => {
     // docs/ENVIRONMENTS.md promises these to environment stylesheets. Renaming one breaks installed
     // packages: keep the old name working, or wait for a new API_VERSION.
-    const root = new URL('../../static/', import.meta.url).pathname;
+    const root = fileURLToPath(new URL('../../static/', import.meta.url));
     const html = readFileSync(join(root, 'index.html'), 'utf8');
     const player = html.slice(html.indexOf('<div id="fullscreen-player"'));
     for (const id of ['fullscreen-player', 'fs-volume-btn', 'fs-lightshow-btn', 'fs-close-btn']) {
@@ -283,7 +290,7 @@ test('styling hooks: the parts of the player a package may restyle are still the
 });
 
 test('the service worker shell lists every light show module', () => {
-    const root = new URL('../../static/', import.meta.url).pathname;
+    const root = fileURLToPath(new URL('../../static/', import.meta.url));
     const sw = readFileSync(join(root, 'sw.js'), 'utf8');
     const listed = new Set([...sw.matchAll(/'(\/js\/[^']+\.js)'/g)].map((m) => m[1]));
     const walk = (dir) => readdirSync(join(root, dir)).flatMap((name) => {
@@ -297,4 +304,243 @@ test('the service worker shell lists every light show module', () => {
         try { statSync(join(root, f)); return false; } catch (e) { return true; }
     });
     assert.deepEqual(stale, []);
+});
+
+// ------------------------------------------------------ Phase 1 regressions
+
+test('clock: changing playbackRate mid-song re-anchors cleanly without teleporting', () => {
+    const clock = new PlaybackClock();
+    const audio = { currentTime: 0, paused: false, ended: false, seeking: false, readyState: 4, playbackRate: 1 };
+    clock.update(audio, 0, 0);
+    // Simulate 180 seconds of steady playback where currentTime kept up with wall time.
+    audio.currentTime = 180;
+    const before = clock.update(audio, 180, 0);
+    assert.ok(Math.abs(before - 180) < 0.05);
+
+    // User switches to 1.25x while currentTime hasn't ticked yet on this frame.
+    audio.playbackRate = 1.25;
+    const atSwitch = clock.update(audio, 180.016, 0);
+    assert.equal(clock.jumped, false, 'speed change must not flag a seek jump');
+    assert.ok(Math.abs(atSwitch - 180.02) < 0.05, `expected ~180.02s, got ${atSwitch}`);
+
+    // One second later in wall time, media time should advance by 1.25s.
+    const oneSecLater = clock.update(audio, 181.016, 0);
+    assert.ok(Math.abs((oneSecLater - atSwitch) - 1.25) < 0.05, `expected +1.25s, got ${oneSecLater - atSwitch}`);
+});
+
+test('classic trail fade is framerate-independent (60 Hz vs 144 Hz)', () => {
+    const captureAlpha = (dt) => {
+        let lastStyle = '';
+        const ctx = {
+            globalCompositeOperation: '',
+            set fillStyle(v) { lastStyle = v; },
+            fillRect() {},
+        };
+        const r = Object.create(Renderer.prototype);
+        Object.assign(r, { ctx, W: 100, H: 100 });
+        r.begin(0.5, dt);
+        return parseFloat(lastStyle.match(/rgba\(0,0,0,([^)]+)\)/)[1]);
+    };
+    const a60 = captureAlpha(1 / 60);
+    const a144 = captureAlpha(1 / 144);
+    const remain60 = Math.pow(1 - a60, 60);
+    const remain144 = Math.pow(1 - a144, 144);
+    assert.ok(Math.abs(remain60 - remain144) < 0.015, `1s retention diverged: 60Hz=${remain60}, 144Hz=${remain144}`);
+});
+
+test('live source onset detector works consistently at 60 Hz and 144 Hz', () => {
+    const runAt = (hz) => {
+        const src = new LiveSource(null, false);
+        const dt = 1 / hz;
+        let hits = 0;
+        for (let i = 0; i < hz * 2; i++) {
+            const now = i * dt;
+            const hitNow = Math.abs(now - 1.0) < dt * 0.6;
+            const level = hitNow ? 0.85 : 0.12;
+            const h = src._onset(src.bands.kick, level, now, dt);
+            if (h > 0) hits++;
+        }
+        return hits;
+    };
+    assert.equal(runAt(60), 1);
+    assert.equal(runAt(144), 1);
+});
+
+test('classic slam cue routes through Conductor.flash (respects WCAG limiter & reduceFlashing)', () => {
+    const root = fileURLToPath(new URL('../../static/', import.meta.url));
+    const classicSrc = readFileSync(join(root, 'js/lightshow/environments/classic/index.js'), 'utf8');
+    assert.ok(!classicSrc.includes('S.flashAmt ='), 'Classic must never mutate S.flashAmt directly');
+    assert.ok(classicSrc.includes('S.flash(0.3 * I, P.w)'), 'slam cue must route through S.flash');
+});
+
+test('3D post-processing lowers bloom threshold on LDR UnsignedByte fallback', () => {
+    const root = fileURLToPath(new URL('../../packages/', import.meta.url));
+    const voyagePost = readFileSync(join(root, 'voyage/post.js'), 'utf8');
+    const metroPost = readFileSync(join(root, 'metropolis/post.js'), 'utf8');
+    assert.match(voyagePost, /this\.hdr \? 0\.95 : 0\.58/);
+    assert.match(metroPost, /this\.hdr \? 1\.25 : 0\.62/);
+});
+
+// ------------------------------------------------------ Phase 2 (Score v3)
+
+test('Score v3: supports variable meter (3/4), v3 envelopes (pan/vocal/bright), and v2 fallbacks', () => {
+    const b64 = (vals) => Buffer.from(vals).toString('base64');
+    const v3 = Score.from({
+        v: 3, duration: 12, fps: 1, tempo: 120, meter: 3,
+        beats: [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
+        downbeats: [0, 1.5, 3.0],
+        env: {
+            sub: b64([0, 0, 0]), bass: b64([0, 0, 0]), mid: b64([0, 0, 0]),
+            high: b64([51, 51, 51]), air: b64([0, 0, 0]), rms: b64([128, 128, 128]), harm: b64([0, 0, 0]),
+            pan: b64([0, 255, 128]), vocal: b64([0, 255, 0]), bright: b64([255, 0, 128]),
+        },
+        sections: [{ t0: 0, t1: 12, label: 'verse', energy: 0.5, group: 'A', rep: 0 }],
+        events: [],
+        profile: { genre: 'chill', intensity: 0.4 },
+    });
+    assert.equal(v3.meter, 3);
+    assert.equal(v3.barAt(1.5), 1);
+    const src3 = new ScoreSource(v3);
+    const f3 = src3.frame(1.0, 0.9, false);
+    assert.equal(f3.meter, 3);
+    assert.equal(f3.beatInBar, 2);
+    assert.ok(f3.bands.pan > 0.99);
+    assert.ok(f3.bands.vocal > 0.99);
+    assert.ok(f3.bands.bright < 0.01);
+
+    // Legacy v2 score (no meter / pan / vocal / bright) still works cleanly with neutral defaults.
+    const v2 = Score.from({
+        v: 2, duration: 12, fps: 1, tempo: 120,
+        beats: [0, 0.5, 1.0, 1.5, 2.0],
+        downbeats: [0, 2.0],
+        env: {
+            sub: b64([0, 0]), bass: b64([0, 0]), mid: b64([0, 0]),
+            high: b64([153, 153]), air: b64([0, 0]), rms: b64([128, 128]), harm: b64([0, 0]),
+        },
+        sections: [{ t0: 0, t1: 12, label: 'verse', energy: 0.5 }],
+        events: [],
+    });
+    assert.equal(v2.meter, 4);
+    const f2 = new ScoreSource(v2).frame(0.5, 0.4, false);
+    assert.equal(f2.meter, 4);
+    assert.equal(f2.bands.pan, 0.5);
+    assert.equal(f2.bands.vocal, 0);
+    assert.ok(Math.abs(f2.bands.bright - 0.6) < 0.01);
+});
+
+// ------------------------------------------------------ Phase 3 (OKLCH, Cover Palette, DNA, Sub-Phrases)
+
+test('OKLCH colorimetry maintains uniform perceptual lightness and clean OKLab blends', () => {
+    const yellow = sdk.oklch(0.72, 0.16, 105);
+    const blue = sdk.oklch(0.72, 0.16, 260);
+    const [Ly] = sdk.rgbToOklab(yellow);
+    const [Lb] = sdk.rgbToOklab(blue);
+    assert.ok(Math.abs(Ly - Lb) < 0.03, `expected uniform L, got yellow=${Ly.toFixed(3)} blue=${Lb.toFixed(3)}`);
+
+    // Complementary mix in OKLab keeps higher lightness / chroma than muddy linear RGB.
+    const cyan = sdk.oklch(0.74, 0.16, 195);
+    const magenta = sdk.oklch(0.74, 0.16, 330);
+    const mid = sdk.mixOklab(cyan, magenta, 0.5);
+    const [Lm] = sdk.rgbToOklab(mid);
+    assert.ok(Lm > 0.70, `OKLab midpoint preserved lightness (${Lm.toFixed(3)})`);
+});
+
+test('cover palette extraction finds vibrant primary & secondary hues and ignores greyscale', () => {
+    // 64 orange-red pixels + 32 teal pixels + 16 neutral grey pixels
+    const buf = new Uint8ClampedArray((64 + 32 + 16) * 4);
+    let o = 0;
+    const push = (r, g, b, count) => {
+        for (let i = 0; i < count; i++) {
+            buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = 255;
+        }
+    };
+    push(240, 80, 40, 64);
+    push(25, 200, 190, 32);
+    push(120, 120, 120, 16);
+    const pal = extractCoverPaletteFromPixels(buf);
+    assert.ok(pal, 'extracted chromatic palette');
+    assert.ok(pal.primaryHue > 15 && pal.primaryHue < 65, `primary orange-red hue=${pal.primaryHue}`);
+    assert.ok(pal.secondaryHue > 160 && pal.secondaryHue < 225, `secondary teal hue=${pal.secondaryHue}`);
+
+    // Pure greyscale image returns null
+    const grey = new Uint8ClampedArray(16 * 4);
+    for (let i = 0; i < 16; i++) {
+        grey[i * 4] = 110; grey[i * 4 + 1] = 110; grey[i * 4 + 2] = 110; grey[i * 4 + 3] = 255;
+    }
+    assert.equal(extractCoverPaletteFromPixels(grey), null);
+
+    // paletteFor honours 'cover', 'hybrid', and explicit pinHue
+    const keyPal = sdk.paletteFor({ accentHue: 210, key: 'C', mode: 'major', label: 'chorus', genre: 'pop', paletteMode: 'key', coverPalette: pal });
+    const covPal = sdk.paletteFor({ accentHue: 210, key: 'C', mode: 'major', label: 'chorus', genre: 'pop', paletteMode: 'cover', coverPalette: pal });
+    const pinPal = sdk.paletteFor({ accentHue: 210, key: 'C', mode: 'major', label: 'chorus', genre: 'pop', paletteMode: 'cover', coverPalette: pal, pinHue: 120 });
+    assert.notDeepEqual(keyPal.a, covPal.a);
+    assert.notDeepEqual(covPal.a, pinPal.a);
+});
+
+test('per-song Visual DNA, 4-bar turnaround fills, and hi-hat density work deterministically', () => {
+    const neutral = sdk.songDna(0);
+    assert.deepEqual(neutral, { sceneOffset: 0, hueShift: 0, mirror: 1, chaseMul: 1 });
+    const a1 = sdk.songDna(42);
+    const a2 = sdk.songDna(42);
+    const b1 = sdk.songDna(99);
+    assert.deepEqual(a1, a2, 'same songId gives identical DNA');
+    assert.notDeepEqual(a1, b1, 'different songs get distinct visual DNA');
+    assert.ok(Math.abs(a1.hueShift) <= 14);
+
+    // 4-bar verse at 120 BPM (bar = 2.0 s) with rapid 16th-note hi-hats around t = 7.6s (bar 3, phase 0.8)
+    const b64 = (vals) => Buffer.from(vals).toString('base64');
+    const hats = [7.1, 7.22, 7.35, 7.47, 7.6].map((t) => [t, 0.7]);
+    const score = Score.from({
+        v: 3, duration: 16, fps: 1, tempo: 120, meter: 4,
+        beats: Array.from({ length: 33 }, (_, i) => i * 0.5),
+        downbeats: Array.from({ length: 9 }, (_, i) => i * 2),
+        onsets: { k: [], s: [], h: hats },
+        env: {
+            sub: b64([0, 0]), bass: b64([0, 0]), mid: b64([0, 0]),
+            high: b64([0, 0]), air: b64([0, 0]), rms: b64([128, 128]), harm: b64([0, 0]),
+        },
+        sections: [{ t0: 0, t1: 16, label: 'verse', energy: 0.7 }],
+        events: [],
+        profile: { genre: 'hiphop', intensity: 0.8 },
+    });
+    const src = new ScoreSource(score);
+    const early = src.frame(2.5, 2.4, false);  // bar 1
+    assert.equal(early.turnaround, 0);
+    assert.equal(early.hatDensity, 0);
+    const fill = src.frame(7.6, 7.55, false);  // bar 3 (4th bar of phrase), barPhase = 0.8
+    assert.ok(fill.turnaround > 0.5, `turnaround active at end of 4-bar sub-phrase (${fill.turnaround})`);
+    assert.ok(fill.hatDensity >= 0.8, `hi-hat roll detected (${fill.hatDensity})`);
+});
+
+test('classic renderer uses lighter beams with screen halo and normalises gain across refresh rates', () => {
+    const fills = [];
+    const ops = [];
+    const grad = { addColorStop() {} };
+    const ctx = {
+        _op: 'source-over',
+        get globalCompositeOperation() { return this._op; },
+        set globalCompositeOperation(v) { this._op = v; ops.push(v); },
+        set fillStyle(v) { fills.push(v); },
+        fillRect() {},
+        createRadialGradient() { return grad; },
+    };
+    const fakeCanvas = { width: 100, height: 100, getContext: () => ctx };
+    const r = new Renderer(fakeCanvas);
+    r.W = 100; r.H = 100; r.floorY = 100; r.minDim = 100;
+    r.begin(0.5, 1 / 60);
+    assert.equal(ctx.globalCompositeOperation, 'lighter', 'beams and washes stay additive');
+    const g60 = r.frameGain;
+    const a60 = Number(fills.at(-1).match(/,([\d.]+)\)/)[1]);
+    assert.ok(Math.abs(r.trailAlpha - a60) < 0.002);
+    r.halo({ alpha: 0.8, r: 0.4, color: [0, 220, 240] }, 1);
+    assert.ok(ops.includes('screen'), 'centre halo uses screen blending so it cannot clip to white');
+    assert.equal(ctx.globalCompositeOperation, 'lighter', 'halo restores lighter for subsequent fixtures');
+    r.begin(0.5, 1 / 144);
+    const g144 = r.frameGain;
+    const a144 = Number(fills.at(-1).match(/,([\d.]+)\)/)[1]);
+    assert.ok(Math.abs(r.trailAlpha - a144) < 0.002);
+    assert.ok(Math.abs(g60 - 1) < 1e-6);
+    assert.ok(g144 < 0.6 && g144 > 0.4, `144 Hz frameGain scales down (${g144.toFixed(3)})`);
+    // Steady-state equilibrium = frameGain / alpha must match across 60 Hz and 144 Hz.
+    assert.ok(Math.abs((g60 / a60) - (g144 / a144)) < 0.02);
 });

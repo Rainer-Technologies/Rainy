@@ -86,10 +86,23 @@ export function bakeEnvelopes(score, maxRows = ROWS_MAX) {
     return { rows, a, b };
 }
 
-/** The palette of every section, from its key, mode and label (as the conductor would pick it). */
-export function sectionPalettes(score, accentHue) {
+/** The palette of every section, from its key, mode, label, and optional palette mode / cover art / overrides. */
+export function sectionPalettes(score, accentHue, opts = {}) {
     const genre = (score.profile && score.profile.genre) || 'pop';
-    return score.sections.map((s) => paletteFor({ accentHue, key: s.key, mode: s.mode, label: s.label, genre }));
+    const modePref = score.paletteMode || opts.paletteMode || 'key';
+    const coverPalette = opts.coverPalette || null;
+    const hueShift = opts.hueShift || 0;
+    return score.sections.map((s) => paletteFor({
+        accentHue,
+        key: s.key,
+        mode: s.mode,
+        label: s.label,
+        genre,
+        paletteMode: modePref,
+        coverPalette,
+        pinHue: Number.isFinite(s.pinHue) ? s.pinHue : (Number.isFinite(score.pinHue) ? score.pinHue : null),
+        hueShift,
+    }));
 }
 
 export const PAL_COLS = 4;
@@ -145,7 +158,7 @@ export function bakePalettes(score, palettes, rows) {
 /** Build-up tension at a moment (the same rule the score source uses for its frame). */
 function buildAt(score, sec, next, t) {
     if (sec.label === 'build') return clamp((t - sec.t0) / Math.max(0.1, sec.t1 - sec.t0), 0, 1);
-    const lead = score.period * 8;
+    const lead = score.period * (score.meter || 4) * 2;
     if (next && (next.label === 'drop' || next.label === 'chorus') && next.t0 - t < lead) return 0.5 * (1 - (next.t0 - t) / lead);
     return 0;
 }

@@ -225,16 +225,16 @@ def _find_hook_start(song_id, duration_sec):
     # 1. Try existing Rainy lightshow analysis sections if present
     try:
         row = Database.execute_query(
-            "SELECT score_json FROM song_lightshows WHERE song_id = %s LIMIT 1",
+            "SELECT data FROM song_lightshows WHERE song_id = %s LIMIT 1",
             (song_id,), fetch_one=True,
         )
-        if row and row.get('score_json'):
-            score = json.loads(row['score_json'])
+        if row and row.get('data'):
+            score = json.loads(row['data'])
             sections = score.get('sections') or []
             # Prefer a high-energy section at least 15s into the track with >= 22s left
             best = None
             for sec in sections:
-                start = float(sec.get('start', 0) or 0)
+                start = float(sec.get('t0', sec.get('start', 0)) or 0)
                 energy = float(sec.get('energy', 0) or 0)
                 if start >= 15 and (dur == 0 or start <= max(15, dur - 24)):
                     if best is None or energy > best[0]:

@@ -26,7 +26,7 @@ class Audio extends EventTarget {
 }
 
 const source = readFileSync(new URL('../../static/js/player.js', import.meta.url), 'utf8')
-    .replace(/^import\s[\s\S]*?;\n/gm, '').replace('export class AudioPlayer', 'class AudioPlayer');
+    .replace(/^import\s[\s\S]*?;\r?\n/gm, '').replace('export class AudioPlayer', 'class AudioPlayer');
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
 function harness() {
     let now = 0, seq = 0;
@@ -104,7 +104,7 @@ test('Smart Mix highlight follows real now-playing updates across deck promotion
     } };
     h.scope.document.getElementById = id => id === 'mix-detail' ? detail : null;
     const mixesSource = readFileSync(new URL('../../static/js/modules/mixes.js', import.meta.url), 'utf8')
-        .replace(/^import\s[\s\S]*?;\n/gm, '').replace('export class MixesView', 'class MixesView');
+        .replace(/^import\s[\s\S]*?;\r?\n/gm, '').replace('export class MixesView', 'class MixesView');
     const MixesView = vm.runInNewContext(`${mixesSource}\nMixesView;`, h.scope);
     const view = new MixesView({}, h.p);
     const playingIds = () => rows.filter(row => row.classList.contains('playing')).map(row => row.dataset.song);
@@ -298,7 +298,7 @@ test('EQ follows both crossfade decks and keeps the active filters after promoti
 test('lightshow retargets its clock and analyser rather than following the retired deck', () => {
     const h = harness();
     const engineSource = readFileSync(new URL('../../static/js/lightshow/engine.js', import.meta.url), 'utf8')
-        .replace(/^import\s[\s\S]*?;\n/gm, '').replace('export class LightShowEngine', 'class LightShowEngine');
+        .replace(/^import\s[\s\S]*?;\r?\n/gm, '').replace('export class LightShowEngine', 'class LightShowEngine');
     const Engine = vm.runInNewContext(`${engineSource}\nLightShowEngine;`, { performance: { now: () => 0 } });
     const show = Object.create(Engine.prototype);
     let changes = 0;
@@ -329,7 +329,7 @@ test('speed and mute changes are shared by both decks during overlap', async () 
 test('sleep fade controls the master volume rather than fighting the crossfade envelopes', async () => {
     const h = harness();
     const sleepSource = readFileSync(new URL('../../static/js/modules/sleepTimer.js', import.meta.url), 'utf8')
-        .replace(/^import\s[\s\S]*?;\n/gm, '').replace('export class SleepTimer', 'class SleepTimer');
+        .replace(/^import\s[\s\S]*?;\r?\n/gm, '').replace('export class SleepTimer', 'class SleepTimer');
     const Timer = vm.runInNewContext(`${sleepSource}\nSleepTimer;`, {
         setInterval: h.scope.setInterval, clearInterval: h.scope.clearInterval,
         Date: { now: () => h.scope.performance.now() }, Logger: { info() {} },
@@ -557,4 +557,52 @@ test('adoptDownloadedSong on a non-current track never touches the audio', () =>
     assert.equal(pending.id, 77);
     assert.equal(h.p.audio.src, srcBefore);
     assert.equal(h.p.audio.playCalls, playsBefore);
+});
+
+test('preview track clears previous lightshow script instead of leaking old score/lyrics', () => {
+    const h = harness();
+    delete h.p.updateNowPlaying;
+    Object.assign(h.scope, { Utils: { escapeHtml: value => value }, setTimeout() {} });
+    const calls = [];
+    Object.assign(h.p, {
+        nowPlayingTitle: {}, nowPlayingArtist: {}, nowPlayingArtwork: {},
+        _tempoMapLoaded: true, tempoBySongId: new Map(),
+        _startListenTracking() {}, ensureLikedDataInitialized: async () => {}, updateReactionButtons() {},
+        lightShow: {
+            setTrack(t) { calls.push(['track', t.id]); },
+            loadScript(id) { calls.push(['load', id]); },
+            clearScript() { calls.push(['clear']); },
+        },
+    });
+    h.p.updateNowPlaying({ id: 10, title: 'Library Track', artist: 'A' });
+    h.p.updateNowPlaying({ videoId: 'yt123', title: 'Preview Track', artist: 'B' });
+    assert.deepEqual(calls, [['track', 10], ['load', 10], ['track', null], ['clear']]);
+});
+
+test('crossfade prefetches incoming score, hands off lightshow at midpoint, and restores on cancel', async () => {
+    const h = harness();
+    const events = [];
+    h.p.lightShow = {
+        audioEl: h.outgoing,
+        prefetchScript(id) { events.push(['prefetch', id]); },
+        setAudioElement(el) { this.audioEl = el; events.push(['audio', el.id]); },
+        setTrack(t) { events.push(['track', t.id]); },
+        loadScript(id) { events.push(['load', id]); },
+        clearScript() { events.push(['clear']); },
+    };
+    h.p._startCrossfade(1);
+    assert.deepEqual(events, [['prefetch', 2]]);
+    await settle();
+
+    // Advance to midpoint (50% crossfade): lightshow hands off to incoming song 2.
+    h.outgoing.currentTime = 97.6;
+    h.incoming.currentTime = 2.6;
+    h.tick(2600);
+    assert.equal(h.p.lightShow.audioEl, h.incoming);
+    assert.ok(events.some((e) => e[0] === 'load' && e[1] === 2));
+
+    // Cancelling after midpoint restores outgoing audio element and song 1.
+    h.p._cancelCrossfade();
+    assert.equal(h.p.lightShow.audioEl, h.outgoing);
+    assert.deepEqual(events[events.length - 1], ['load', 1]);
 });

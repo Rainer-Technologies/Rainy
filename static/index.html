@@ -1562,6 +1562,39 @@
                             </div>
                         </div>
 
+                        <div class="settings-card">
+                            <div class="settings-group-title" style="margin-bottom: var(--spacing-xs);" data-i18n>Colour Palette (OKLCH)</div>
+                            <div class="settings-group-description" style="margin-bottom: var(--spacing-md);" data-i18n>Choose
+                                where the stage derives its perceptually balanced colours.</div>
+                            <div class="settings-radio-group settings-radio-group--horizontal"
+                                data-pref="lightshow_palette_mode">
+                                <div class="settings-radio-item selected" data-value="key">
+                                    <div class="settings-radio-circle"></div>
+                                    <div class="settings-radio-content">
+                                        <div class="settings-radio-title" data-i18n>Musical Key &amp; Theme</div>
+                                        <div class="settings-radio-description" data-i18n>Circle-of-fifths key, mode, genre
+                                            and your accent colour (default)</div>
+                                    </div>
+                                </div>
+                                <div class="settings-radio-item" data-value="cover">
+                                    <div class="settings-radio-circle"></div>
+                                    <div class="settings-radio-content">
+                                        <div class="settings-radio-title" data-i18n>Album Cover</div>
+                                        <div class="settings-radio-description" data-i18n>Extracts vibrant dominant colours
+                                            directly from each track's artwork</div>
+                                    </div>
+                                </div>
+                                <div class="settings-radio-item" data-value="hybrid">
+                                    <div class="settings-radio-circle"></div>
+                                    <div class="settings-radio-content">
+                                        <div class="settings-radio-title" data-i18n>Cover + Key</div>
+                                        <div class="settings-radio-description" data-i18n>Fuses album artwork tones with
+                                            musical key &amp; section shifts</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="settings-card-grid">
                             <div class="settings-card">
                                 <div class="settings-group-title" style="margin-bottom: var(--spacing-xs);" data-i18n>On Stage</div>
@@ -1665,6 +1698,15 @@
                                 A package runs code in the browser of every user, so only install ones from authors you
                                 trust.</div>
                             <rainy-environment-manager id="settings-environment-manager"></rainy-environment-manager>
+                        </div>
+
+                        <div class="settings-card sysadmin-only hidden">
+                            <div class="settings-group-title" style="margin-bottom: var(--spacing-xs);" data-i18n>Physical
+                                Lighting Bridge</div>
+                            <div class="settings-group-description" style="margin-bottom: var(--spacing-md);" data-i18n>Drive
+                                real LAN lighting rigs (WLED DDP strips, Art-Net DMX512, sACN E1.31, or UDP JSON bridges)
+                                with predictive Score lookahead so hardware latency never lags the beat.</div>
+                            <rainy-hardware-lighting id="settings-hardware-lighting"></rainy-hardware-lighting>
                         </div>
                     </div>
                 </div>

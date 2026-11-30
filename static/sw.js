@@ -1,7 +1,7 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v67';
+const CACHE_NAME = 'rainy-v70';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
@@ -37,6 +37,7 @@ const SHELL_ASSETS = [
   '/js/components/connectModal.js',
   '/js/components/contextMenu.js',
   '/js/components/environments.js',
+  '/js/components/hardwareLighting.js',
   '/js/components/packageUi.js',
   '/js/components/themes.js',
   '/js/components/icon.js',
@@ -62,6 +63,7 @@ const SHELL_ASSETS = [
   '/js/audioGraph.js',
   '/js/lightshow/clock.js',
   '/js/lightshow/conductor.js',
+  '/js/lightshow/coverPalette.js',
   '/js/lightshow/engine.js',
   '/js/lightshow/environments/classic/fixtures.js',
   '/js/lightshow/environments/classic/index.js',
@@ -69,6 +71,7 @@ const SHELL_ASSETS = [
   '/js/lightshow/environments/classic/scenes.js',
   '/js/lightshow/environments/host.js',
   '/js/lightshow/environments/index.js',
+  '/js/lightshow/hardwareBridge.js',
   '/js/lightshow/lyricsTimeline.js',
   '/js/lightshow/motion.js',
   '/js/lightshow/palette.js',

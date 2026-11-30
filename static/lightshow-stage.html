@@ -109,6 +109,7 @@ import {
   resolveEnvironment,
 } from '/js/lightshow/environments/index.js';
 import { clamp, lerp, hexToHue } from '/js/lightshow/palette.js';
+import { loadCoverPalette, getCachedCoverPalette } from '/js/lightshow/coverPalette.js';
 
 const POLL_MS = 8000;
 const ENV_LOAD_MS = 12000;
@@ -143,6 +144,10 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function usesGpu(def) {
+  return !!(def && Array.isArray(def.requires) && def.requires.some((r) => r === 'webgl' || r === 'webgl2' || r === 'webgpu'));
+}
+
 class MobileStageHost {
   constructor() {
     this.container = document.getElementById('fullscreen-player');
@@ -168,6 +173,7 @@ class MobileStageHost {
     this.scoreSrc = null;
     this.songId = 0;
     this.track = null;
+    this._coverToken = 0;
     this.status = 'idle';
     this._loadToken = 0;
     this._pollTimer = null;
@@ -194,6 +200,7 @@ class MobileStageHost {
       showBgBlur: false,
       stageLyrics: true,
       intensity: 'auto',
+      paletteMode: 'key',
       offset: 0,
     };
     this.locale = 'en';
@@ -285,6 +292,9 @@ class MobileStageHost {
       if (was && !next.stageLyrics) this._tell('dropLyrics');
     }
     if (typeof next.intensity === 'string') this.prefs.intensity = next.intensity;
+    if (next.paletteMode === 'key' || next.paletteMode === 'cover' || next.paletteMode === 'hybrid') {
+      this.prefs.paletteMode = next.paletteMode;
+    }
     if (typeof next.offset === 'number' && isFinite(next.offset)) {
       this.prefs.offset = clamp(next.offset, -0.5, 0.5);
     }
@@ -319,6 +329,21 @@ class MobileStageHost {
     this.track = track || null;
     if (this.backdrop) {
       this.backdrop.style.backgroundImage = track && track.cover ? `url("${track.cover.replace(/"/g, '%22')}")` : '';
+    }
+    const coverUrl = track && track.cover;
+    const tok = ++this._coverToken;
+    if (!coverUrl) {
+      this.conductor.coverPalette = null;
+    } else {
+      const cached = getCachedCoverPalette(coverUrl);
+      if (cached !== undefined) {
+        this.conductor.coverPalette = cached;
+      } else {
+        this.conductor.coverPalette = null;
+        loadCoverPalette(coverUrl).then((pal) => {
+          if (tok === this._coverToken) this.conductor.coverPalette = pal;
+        });
+      }
     }
     if (id !== prevId) {
       this.clock.reset();
@@ -558,6 +583,19 @@ class MobileStageHost {
       if (typeof Env !== 'function') throw new Error('Package does not export an environment class');
       stage = this._createStage(def);
       await stage.loadStyles();
+      if (token !== this._envToken) {
+        giveUp();
+        return;
+      }
+      // Free a previous WebGL/WebGPU environment before creating another one
+      // so mobile WebViews never hold two HDR pipelines in VRAM simultaneously.
+      if (this.env && this._stage && usesGpu(this._stage.def) && usesGpu(def)) {
+        const prev = { env: this.env, stage: this._stage };
+        this.env = null;
+        this.envId = '';
+        this._stage = null;
+        this._unmount(prev);
+      }
       env = new Env();
       await withTimeout(Promise.resolve(env.mount(stage.ctx)), ENV_LOAD_MS, 'mounting');
       if (token !== this._envToken) {
@@ -729,6 +767,7 @@ class MobileStageHost {
         F.bands.mid = m;
         F.bands.high = h;
         F.bands.air = h * 0.7;
+        F.bands.bright = h;
         F.bands.rms = 0.35 + 0.12 * Math.sin(t * 1.7);
         F.bands.harm = 0.45;
       }
@@ -736,12 +775,12 @@ class MobileStageHost {
     F.jumped = this.clock.jumped;
     F.running = running;
 
+    this.conductor.songId = this.songId;
     const S = this.conductor.update(F, this.prefs, t, now, dt);
     const wantLyrics = this.prefs.stageLyrics;
     if (wantLyrics && this.songId && this.lyrics.songId !== this.songId) {
       this.lyrics.load(this.songId);
     }
-    S.songId = this.songId;
     S.lyrics = this.lyrics;
     S.lyricsOn = !!(wantLyrics && this.lyrics.ready && this.lyrics.songId === this.songId);
 

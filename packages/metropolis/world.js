@@ -152,9 +152,22 @@ export function bakeEnvelopes(score, maxRows = ROWS_MAX) {
     return { rows, a, b };
 }
 
-export function sectionPalettes(score, accentHue) {
+export function sectionPalettes(score, accentHue, opts = {}) {
     const genre = (score.profile && score.profile.genre) || 'pop';
-    return score.sections.map((s) => paletteFor({ accentHue, key: s.key, mode: s.mode, label: s.label, genre }));
+    const modePref = score.paletteMode || opts.paletteMode || 'key';
+    const coverPalette = opts.coverPalette || null;
+    const hueShift = opts.hueShift || 0;
+    return score.sections.map((s) => paletteFor({
+        accentHue,
+        key: s.key,
+        mode: s.mode,
+        label: s.label,
+        genre,
+        paletteMode: modePref,
+        coverPalette,
+        pinHue: Number.isFinite(s.pinHue) ? s.pinHue : (Number.isFinite(score.pinHue) ? score.pinHue : null),
+        hueShift,
+    }));
 }
 
 /**
@@ -204,7 +217,7 @@ export function bakePalettes(score, palettes, rows) {
 
 function buildAt(score, sec, next, t) {
     if (sec.label === 'build') return clamp((t - sec.t0) / Math.max(0.1, sec.t1 - sec.t0), 0, 1);
-    const lead = score.period * 8;
+    const lead = score.period * (score.meter || 4) * 2;
     if (next && (next.label === 'drop' || next.label === 'chorus') && next.t0 - t < lead) {
         return 0.5 * (1 - (next.t0 - t) / lead);
     }

@@ -133,7 +133,8 @@ export class Post {
         const mat = (fragmentShader, uniforms, extra = {}) => new THREE.ShaderMaterial({
             vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, ...extra,
         });
-        this.prefilter = mat(PREFILTER, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 1.25 } });
+        const threshold = this.hdr ? 1.25 : 0.62;
+        this.prefilter = mat(PREFILTER, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: threshold } });
         this.down = mat(DOWN, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
         this.up = mat(UP, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uGain: { value: 1 } },
             { blending: THREE.AdditiveBlending, transparent: true });

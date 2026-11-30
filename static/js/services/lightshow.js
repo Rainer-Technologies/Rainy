@@ -68,6 +68,28 @@ export class LightshowService extends Service {
     }
 
     /**
+     * Persist non-destructive per-song cue points, timing nudge, or palette pins.
+     * @param {number} songId
+     * @param {object} overrides
+     */
+    saveOverrides(songId, overrides) {
+        return this.wrap(RequestHelper.request(this.url(`/song/${songId}/lightshow/overrides`), {
+            method: 'PUT',
+            body: { overrides },
+        }));
+    }
+
+    /**
+     * Reset per-song overrides back to the raw analysed score.
+     * @param {number} songId
+     */
+    resetOverrides(songId) {
+        return this.wrap(RequestHelper.request(this.url(`/song/${songId}/lightshow/overrides`), {
+            method: 'DELETE',
+        }));
+    }
+
+    /**
      * Queue a library-wide analysis (missing/outdated shows, or all with force).
      * @param {boolean} [force]
      * @returns {Promise<Result<{ success: boolean, job: LightshowJob }, ErrorModel | ResponseError>>}
@@ -85,6 +107,44 @@ export class LightshowService extends Service {
      */
     jobs() {
         return this.wrap(RequestHelper.request(this.url('/lightshow/jobs')));
+    }
+
+    /** Physical LAN lighting targets (WLED DDP / Art-Net DMX / sACN / UDP JSON). */
+    hardwareTargets() {
+        return this.wrap(RequestHelper.request(this.url('/lightshow/hardware/targets')));
+    }
+
+    createHardwareTarget(payload) {
+        return this.wrap(RequestHelper.request(this.url('/lightshow/hardware/targets'), {
+            method: 'POST',
+            body: payload,
+        }));
+    }
+
+    updateHardwareTarget(id, payload) {
+        return this.wrap(RequestHelper.request(this.url(`/lightshow/hardware/targets/${id}`), {
+            method: 'PUT',
+            body: payload,
+        }));
+    }
+
+    deleteHardwareTarget(id) {
+        return this.wrap(RequestHelper.request(this.url(`/lightshow/hardware/targets/${id}`), {
+            method: 'DELETE',
+        }));
+    }
+
+    testHardwareTarget(id) {
+        return this.wrap(RequestHelper.request(this.url(`/lightshow/hardware/targets/${id}/test`), {
+            method: 'POST',
+        }));
+    }
+
+    syncHardware(payload) {
+        return this.wrap(RequestHelper.request(this.url('/lightshow/hardware/sync'), {
+            method: 'POST',
+            body: payload,
+        }));
     }
 }
 

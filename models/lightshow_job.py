@@ -186,6 +186,42 @@ class LightshowJobModel:
     def delete_score(song_id):
         Database.execute_query("DELETE FROM song_lightshows WHERE song_id = %s", (song_id,))
 
+    # --------------------------------------------------------- overrides
+
+    @staticmethod
+    def get_overrides(song_id):
+        """Return the per-song override dict, or None when unset."""
+        row = Database.execute_query(
+            "SELECT overrides FROM song_lightshow_overrides WHERE song_id = %s",
+            (song_id,), fetch_one=True,
+        )
+        if not row or not row.get('overrides'):
+            return None
+        try:
+            data = json.loads(row['overrides'])
+            return data if isinstance(data, dict) and data else None
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def save_overrides(song_id, overrides):
+        """Persist non-destructive per-song cue/palette overrides (deletes row if empty)."""
+        if not overrides:
+            LightshowJobModel.delete_overrides(song_id)
+            return
+        payload = json.dumps(overrides, separators=(',', ':'))
+        Database.execute_query(
+            """
+            INSERT INTO song_lightshow_overrides (song_id, overrides) VALUES (%s, %s)
+            ON DUPLICATE KEY UPDATE overrides = %s
+            """,
+            (song_id, payload, payload),
+        )
+
+    @staticmethod
+    def delete_overrides(song_id):
+        Database.execute_query("DELETE FROM song_lightshow_overrides WHERE song_id = %s", (song_id,))
+
     @staticmethod
     def songs_needing_analysis(force=False):
         if force:

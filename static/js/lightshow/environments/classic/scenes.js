@@ -346,11 +346,11 @@ const TABLE = {
 };
 const CALMER = { storm: 'fan', tunnel: 'sweep', rock: 'sweep', build: 'sweep' };
 
-function pickScene(genre, label, phrase, I) {
+function pickScene(genre, label, phrase, I, sceneOffset = 0) {
     const g = TABLE[genre] || TABLE.pop;
     let list = g[label] || g.verse;
     if (I > 0.85 && label === 'chorus') list = g.drop;
-    let name = list[phrase % list.length];
+    let name = list[(phrase + (sceneOffset || 0)) % list.length];
     if (I < 0.35 && CALMER[name]) name = CALMER[name];
     return name;
 }
@@ -372,15 +372,20 @@ export class Director {
 
     /**
      * Decide the scene(s) for this frame.
-     * @param {{ I: number, lasers: boolean, phrase: number }} opts
+     * @param {{ I: number, lasers: boolean, phrase: number, dna?: { sceneOffset: number, mirror: number, chaseMul: number } }} opts
      * @returns {{ a: object, b: object|null, mix: number }} looks + crossfade
      */
     update(F, P, opts) {
         const sec = F.section || { label: 'verse', idx: 0 };
         const genre = (F.profile && F.profile.genre) || 'pop';
         const phrase = opts.phrase;
-        const name = pickScene(genre, sec.label, phrase, opts.I);
-        const variant = sec.idx + phrase;
+        const dna = opts.dna || { sceneOffset: 0, mirror: 1, chaseMul: 1 };
+        const name = pickScene(genre, sec.label, phrase, opts.I, dna.sceneOffset);
+        // Recurring structural sections (Score v3 `group` + `rep`) keep thematic
+        // identity while evolving their sweep variant across repetitions, tinted
+        // by the song's deterministic Visual DNA (`mirror`).
+        const groupSeed = typeof sec.group === 'string' && sec.group.length ? sec.group.charCodeAt(0) : sec.idx;
+        const variant = groupSeed + (sec.rep || 0) + phrase + (dna.mirror < 0 ? 1 : 0);
         const key = `${name}:${sec.idx}:${phrase}`;
 
         if (key !== this.key) {

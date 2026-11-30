@@ -35,6 +35,53 @@ def enqueue_song(song_id, force=False):
         print(f"[lightshow-worker] failed to queue song {song_id}: {e}")
 
 
+def refresh_profile_from_tags(song_id):
+    """Sync an existing lightshow score's genre profile after enrichment adds tags.
+
+    Avoids the import-time race where lightshow analysis finishes before
+    Discogs-EffNet / Last.fm / MusicBrainz tags are saved. Patches the stored
+    score in place when drop eligibility is unchanged, or queues a forced
+    re-analysis when switching into/out of chill/orchestral (which toggles
+    drop detection). Best-effort: never raises.
+    """
+    try:
+        from utils import lightshow_analyzer
+
+        existing = LightshowJobModel.get_score(song_id)
+        if not existing or existing[0] < ANALYZER_VERSION:
+            return None
+        score = existing[1]
+        if not isinstance(score, dict):
+            return None
+        song = Database.execute_query(
+            "SELECT * FROM songs WHERE id = %s", (song_id,), fetch_one=True,
+        )
+        if not song:
+            return None
+        new_genre = lightshow_analyzer._profile_from_tags(_song_tags(song))
+        if not new_genre:
+            return None
+        profile = score.setdefault('profile', {})
+        old_genre = profile.get('genre')
+        if new_genre == old_genre:
+            if profile.get('source') != 'tags':
+                profile['source'] = 'tags'
+                LightshowJobModel.save_score(song_id, score)
+                return 'patched'
+            return None
+        no_drop_genres = ('chill', 'orchestral')
+        if (old_genre in no_drop_genres) != (new_genre in no_drop_genres):
+            enqueue_song(song_id, force=True)
+            return 'requeued'
+        profile['genre'] = new_genre
+        profile['source'] = 'tags'
+        LightshowJobModel.save_score(song_id, score)
+        return 'patched'
+    except Exception as e:  # noqa: BLE001
+        print(f"[lightshow-worker] failed to refresh profile for song {song_id}: {e}")
+        return None
+
+
 def _song_label(song):
     title = (song.get('title') or 'Unknown title').strip()
     artist = (song.get('artist') or '').split(',')[0].strip()

@@ -7,9 +7,58 @@ import { I } from "./icon.js";
 import { a, Component, H, h, on, Ref, useRef } from "./index.js";
 import { Modal } from "./modal.js";
 import { t } from "../i18n/index.js";
+import { oklch, wheelToOklchHue } from "../lightshow/palette.js";
 
 /** 'chorus' -> 'Chorus', translated (light show section names). */
 const sectionName = (label) => t(label.charAt(0).toUpperCase() + label.slice(1));
+const SECTION_LABELS = ['intro', 'verse', 'build', 'chorus', 'drop', 'breakdown', 'outro'];
+const GENRE_OPTIONS = [
+    ['', 'Auto (Detected)'],
+    ['edm', 'EDM'],
+    ['pop', 'Pop'],
+    ['rock', 'Rock'],
+    ['hiphop', 'Hip-hop'],
+    ['latin', 'Latin'],
+    ['chill', 'Chill'],
+    ['orchestral', 'Orchestral'],
+];
+const PALETTE_MODES = [
+    ['', 'Account Default'],
+    ['key', 'Musical Key'],
+    ['cover', 'Album Cover'],
+    ['hybrid', 'Cover + Key'],
+];
+const CUE_TYPES = [
+    ['drop', 'Drop'],
+    ['impact', 'Impact'],
+    ['riser', 'Riser'],
+    ['stop', 'Blackout'],
+];
+
+const fmtTime = (sec) => {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const rem = Math.floor(s % 60);
+    return `${m}:${String(rem).padStart(2, '0')}`;
+};
+
+const parseTime = (str) => {
+    const raw = String(str || '').trim();
+    if (!raw) return null;
+    if (raw.includes(':')) {
+        const [m, s] = raw.split(':');
+        const mv = Number(m), sv = Number(s);
+        if (!Number.isFinite(mv) || !Number.isFinite(sv) || mv < 0 || sv < 0) return null;
+        return mv * 60 + sv;
+    }
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 ? v : null;
+};
+
+const hueCss = (wheelDeg) => {
+    const rgb = oklch(0.72, 0.22, wheelToOklchHue(wheelDeg));
+    return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+};
 
 /**
  * @typedef {Object} SongModel
@@ -109,26 +158,334 @@ export class SongSettingsModal extends Component {
 
     /**
      * Section map as a proportional, colour-coded strip with drop markers.
-     * @param {{ duration: number, sections: Array<{t0:number,t1:number,label:string}>, events: Array<{t:number,type:string}> }} show
+     * Segments are clickable to edit that section's label or pinned hue.
+     * @param {{ duration: number, sections: Array<{t0:number,t1:number,label:string,pinHue?:number}>, events: Array<{t:number,type:string,user?:boolean}> }} show
+     * @param {number} [selectedIdx]
+     * @param {(idx: number) => void} [onSelect]
      */
-    _renderTimeline(show) {
+    _renderTimeline(show, selectedIdx = -1, onSelect = null) {
         const total = show.duration || (show.sections.length ? show.sections[show.sections.length - 1].t1 : 1);
         const strip = h.div(a.class('ss-timeline'));
         show.sections.forEach((sec, i) => {
-            const seg = h.div(a.class('ss-tl-seg', `ss-tl-${sec.label}`));
+            const cls = ['ss-tl-seg', `ss-tl-${sec.label}`];
+            if (i === selectedIdx) cls.push('selected');
+            if (onSelect) cls.push('interactive');
+            const seg = h.div(a.class(...cls));
             seg.style.flexGrow = String(Math.max(0.001, sec.t1 - sec.t0));
             seg.style.animationDelay = `${i * 25}ms`;
-            const mins = Math.floor(sec.t0 / 60), secs = String(Math.floor(sec.t0 % 60)).padStart(2, '0');
-            seg.title = `${sectionName(sec.label)} · ${mins}:${secs}`;
+            if (Number.isFinite(sec.pinHue)) {
+                seg.style.boxShadow = `inset 0 -3px 0 ${hueCss(sec.pinHue)}`;
+            }
+            seg.title = `${sectionName(sec.label)} · ${fmtTime(sec.t0)}`;
+            if (onSelect) seg.addEventListener('click', () => onSelect(i));
             strip.append(seg);
         });
         for(const ev of show.events || []) {
-            if(ev.type !== 'drop') continue;
-            const mark = h.div(a.class('ss-tl-marker'));
-            mark.style.left = `${(ev.t / total) * 100}%`;
+            if(ev.type !== 'drop' && !ev.user) continue;
+            const mark = h.div(a.class('ss-tl-marker', ev.user ? 'user-cue' : ''));
+            mark.style.left = `${Math.max(0, Math.min(100, (ev.t / total) * 100))}%`;
+            mark.title = `${ev.type.toUpperCase()} · ${fmtTime(ev.t)}`;
             strip.append(mark);
         }
         return strip;
+    }
+
+    _cloneOverrides(raw) {
+        const ov = raw && typeof raw === 'object' ? raw : {};
+        return {
+            offset_ms: Number(ov.offset_ms) || 0,
+            downbeat_shift: Number(ov.downbeat_shift) || 0,
+            genre: ov.genre || '',
+            palette_mode: ov.palette_mode || '',
+            pin_hue: Number.isFinite(ov.pin_hue) ? ov.pin_hue : null,
+            section_overrides: ov.section_overrides ? JSON.parse(JSON.stringify(ov.section_overrides)) : {},
+            extra_cues: Array.isArray(ov.extra_cues) ? ov.extra_cues.map((c) => ({ ...c })) : [],
+            muted_events: Array.isArray(ov.muted_events) ? [...ov.muted_events] : [],
+        };
+    }
+
+    _buildOverridesPayload(draft) {
+        const out = {};
+        if (draft.offset_ms) out.offset_ms = draft.offset_ms;
+        if (draft.downbeat_shift) out.downbeat_shift = draft.downbeat_shift;
+        if (draft.genre) out.genre = draft.genre;
+        if (draft.palette_mode) out.palette_mode = draft.palette_mode;
+        if (Number.isFinite(draft.pin_hue)) out.pin_hue = draft.pin_hue;
+        if (draft.section_overrides && Object.keys(draft.section_overrides).length) {
+            out.section_overrides = draft.section_overrides;
+        }
+        if (draft.extra_cues && draft.extra_cues.length) out.extra_cues = draft.extra_cues;
+        if (draft.muted_events && draft.muted_events.length) out.muted_events = draft.muted_events;
+        return out;
+    }
+
+    _renderCueEditor(song, show, savedOverrides) {
+        const draft = this._cloneOverrides(savedOverrides);
+        const sections = show.sections || [];
+        let selectedIdx = sections.findIndex((s) => s.label === 'drop' || s.label === 'chorus');
+        if (selectedIdx < 0) selectedIdx = 0;
+
+        const wrap = h.div(a.class('ss-cue-editor'));
+        const timelineSlot = h.div(a.class('ss-cue-tl-slot'));
+        const secDetailSlot = h.div(a.class('ss-cue-sec-slot'));
+        const cuesChipSlot = h.div(a.class('ss-cue-chips'));
+
+        const previewShow = () => {
+            const secs = sections.map((s, idx) => {
+                const patch = draft.section_overrides[String(idx)] || {};
+                return {
+                    ...s,
+                    label: patch.label || s.label,
+                    pinHue: Number.isFinite(patch.pin_hue) ? patch.pin_hue : undefined,
+                };
+            });
+            const baseEvents = (show.base_events || show.events || []).filter((e) => !e.user);
+            const evs = baseEvents
+                .filter((e) => !draft.muted_events.some((mt) => Math.abs(mt - e.t) <= 0.18))
+                .concat(draft.extra_cues.map((c) => ({ ...c, user: true })))
+                .sort((a1, b1) => a1.t - b1.t);
+            return { ...show, sections: secs, events: evs };
+        };
+
+        const renderTimelineAndSection = () => {
+            const cur = previewShow();
+            Array.from(timelineSlot.children).forEach((el) => el.remove());
+            timelineSlot.append(this._renderTimeline(cur, selectedIdx, (idx) => {
+                selectedIdx = idx;
+                renderTimelineAndSection();
+            }));
+
+            Array.from(secDetailSlot.children).forEach((el) => el.remove());
+            const sec = cur.sections[selectedIdx];
+            if (!sec) return;
+            const key = String(selectedIdx);
+            const patch = draft.section_overrides[key] || {};
+            const hasPin = Number.isFinite(patch.pin_hue);
+            const hueVal = hasPin ? patch.pin_hue : 210;
+
+            const labelSel = h.select(a.class('ss-cue-select'));
+            for (const lbl of SECTION_LABELS) {
+                const opt = h.option(a.value(lbl), sectionName(lbl));
+                if (lbl === sec.label) opt.selected = true;
+                labelSel.append(opt);
+            }
+            labelSel.addEventListener('change', () => {
+                const next = { ...(draft.section_overrides[key] || {}), label: labelSel.value };
+                draft.section_overrides[key] = next;
+                renderTimelineAndSection();
+            });
+
+            const pinSwatch = h.span(a.class('ss-cue-swatch'));
+            pinSwatch.style.background = hasPin ? hueCss(hueVal) : 'var(--bg-secondary)';
+            const pinRange = h.input(a.type('range'), a.class('ss-cue-range'), a.min('0'), a.max('359'), a.step('1'), a.value(String(Math.round(hueVal))));
+            pinRange.disabled = !hasPin;
+            const pinCheck = h.input(a.type('checkbox'));
+            pinCheck.checked = hasPin;
+            pinCheck.addEventListener('change', () => {
+                const next = { ...(draft.section_overrides[key] || {}) };
+                if (pinCheck.checked) next.pin_hue = Number(pinRange.value);
+                else delete next.pin_hue;
+                if (Object.keys(next).length) draft.section_overrides[key] = next;
+                else delete draft.section_overrides[key];
+                renderTimelineAndSection();
+            });
+            pinRange.addEventListener('input', () => {
+                const hDeg = Number(pinRange.value);
+                pinSwatch.style.background = hueCss(hDeg);
+                draft.section_overrides[key] = { ...(draft.section_overrides[key] || {}), pin_hue: hDeg };
+                renderTimelineAndSection();
+            });
+
+            secDetailSlot.append(
+                h.div(a.class('ss-cue-sec-head'),
+                    h.span(a.class('ss-cue-sec-title'), `${t('Section')} #${selectedIdx + 1} · ${fmtTime(sec.t0)}–${fmtTime(sec.t1)}`),
+                    h.span(a.class('ss-cue-sec-hint'), t('Click timeline to pick section')),
+                ),
+                h.div(a.class('ss-cue-grid'),
+                    h.label(a.class('ss-cue-field'),
+                        h.span(a.class('ss-cue-label'), t('Label')),
+                        labelSel,
+                    ),
+                    h.div(a.class('ss-cue-field'),
+                        h.label(a.class('ss-cue-check'),
+                            pinCheck,
+                            h.span(a.class('ss-cue-label'), t('Pin Colour')),
+                            pinSwatch,
+                        ),
+                        pinRange,
+                    ),
+                ),
+            );
+        };
+
+        const renderCueChips = () => {
+            Array.from(cuesChipSlot.children).forEach((el) => el.remove());
+            const baseEvents = (show.base_events || show.events || []).filter((e) => !e.user && (e.type === 'drop' || e.type === 'impact'));
+            for (const ev of baseEvents) {
+                const muted = draft.muted_events.some((mt) => Math.abs(mt - ev.t) <= 0.18);
+                const chip = h.button(
+                    a.type('button'),
+                    a.class('ss-cue-chip', muted ? 'muted' : ''),
+                    on.click(() => {
+                        if (muted) draft.muted_events = draft.muted_events.filter((mt) => Math.abs(mt - ev.t) > 0.18);
+                        else draft.muted_events.push(Number(ev.t.toFixed(3)));
+                        renderCueChips();
+                        renderTimelineAndSection();
+                    }),
+                    `${muted ? '✕ ' : ''}${ev.type.toUpperCase()} ${fmtTime(ev.t)}`,
+                );
+                chip.title = muted ? t('Click to restore detected cue') : t('Click to mute false-positive cue');
+                cuesChipSlot.append(chip);
+            }
+            draft.extra_cues.forEach((cue, idx) => {
+                const chip = h.button(
+                    a.type('button'),
+                    a.class('ss-cue-chip', 'custom'),
+                    on.click(() => {
+                        draft.extra_cues.splice(idx, 1);
+                        renderCueChips();
+                        renderTimelineAndSection();
+                    }),
+                    `★ ${cue.type.toUpperCase()} ${fmtTime(cue.t)} ×`,
+                );
+                chip.title = t('Remove custom cue');
+                cuesChipSlot.append(chip);
+            });
+            if (!cuesChipSlot.children.length) {
+                cuesChipSlot.append(h.span(a.class('ss-cue-empty'), t('No cues yet — add a drop, impact, riser or blackout below.')));
+            }
+        };
+
+        // ---- Global song controls (genre, palette mode, nudge, downbeat shift) ----
+        const genreSel = h.select(a.class('ss-cue-select'));
+        for (const [val, text] of GENRE_OPTIONS) {
+            const opt = h.option(a.value(val), t(text));
+            if (val === draft.genre) opt.selected = true;
+            genreSel.append(opt);
+        }
+        genreSel.addEventListener('change', () => { draft.genre = genreSel.value; });
+
+        const palSel = h.select(a.class('ss-cue-select'));
+        for (const [val, text] of PALETTE_MODES) {
+            const opt = h.option(a.value(val), t(text));
+            if (val === draft.palette_mode) opt.selected = true;
+            palSel.append(opt);
+        }
+        palSel.addEventListener('change', () => { draft.palette_mode = palSel.value; });
+
+        const offLabel = h.span(a.class('ss-cue-val'), `${draft.offset_ms >= 0 ? '+' : ''}${draft.offset_ms} ms`);
+        const offRange = h.input(a.type('range'), a.class('ss-cue-range'), a.min('-250'), a.max('250'), a.step('10'), a.value(String(draft.offset_ms)));
+        offRange.addEventListener('input', () => {
+            draft.offset_ms = Number(offRange.value) || 0;
+            offLabel.textContent = `${draft.offset_ms >= 0 ? '+' : ''}${draft.offset_ms} ms`;
+        });
+
+        const shiftWrap = h.div(a.class('ss-cue-seg-btns'));
+        const shiftBtns = [];
+        for (const s of [-2, -1, 0, 1, 2]) {
+            const btn = h.button(a.type('button'), a.class('ss-cue-seg-btn', draft.downbeat_shift === s ? 'active' : ''),
+                on.click(() => {
+                    draft.downbeat_shift = s;
+                    shiftBtns.forEach(([v, el]) => el.classList.toggle('active', v === s));
+                }),
+                s > 0 ? `+${s}` : String(s),
+            );
+            shiftBtns.push([s, btn]);
+            shiftWrap.append(btn);
+        }
+
+        // ---- Add custom cue controls ----
+        const timeInput = h.input(a.type('text'), a.class('ss-cue-time'), a.placeholder('mm:ss'));
+        const typeSel = h.select(a.class('ss-cue-select'));
+        for (const [val, text] of CUE_TYPES) typeSel.append(h.option(a.value(val), t(text)));
+
+        const addCue = (usePlayhead) => {
+            let tSec = null;
+            if (usePlayhead && window.player && window.player.currentSong?.id === song.id && window.player.audio) {
+                tSec = Number(window.player.audio.currentTime) || 0;
+            } else {
+                tSec = parseTime(timeInput.value);
+            }
+            if (tSec == null) {
+                const app = useContext().get('app');
+                app?.showToast?.(usePlayhead ? 'Play this song to stamp at playhead, or type mm:ss' : 'Enter a valid time (mm:ss)', 'info');
+                return;
+            }
+            const cue = { t: Number(tSec.toFixed(3)), type: typeSel.value };
+            if (cue.type === 'stop') cue.dur = 0.35;
+            if (cue.type === 'riser') cue.dur = 4.0;
+            draft.extra_cues.push(cue);
+            draft.extra_cues.sort((a1, b1) => a1.t - b1.t);
+            timeInput.value = '';
+            renderCueChips();
+            renderTimelineAndSection();
+        };
+
+        const saveBtn = h.button(a.type('button'), a.class('btn', 'btn-primary', 'ss-cue-save'),
+            on.click(async () => {
+                const payload = this._buildOverridesPayload(draft);
+                const res = await useLightshowService().saveOverrides(song.id, payload);
+                const app = useContext().get('app');
+                if (res.error) {
+                    Logger.error(res.error);
+                    app?.showToast?.('Could not save cue overrides', 'error');
+                    return;
+                }
+                app?.showToast?.('Light show overrides saved', 'success');
+                this._reloadPlayerShow(song.id);
+                this._renderLightshow();
+            }),
+            t('Save Overrides'),
+        );
+
+        const hasSaved = savedOverrides && Object.keys(savedOverrides).length > 0;
+        const resetBtn = h.button(a.type('button'), a.class('btn', 'ss-cue-reset'),
+            on.click(async () => {
+                const res = await useLightshowService().resetOverrides(song.id);
+                const app = useContext().get('app');
+                if (res.error) {
+                    app?.showToast?.('Could not reset overrides', 'error');
+                    return;
+                }
+                app?.showToast?.('Light show overrides reset', 'success');
+                this._reloadPlayerShow(song.id);
+                this._renderLightshow();
+            }),
+            t('Reset'),
+        );
+        if (!hasSaved) resetBtn.classList.add('hidden');
+
+        wrap.append(
+            timelineSlot,
+            secDetailSlot,
+            h.div(a.class('ss-cue-grid'),
+                h.label(a.class('ss-cue-field'), h.span(a.class('ss-cue-label'), t('Style Override')), genreSel),
+                h.label(a.class('ss-cue-field'), h.span(a.class('ss-cue-label'), t('Palette Source')), palSel),
+                h.div(a.class('ss-cue-field'),
+                    h.div(a.class('ss-cue-label-row'), h.span(a.class('ss-cue-label'), t('Beat Timing Nudge')), offLabel),
+                    offRange,
+                ),
+                h.div(a.class('ss-cue-field'),
+                    h.span(a.class('ss-cue-label'), t('Downbeat Shift (beats)')),
+                    shiftWrap,
+                ),
+            ),
+            h.div(a.class('ss-cue-add-block'),
+                h.span(a.class('ss-cue-label'), t('Cue Points')),
+                cuesChipSlot,
+                h.div(a.class('ss-cue-add-row'),
+                    typeSel,
+                    timeInput,
+                    h.button(a.type('button'), a.class('btn', 'ss-cue-btn'), on.click(() => addCue(false)), t('Add')),
+                    h.button(a.type('button'), a.class('btn', 'ss-cue-btn'), on.click(() => addCue(true)), t('Stamp Now')),
+                ),
+            ),
+            h.div(a.class('ss-cue-actions'), saveBtn, resetBtn),
+        );
+
+        renderTimelineAndSection();
+        renderCueChips();
+        return wrap;
     }
 
     /**
@@ -162,17 +519,21 @@ export class SongSettingsModal extends Component {
         Array.from(container.children).forEach(el => el.remove());
 
         const show = !data.error && data.value ? data.value.show : null;
+        const overrides = !data.error && data.value ? data.value.overrides : null;
         const job = !data.error && data.value ? data.value.job : null;
         const current = !!(show && show.current);
         const busy = !!job && (job.status === 'queued' || job.status === 'running');
 
         if(current) {
             const genre = (show.profile && show.profile.genre) || 'pop';
-            container.append(this._renderTimeline(show));
             container.append(h.div(a.class('ss-stats'),
                 h.div(a.class('ss-stat'),
                     h.div(a.class('ss-stat-value'), String(Math.round(show.tempo || 0))),
                     h.div(a.class('ss-stat-label'), 'BPM'),
+                ),
+                h.div(a.class('ss-stat'),
+                    h.div(a.class('ss-stat-value'), `${show.meter || 4}/4`),
+                    h.div(a.class('ss-stat-label'), t('Meter')),
                 ),
                 h.div(a.class('ss-stat'),
                     h.div(a.class('ss-stat-value'), String(show.sections.length)),
@@ -185,6 +546,7 @@ export class SongSettingsModal extends Component {
                 ),
                 this._renderSectionChips(show.sections),
             ));
+            container.append(this._renderCueEditor(song, show, overrides));
         } else if(busy) {
             container.append(h.div(a.class('ss-empty'),
                 I.Spinner(),

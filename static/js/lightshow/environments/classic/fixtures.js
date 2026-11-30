@@ -2,9 +2,10 @@
  * Canvas renderer for the virtual rig: lasers, moving-head beams, washes,
  * LED pixel bars, halo, haze, sparks, shockwave rings, blinders and flashes.
  *
- * The canvas is transparent: trails fade with destination-out and lights
- * are added with 'lighter', so the (dimmed) album-art backdrop glows through
- * the darkness between beams.
+ * The canvas is transparent: trails fade with destination-out and beams/lasers/
+ * washes are added with 'lighter' so the album-art backdrop glows vividly
+ * through the stage, while the centre halo uses gentle 'screen' blending so it
+ * adds atmospheric depth without ever blowing out into a blinding white orb.
  */
 import { TAU, clamp, lerp, rgba, toWhite, mixRgb } from '../../palette.js';
 import { N_PIX } from './scenes.js';
@@ -57,6 +58,8 @@ export class Renderer {
         this._tips = new Map();   // follow-spot springs by id
         this._vignette = null;
         this._vigKey = '';
+        this.frameGain = 1;       // keeps moving-beam glow identical at 60/120/144/240 Hz
+        this.trailAlpha = 0.37;   // per-frame trail decay so stationary washes/halo never over-stack
     }
 
     resize(cssW, cssH, scale) {
@@ -85,11 +88,18 @@ export class Renderer {
     X(x) { return x * this.W; }
     Y(y) { return y * this.floorY; }
 
-    /** Fade the previous frame (trail persistence 0..1). */
-    begin(trail) {
+    /** Fade the previous frame (trail persistence 0..1), normalised to 60 fps. */
+    begin(trail, dt = 1 / 60) {
         const ctx = this.ctx;
+        const base = lerp(0.62, 0.12, clamp(trail, 0, 1));
+        const alpha = 1 - Math.pow(1 - base, clamp(dt, 0.001, 0.1) * 60);
+        // Scale per-frame fill by alpha/base so high-Hz displays (120/144/240 Hz)
+        // reach the same equilibrium brightness as 60 Hz, and expose `trailAlpha`
+        // for stationary washes/halo so long trails never pile up into glare.
+        this.frameGain = clamp(alpha / base, 0.25, 1);
+        this.trailAlpha = alpha;
         ctx.globalCompositeOperation = 'destination-out';
-        ctx.fillStyle = `rgba(0,0,0,${lerp(0.62, 0.12, clamp(trail, 0, 1)).toFixed(3)})`;
+        ctx.fillStyle = `rgba(0,0,0,${alpha.toFixed(3)})`;
         ctx.fillRect(0, 0, this.W, this.H);
         ctx.globalCompositeOperation = 'lighter';
     }
@@ -108,7 +118,7 @@ export class Renderer {
     // ---------------------------------------------------------------- beams
 
     beam(b, k) {
-        const a = b.alpha * k;
+        const a = b.alpha * k * lerp(1, this.frameGain, 0.85);
         if (a < 0.01) return;
         const ctx = this.ctx;
         const X = this.X(b.x), Y = this.Y(b.y), L = this.L;
@@ -128,12 +138,12 @@ export class Renderer {
         };
         if (this.lowPower) {
             // One cone between the wide body and the hot core.
-            cone(b.width * 0.7, a * 0.7, 0.75);
+            cone(b.width * 0.7, a * 0.68, 0.75);
         } else {
-            cone(b.width, a * 0.55, 0.8);
-            cone(b.width * 0.3, a * 0.7, 0.6);
+            cone(b.width, a * 0.54, 0.8);
+            cone(b.width * 0.3, a * 0.66, 0.6);
         }
-        this._glow(X, Y, 26 * this.s, b.color, Math.min(1, a * 1.6));
+        this._glow(X, Y, 26 * this.s, b.color, Math.min(1, a * 1.5));
     }
 
     /**
@@ -305,7 +315,7 @@ export class Renderer {
     // --------------------------------------------------------------- lasers
 
     fan(f, k) {
-        const a = f.alpha * k;
+        const a = f.alpha * k * lerp(1, this.frameGain, 0.72);
         if (a < 0.01 || f.count < 1) return;
         // Low power: half the lines over the same spread (a fan of 9 becomes 5).
         const count = this.lowPower ? Math.ceil(f.count / 2) : f.count;
@@ -333,52 +343,57 @@ export class Renderer {
         ctx.lineWidth = 1.4 * thick * s;
         ctx.strokeStyle = rgba(toWhite(f.color, 0.45), a);
         ctx.stroke();
-        if (!r0) this._glow(X, Y, 14 * s, f.color, Math.min(1, a * 1.8));
+        if (!r0) this._glow(X, Y, 14 * s, f.color, Math.min(1, a * 1.6));
     }
 
     // --------------------------------------------------------------- washes
 
     wash(w, dim) {
         const ctx = this.ctx, W = this.W, H = this.floorY;
+        const d = dim * this.frameGain;
         const side = (x0, x1, col, a) => {
-            if (a * dim < 0.01) return;
+            if (a * d < 0.01) return;
             const g = ctx.createLinearGradient(x0, 0, x1, 0);
-            g.addColorStop(0, rgba(col, a * dim * 0.55));
+            g.addColorStop(0, rgba(col, a * d * 0.55));
             g.addColorStop(1, rgba(col, 0));
             ctx.fillStyle = g;
             ctx.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), this.H);
         };
         side(0, W * 0.35, w.colL, w.l);
         side(W, W * 0.65, w.colR, w.r);
-        if (w.top * dim > 0.01) {
+        if (w.top * d > 0.01) {
             const g = ctx.createLinearGradient(0, 0, 0, H * 0.4);
-            g.addColorStop(0, rgba(w.colTop, w.top * dim * 0.6));
+            g.addColorStop(0, rgba(w.colTop, w.top * d * 0.6));
             g.addColorStop(1, rgba(w.colTop, 0));
             ctx.fillStyle = g;
             ctx.fillRect(0, 0, W, H * 0.4);
         }
-        if (w.floor * dim > 0.01) {
-            const g = ctx.createRadialGradient(W / 2, H, 0, W / 2, H, Math.max(W, H) * 0.6);
-            g.addColorStop(0, rgba(w.colFloor, w.floor * dim * 0.6));
+        if (w.floor * d > 0.01) {
+            const floorR = Math.min(W * 0.56, H * 0.62);
+            const g = ctx.createRadialGradient(W / 2, H, 0, W / 2, H, floorR);
+            g.addColorStop(0, rgba(w.colFloor, w.floor * d * 0.58));
             g.addColorStop(1, rgba(w.colFloor, 0));
             ctx.fillStyle = g;
             // Fill the whole gradient footprint — clipping it drew a hard edge.
-            const top = Math.max(0, H - Math.max(W, H) * 0.6);
+            const top = Math.max(0, H - floorR);
             ctx.fillRect(0, top, W, this.H - top);
         }
     }
 
     halo(h, dim, cx = 0.5, cy = 0.45) {
-        const a = h.alpha * dim;
-        if (a < 0.01) return;
+        const a = clamp(h.alpha, 0, 0.55) * dim * this.trailAlpha;
+        if (a < 0.005) return;
         const ctx = this.ctx;
-        const X = this.X(cx), Y = this.Y(cy), r = h.r * this.minDim * 1.4;
-        const g = ctx.createRadialGradient(X, Y, r * 0.15, X, Y, r);
-        g.addColorStop(0, rgba(h.color, a * 0.5));
-        g.addColorStop(0.5, rgba(h.color, a * 0.18));
+        const X = this.X(cx), Y = this.Y(cy), r = h.r * this.minDim * 0.9;
+        const prev = ctx.globalCompositeOperation;
+        ctx.globalCompositeOperation = 'screen';
+        const g = ctx.createRadialGradient(X, Y, 0, X, Y, r);
+        g.addColorStop(0, rgba(h.color, a * 0.38));
+        g.addColorStop(0.45, rgba(h.color, a * 0.15));
         g.addColorStop(1, rgba(h.color, 0));
         ctx.fillStyle = g;
         ctx.fillRect(X - r, Y - r, r * 2, r * 2);
+        ctx.globalCompositeOperation = prev;
     }
 
     /** LED battens along the floor and the top truss. */
@@ -430,6 +445,7 @@ export class Renderer {
                 const v = (1 - perp / width) * l.a;
                 if (v > lit) { lit = v; col = l.color; }
             }
+            p.tw = (p.tw + dt * (1.2 + (i % 5) * 0.35)) % TAU;
             const tw = 0.5 + 0.5 * Math.sin(p.tw + i);
             const base = 0.04 + hat * 0.25 * tw;
             const alpha = clamp(base + lit * 1.3, 0, 1);

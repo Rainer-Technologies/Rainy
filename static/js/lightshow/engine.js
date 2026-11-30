@@ -33,6 +33,8 @@ import {
 } from './environments/index.js';
 import { EnvironmentStage } from './environments/host.js';
 import { clamp, lerp, hexToHue } from './palette.js';
+import { loadCoverPalette, getCachedCoverPalette } from './coverPalette.js';
+import { HardwareBridgeClient } from './hardwareBridge.js';
 import { cssColorToHex } from '../theme/color.js';
 // The default environment ships with the engine, so the show starts without a round trip.
 import './environments/classic/index.js';
@@ -80,14 +82,18 @@ export class LightShowEngine {
         this.clock = new PlaybackClock();
         this.conductor = new Conductor();
         this.lyrics = new LyricsTimeline();
+        this.hardware = new HardwareBridgeClient();
         this.live = null;
         this.score = null;
         this.scoreSrc = null;
         this.songId = 0;
         this.track = null;           // { id, title, artist, cover } of the song on stage
+        this._coverToken = 0;
         this.status = 'idle';        // idle | loading | synced | analysing | live
         this._loadToken = 0;
         this._pollTimer = null;
+        this._scoreCache = new Map();
+        this._prefetching = 0;
 
         this.env = null;             // environment on stage
         this.envId = '';
@@ -99,7 +105,7 @@ export class LightShowEngine {
         this._retired = null;        // previous environment, fading out
         this._retireTimer = null;
 
-        this._prefs = { disableLasers: false, showBgBlur: false, reduceFlashing: false, intensity: 'auto', offset: 0, lowPower: false, environment: DEFAULT_ENVIRONMENT };
+        this._prefs = { disableLasers: false, showBgBlur: false, reduceFlashing: false, intensity: 'auto', paletteMode: 'key', offset: 0, lowPower: false, environment: DEFAULT_ENVIRONMENT };
         this._prefsAt = -1;
 
         this._quality = 0;
@@ -154,6 +160,7 @@ export class LightShowEngine {
         this.container.classList.add('lightshow-on');
         this._ensureHud();
         this._renderHud(true);
+        this.hardware.refresh();
         // An unanswered low-power offer comes back with the show.
         if (this._lpPending && this._lpPrompt) this._lpPrompt.classList.add('show');
         this._startLoop();
@@ -164,6 +171,7 @@ export class LightShowEngine {
         if (this._raf) cancelAnimationFrame(this._raf);
         this._raf = null;
         this._clearPoll();
+        this.hardware.stop();
         this._dropEnvironment();
         this._clearStyleVars();
         if (this.container) this.container.classList.remove('lightshow-on', 'ls-lowpower');
@@ -195,7 +203,40 @@ export class LightShowEngine {
      */
     setTrack(track) {
         this.track = track || null;
+        const url = this.track && this.track.cover;
+        const tok = ++this._coverToken;
+        if (!url) {
+            this.conductor.coverPalette = null;
+        } else {
+            const cached = getCachedCoverPalette(url);
+            if (cached !== undefined) {
+                this.conductor.coverPalette = cached;
+            } else {
+                this.conductor.coverPalette = null;
+                loadCoverPalette(url).then((pal) => {
+                    if (tok === this._coverToken) this.conductor.coverPalette = pal;
+                });
+            }
+        }
         this._tell('setTrack', this.track);
+    }
+
+    /**
+     * Prefetch and cache a song's score (e.g. when a crossfade starts) so
+     * switching tracks lands directly in 'synced' without a network dip.
+     * @param {number} songId
+     */
+    async prefetchScript(songId) {
+        if (!songId || this._scoreCache.has(songId) || this._prefetching === songId) return;
+        this._prefetching = songId;
+        try {
+            const res = await useLightshowService().get(songId);
+            const body = res && !res.error ? res.value : null;
+            const score = body && body.success ? Score.from(body.lightshow) : null;
+            if (score) this._cacheScore(songId, score);
+        } catch (e) { /* best-effort prefetch */ } finally {
+            if (this._prefetching === songId) this._prefetching = 0;
+        }
     }
 
     /**
@@ -206,7 +247,17 @@ export class LightShowEngine {
      */
     async loadScript(songId, force = false) {
         if (!songId) return;
+        if (force) this._scoreCache.delete(songId);
         if (!force && this.songId === songId && (this.score || this.status === 'loading' || this._pollTimer)) return;
+        if (!force && this._scoreCache.has(songId)) {
+            this.songId = songId;
+            this._clearPoll();
+            this._loadToken++;
+            const cached = this._scoreCache.get(songId);
+            this._setScore(cached);
+            this._setStatus('synced', true);
+            return;
+        }
         if (this.songId !== songId) this._setScore(null);
         this.songId = songId;
         this._clearPoll();
@@ -218,6 +269,7 @@ export class LightShowEngine {
             const body = res && !res.error ? res.value : null;
             const score = body && body.success ? Score.from(body.lightshow) : null;
             if (score) {
+                this._cacheScore(songId, score);
                 this._setScore(score);
                 this._setStatus('synced', true);
                 Logger.log(`LightShow: score loaded (${Math.round(score.tempo)} BPM, ${score.sections.length} sections, ${score.profile.genre}).`);
@@ -233,17 +285,29 @@ export class LightShowEngine {
         }
     }
 
-    /** Drop the loaded score (e.g. after the user removed it server-side). */
+    /** Drop the loaded score (e.g. after removal or switching to a preview track). */
     clearScript(songId = 0) {
+        if (songId) this._scoreCache.delete(songId);
         if (songId && this.songId !== songId) return;
+        if (this.songId) this._scoreCache.delete(this.songId);
         this._clearPoll();
         this._loadToken++;
         this._setScore(null);
         this.songId = 0;
+        if (this.lyrics) this.lyrics.clear();
         this._setStatus('live');
     }
 
     // ------------------------------------------------------------ internals
+
+    _cacheScore(songId, score) {
+        if (!songId || !score) return;
+        this._scoreCache.delete(songId);
+        this._scoreCache.set(songId, score);
+        if (this._scoreCache.size > 4) {
+            this._scoreCache.delete(this._scoreCache.keys().next().value);
+        }
+    }
 
     _setScore(score) {
         if (score === this.score) return;
@@ -297,6 +361,7 @@ export class LightShowEngine {
             showBgBlur: !!p.show_bg_blur,
             reduceFlashing: !!p.lightshow_reduce_flashing,
             intensity: ['auto', 'chill', 'balanced', 'hype'].includes(p.lightshow_intensity) ? p.lightshow_intensity : 'auto',
+            paletteMode: ['key', 'cover', 'hybrid'].includes(p.lightshow_palette_mode) ? p.lightshow_palette_mode : 'key',
             offset: clamp(Number(p.lightshow_offset_ms) || 0, -500, 500) / 1000,
             stageLyrics: p.lightshow_lyrics !== false,
             lowPower: readLowPower(),
@@ -374,6 +439,19 @@ export class LightShowEngine {
                 internal: def.builtin ? { container: this.container, canvas: this.canvas, backdrop: this.backdrop } : null,
             });
             await stage.loadStyles();
+            if (token !== this._envToken) {
+                giveUp();
+                return;
+            }
+            // Release a previous GPU context before mounting another GPU environment
+            // so two full HDR WebGL/WebGPU pipelines do not coexist in VRAM.
+            if (this.env && this._stage && usesGpu(this._stage.def) && usesGpu(def)) {
+                const prev = { env: this.env, stage: this._stage };
+                this.env = null;
+                this.envId = '';
+                this._stage = null;
+                this._unmount(prev);
+            }
             env = new Env();
             await withTimeout(Promise.resolve(env.mount(stage.ctx)), ENV_LOAD_MS, 'mounting');
             if (token !== this._envToken) {
@@ -547,13 +625,13 @@ export class LightShowEngine {
         F.running = running;
 
         // ---- Direction ----
+        this.conductor.songId = this.songId;
         const S = this.conductor.update(F, prefs, t, now, dt);
 
         // ---- Lyrics on stage ----
         const lyrics = this.lyrics;
         const wantLyrics = prefs.stageLyrics && this.stageLyrics;
         if (wantLyrics && this.songId && lyrics.songId !== this.songId) lyrics.load(this.songId);
-        S.songId = this.songId;
         S.lyrics = lyrics;
         S.lyricsOn = !!(wantLyrics && lyrics.ready && lyrics.songId === this.songId);
 
@@ -562,6 +640,7 @@ export class LightShowEngine {
         // ---- Environment ----
         try {
             env.update(S);
+            this.hardware.tick(S, this.audioEl, prefs);
             this.conductor.settle(dt);
             env.render(S);
             this._envErrors = 0;
@@ -795,6 +874,10 @@ function withTimeout(promise, ms, what) {
         timer = setTimeout(() => reject(new Error(`timed out ${what}`)), ms);
     });
     return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+function usesGpu(def) {
+    return !!(def && Array.isArray(def.requires) && def.requires.some((r) => r === 'webgl' || r === 'webgl2' || r === 'webgpu'));
 }
 
 function readLowPower() {

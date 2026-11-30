@@ -85,6 +85,11 @@ def _enrich_one_song(song, music_path, on_progress, force=False):
 
     # 4. Mark the song as enriched so future "analyse unanalysed" jobs skip it.
     SongMetadataModel.mark_enriched(song_id)
+
+    # 5. If the light show score was analysed before tags arrived, refresh its
+    #    genre profile now (in place, or re-queue if drop eligibility changed).
+    from utils import lightshow_worker
+    lightshow_worker.refresh_profile_from_tags(song_id)
     return summary
 
 

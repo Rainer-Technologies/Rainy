@@ -14,9 +14,12 @@
 export const API_VERSION = 1;
 
 // Maths and colour. Colours are [r, g, b] in 0..255.
-export { TAU, clamp, lerp, smooth, hsl, mixHue, rgba, mixRgb, toWhite, paletteFor } from './palette.js';
-// Motion locked to the beat.
-export { stepEase, altBeat, hash } from './motion.js';
+export {
+    TAU, clamp, lerp, smooth, hsl, oklch, rgbToOklab, oklabToRgb, mixOklab,
+    wheelToOklchHue, mixHue, rgba, mixRgb, toWhite, paletteFor,
+} from './palette.js';
+// Motion locked to the beat, plus deterministic per-song visual DNA.
+export { stepEase, altBeat, hash, songDna } from './motion.js';
 // Looking things up in a score's sorted time arrays.
 export { floorIndex } from './score.js';
 // What is sung when: the timings every environment shares, and how a line hands over to the next.

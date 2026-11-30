@@ -19,13 +19,18 @@ def no_workers(monkeypatch):
 
 @pytest.fixture
 def store(monkeypatch):
-    state = {'scores': {}, 'jobs': {}, 'enqueued': []}
+    state = {'scores': {}, 'overrides': {}, 'jobs': {}, 'enqueued': [], 'hw': {}, 'next_hw': 1}
 
     monkeypatch.setattr(music.SongModel, 'get_song_by_id',
                         staticmethod(lambda sid: {'id': sid} if sid < 900 else None))
     monkeypatch.setattr(LibraryAccessModel, 'has_access',
                         staticmethod(lambda uid, sid: sid < 900))
     monkeypatch.setattr(LightshowJobModel, 'get_score', staticmethod(lambda sid: state['scores'].get(sid)))
+    monkeypatch.setattr(LightshowJobModel, 'get_overrides', staticmethod(lambda sid: state['overrides'].get(sid)))
+    monkeypatch.setattr(LightshowJobModel, 'save_overrides', staticmethod(
+        lambda sid, ov: state['overrides'].__setitem__(sid, ov) if ov else state['overrides'].pop(sid, None)))
+    monkeypatch.setattr(LightshowJobModel, 'delete_overrides', staticmethod(
+        lambda sid: state['overrides'].pop(sid, None)))
     monkeypatch.setattr(LightshowJobModel, 'song_job_state', staticmethod(lambda sid: state['jobs'].get(sid)))
 
     def enqueue(sid, force=False):
@@ -100,3 +105,255 @@ def test_status_summarises_without_envelopes(client, store):
 def test_routes_require_auth(anon_client, store):
     assert anon_client.get('/api/music/song/5/lightshow').status_code == 401
     assert anon_client.post('/api/music/lightshow/backfill').status_code == 401
+
+
+def test_refresh_profile_from_tags_patches_in_place(monkeypatch):
+    saved = []
+    enqueued = []
+    score = {'v': ANALYZER_VERSION, 'profile': {'genre': 'pop', 'intensity': 0.7, 'source': 'signal'}}
+
+    monkeypatch.setattr(LightshowJobModel, 'get_score', staticmethod(lambda sid: (ANALYZER_VERSION, score)))
+    monkeypatch.setattr(LightshowJobModel, 'save_score', staticmethod(lambda sid, data: saved.append((sid, data))))
+    monkeypatch.setattr(lightshow_worker, 'enqueue_song', lambda sid, force=False: enqueued.append((sid, force)))
+    monkeypatch.setattr(lightshow_worker.Database, 'execute_query',
+                        staticmethod(lambda *a, **kw: {'id': 11, 'genre': 'Techno'}))
+    monkeypatch.setattr(lightshow_worker, '_song_tags', lambda song: [('techno', 100)])
+
+    res = lightshow_worker.refresh_profile_from_tags(11)
+    assert res == 'patched'
+    assert len(saved) == 1
+    assert saved[0][1]['profile']['genre'] == 'edm'
+    assert saved[0][1]['profile']['source'] == 'tags'
+    assert enqueued == []
+
+
+def test_refresh_profile_from_tags_requeues_when_drop_eligibility_changes(monkeypatch):
+    saved = []
+    enqueued = []
+    score = {'v': ANALYZER_VERSION, 'profile': {'genre': 'pop', 'intensity': 0.5, 'source': 'signal'}}
+
+    monkeypatch.setattr(LightshowJobModel, 'get_score', staticmethod(lambda sid: (ANALYZER_VERSION, score)))
+    monkeypatch.setattr(LightshowJobModel, 'save_score', staticmethod(lambda sid, data: saved.append((sid, data))))
+    monkeypatch.setattr(lightshow_worker, 'enqueue_song', lambda sid, force=False: enqueued.append((sid, force)))
+    monkeypatch.setattr(lightshow_worker.Database, 'execute_query',
+                        staticmethod(lambda *a, **kw: {'id': 12, 'genre': 'Ambient'}))
+    monkeypatch.setattr(lightshow_worker, '_song_tags', lambda song: [('ambient', 100)])
+
+    res = lightshow_worker.refresh_profile_from_tags(12)
+    assert res == 'requeued'
+    assert saved == []
+    assert enqueued == [(12, True)]
+
+
+def test_wrapped_find_hook_start_reads_lightshow_data_and_t0(monkeypatch):
+    import json as _json
+    from utils import wrapped_compiler
+
+    captured = {}
+
+    def fake_query(sql, params=None, fetch_one=False):
+        captured['sql'] = sql
+        return {
+            'data': _json.dumps({
+                'sections': [
+                    {'t0': 0.0, 't1': 16.0, 'label': 'intro', 'energy': 0.3},
+                    {'t0': 42.5, 't1': 72.0, 'label': 'drop', 'energy': 0.95},
+                    {'t0': 80.0, 't1': 110.0, 'label': 'verse', 'energy': 0.5},
+                ],
+            }),
+        }
+
+    monkeypatch.setattr(wrapped_compiler.Database, 'execute_query', staticmethod(fake_query))
+    assert wrapped_compiler._find_hook_start(5, 180) == 42.5
+    assert 'SELECT data FROM song_lightshows' in captured['sql']
+
+
+# ------------------------------------------------------ Phase 3 (Overrides & Hardware Bridge)
+
+def test_cue_overrides_put_apply_and_reset(client, store):
+    raw_score = {
+        'v': ANALYZER_VERSION,
+        'duration': 60.0,
+        'fps': 50,
+        'tempo': 120.0,
+        'meter': 4,
+        'beats': [0.5 * i for i in range(16)],
+        'downbeats': [0.0, 2.0, 4.0, 6.0],
+        'onsets': {'k': [[0.5, 0.9]], 's': [], 'h': []},
+        'env': {'rms': 'AAAA'},
+        'sections': [
+            {'t0': 0.0, 't1': 20.0, 'label': 'verse', 'energy': 0.5, 'key': 'C', 'mode': 'major'},
+            {'t0': 20.0, 't1': 60.0, 'label': 'chorus', 'energy': 0.85, 'key': 'C', 'mode': 'major'},
+        ],
+        'events': [{'t': 20.0, 'type': 'drop'}, {'t': 40.0, 'type': 'impact'}],
+        'profile': {'genre': 'pop', 'intensity': 0.6},
+    }
+    store['scores'][5] = (ANALYZER_VERSION, raw_score)
+
+    put = client.put('/api/music/song/5/lightshow/overrides', json={
+        'overrides': {
+            'offset_ms': 100,
+            'downbeat_shift': 1,
+            'genre': 'edm',
+            'palette_mode': 'cover',
+            'section_overrides': {'1': {'label': 'drop', 'pin_hue': 280}},
+            'muted_events': [40.0],
+            'extra_cues': [{'t': 30.5, 'type': 'drop'}],
+        },
+    })
+    assert put.status_code == 200
+    assert put.get_json()['overrides']['genre'] == 'edm'
+
+    got = client.get('/api/music/song/5/lightshow').get_json()['lightshow']
+    # Raw stored score must remain untouched (non-destructive)
+    assert store['scores'][5][1]['profile']['genre'] == 'pop'
+    assert store['scores'][5][1]['sections'][1]['label'] == 'chorus'
+    # Returned score reflects all overrides cleanly
+    assert got['profile']['genre'] == 'edm'
+    assert got['paletteMode'] == 'cover'
+    assert got['sections'][1]['label'] == 'drop'
+    assert got['sections'][1]['pinHue'] == 280.0
+    assert abs(got['beats'][0] - 0.1) < 1e-6
+    assert abs(got['downbeats'][0] - 0.6) < 1e-6  # shifted +0.1s then +1 beat (+0.5s)
+    ev_times = [(e['type'], e['t']) for e in got['events']]
+    assert ('drop', 20.1) in ev_times
+    assert ('drop', 30.5) in ev_times
+    assert all(e['type'] != 'impact' for e in got['events']), 'muted auto event removed'
+
+    # Reset restores original score
+    res = client.delete('/api/music/song/5/lightshow/overrides')
+    assert res.status_code == 200
+    got_after = client.get('/api/music/song/5/lightshow').get_json()['lightshow']
+    assert got_after['profile']['genre'] == 'pop'
+    assert got_after['sections'][1]['label'] == 'chorus'
+
+
+def test_hardware_lan_host_validation_blocks_public_ips():
+    from models.lightshow_hardware import validate_lan_host
+
+    for ok in ('192.168.1.42', '10.0.0.15', '172.16.5.9', '127.0.0.1', '239.255.0.1', 'wled-desk.local'):
+        assert validate_lan_host(ok)
+    for bad in ('8.8.8.8', '1.1.1.1', 'example.com', 'evil.org', '', 'http://192.168.1.2'):
+        with pytest.raises(ValueError):
+            validate_lan_host(bad)
+
+
+def test_hardware_protocol_encoders_and_predictive_lookahead():
+    import base64
+    import json as _json
+    import struct
+    from utils.lightshow_hardware import (
+        ScoreSampler, build_artnet_packet, build_ddp_packets,
+        build_sacn_packet, build_udp_json_packet, render_dmx_frame, render_led_strip,
+    )
+
+    # 1. WLED DDP v1 multi-packet framing (600 LEDs -> 480 + 120)
+    rgb = bytes([255, 128, 0] * 600)
+    pkts = build_ddp_packets(rgb, seq=3)
+    assert len(pkts) == 2
+    flags0, seq0, dtype0, dest0, off0, len0 = struct.unpack('!BBBBIH', pkts[0][:10])
+    flags1, seq1, _, _, off1, len1 = struct.unpack('!BBBBIH', pkts[1][:10])
+    assert flags0 == 0x40 and flags1 == 0x41  # PUSH only on last packet
+    assert seq0 == 3 and seq1 == 3 and dtype0 == 0x01 and dest0 == 0x01
+    assert off0 == 0 and len0 == 480 * 3
+    assert off1 == 480 * 3 and len1 == 120 * 3
+
+    # 2. Art-Net 4 OpOutput packet structure
+    art = build_artnet_packet(bytes([255, 100, 50]), universe=2, sequence=7)
+    assert art[:8] == b'Art-Net\x00'
+    (op,) = struct.unpack('<H', art[8:10])
+    ver, seq, phys = struct.unpack('>HBB', art[10:14])
+    (uni,) = struct.unpack('<H', art[14:16])
+    (length,) = struct.unpack('>H', art[16:18])
+    assert op == 0x5000 and ver == 14 and seq == 7 and phys == 0 and uni == 2 and length == 4  # padded even
+
+    # 3. ANSI E1.31 sACN header & DMP payload
+    sacn = build_sacn_packet(bytes([10, 20, 30]), universe=3, sequence=9)
+    assert sacn[:4] == b'\x00\x10\x00\x00'
+    assert sacn[4:16] == b'ASC-E1.17\x00\x00\x00'
+    assert struct.unpack('!H', sacn[113:115])[0] == 3  # universe 3
+    assert sacn[125:129] == b'\x00\x0a\x14\x1e'  # start code 0 + 3 channels
+
+    # 4. Predictive lookahead catches an upcoming drop 50ms before playback reaches it
+    b64 = base64.b64encode(bytes([200] * 100)).decode()
+    sampler = ScoreSampler({
+        'duration': 20.0, 'fps': 5, 'tempo': 120.0, 'meter': 4,
+        'beats': [0.5 * i for i in range(40)],
+        'downbeats': [2.0 * i for i in range(10)],
+        'onsets': {'k': [[10.0, 1.0]], 's': [], 'h': []},
+        'env': {'rms': b64, 'sub': b64, 'pan': base64.b64encode(bytes([255] * 100)).decode()},
+        'sections': [
+            {'t0': 0.0, 't1': 10.0, 'label': 'build', 'energy': 0.6, 'key': 'C', 'mode': 'minor'},
+            {'t0': 10.0, 't1': 20.0, 'label': 'drop', 'energy': 1.0, 'key': 'C', 'mode': 'minor'},
+        ],
+        'events': [{'t': 10.0, 'type': 'drop'}],
+        'profile': {'genre': 'edm', 'intensity': 0.9},
+    })
+    before = sampler.sample(9.96)
+    ahead = sampler.sample(9.96 + 0.05)  # +50 ms Wi-Fi lookahead hits t=10.01 (in drop!)
+    assert before['section'] == 'build' and before['flash'] < 0.1
+    assert ahead['section'] == 'drop' and ahead['flash'] > 0.8
+
+    # 5. Strip & DMX 4-zone stereo pan renderers + UDP JSON telemetry
+    strip = render_led_strip(ahead, 24, zone='all', brightness=1.0)
+    assert len(strip) == 24 * 3 and any(b > 0 for b in strip)
+    dmx = render_dmx_frame(ahead, {'dmx_start': 1, 'dmx_mode': 'wash_4zone', 'zone': 'all', 'brightness': 1.0})
+    assert len(dmx) == 12
+    assert sum(dmx[9:12]) >= sum(dmx[0:3]), 'hard-right pan weights right wash >= left wash'
+    telemetry = _json.loads(build_udp_json_packet(ahead, {'zone': 'all'}).decode('utf-8'))
+    assert telemetry['section'] == 'drop' and len(telemetry['a']) == 3
+
+
+def test_hardware_routes_crud_and_sysadmin_guard(client, monkeypatch):
+    from models.lightshow_hardware import LightshowHardwareModel, sanitize_target
+    from utils.lightshow_hardware import get_bridge
+
+    rows = {}
+    nxt = [1]
+
+    def _create(d):
+        c = sanitize_target(d)
+        tid = nxt[0]
+        nxt[0] += 1
+        row = {'id': tid, **c, 'enabled': bool(c['enabled'])}
+        rows[tid] = row
+        return row
+
+    monkeypatch.setattr(LightshowHardwareModel, 'list_targets', staticmethod(lambda: list(rows.values())))
+    monkeypatch.setattr(LightshowHardwareModel, 'list_enabled_targets', staticmethod(
+        lambda: [r for r in rows.values() if r['enabled']]))
+    monkeypatch.setattr(LightshowHardwareModel, 'get_target', staticmethod(lambda tid: rows.get(tid)))
+    monkeypatch.setattr(LightshowHardwareModel, 'create_target', staticmethod(_create))
+    monkeypatch.setattr(LightshowHardwareModel, 'delete_target', staticmethod(lambda tid: rows.pop(tid, None)))
+    monkeypatch.setattr(get_bridge(), 'send_test_pulse', lambda target: None)
+
+    from routes import auth as auth_mod
+
+    # Non-sysadmin cannot register hardware outputs
+    monkeypatch.setattr(auth_mod, 'is_sysadmin', lambda: False)
+    monkeypatch.setattr(music, 'is_sysadmin', lambda: False)
+    r_deny = client.post('/api/music/lightshow/hardware/targets', json={
+        'name': 'Desk', 'protocol': 'wled_ddp', 'host': '192.168.1.50', 'port': 4048,
+    })
+    assert r_deny.status_code == 403
+
+    # Sysadmin creates, lists, tests, and deletes target cleanly
+    monkeypatch.setattr(auth_mod, 'is_sysadmin', lambda: True)
+    monkeypatch.setattr(music, 'is_sysadmin', lambda: True)
+    r_bad = client.post('/api/music/lightshow/hardware/targets', json={
+        'name': 'Bad', 'protocol': 'wled_ddp', 'host': '8.8.8.8', 'port': 4048,
+    })
+    assert r_bad.status_code == 400
+
+    r_ok = client.post('/api/music/lightshow/hardware/targets', json={
+        'name': 'Desk WLED', 'protocol': 'wled_ddp', 'host': '192.168.1.50', 'port': 4048, 'led_count': 90, 'latency_ms': 45,
+    })
+    assert r_ok.status_code == 201
+    tid = r_ok.get_json()['target']['id']
+
+    r_list = client.get('/api/music/lightshow/hardware/targets').get_json()
+    assert r_list['enabled_count'] == 1 and len(r_list['targets']) == 1
+
+    assert client.post(f'/api/music/lightshow/hardware/targets/{tid}/test').status_code == 200
+    assert client.delete(f'/api/music/lightshow/hardware/targets/{tid}').status_code == 200
+    assert client.get('/api/music/lightshow/hardware/targets').get_json()['enabled_count'] == 0

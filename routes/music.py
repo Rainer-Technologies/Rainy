@@ -2145,10 +2145,13 @@ def get_lightshow(song_id):
         from models.lightshow_job import LightshowJobModel
         from utils import lightshow_worker
         from utils.lightshow_analyzer import ANALYZER_VERSION
+        from utils.lightshow_overrides import apply_overrides
 
         stored = LightshowJobModel.get_score(song_id)
         if stored and stored[0] >= ANALYZER_VERSION:
-            return jsonify({'success': True, 'lightshow': stored[1]})
+            overrides = LightshowJobModel.get_overrides(song_id)
+            score_data = apply_overrides(stored[1], overrides) if overrides else stored[1]
+            return jsonify({'success': True, 'lightshow': score_data})
         if not SongModel.get_song_by_id(song_id):
             return jsonify({'error': 'Song not found'}), 404
 
@@ -2175,23 +2178,31 @@ def get_lightshow_status(song_id):
     try:
         from models.lightshow_job import LightshowJobModel
         from utils.lightshow_analyzer import ANALYZER_VERSION
+        from utils.lightshow_overrides import apply_overrides
 
         stored = LightshowJobModel.get_score(song_id)
+        overrides = LightshowJobModel.get_overrides(song_id) or {}
         summary = None
         if stored:
-            version, data = stored
+            version, raw_data = stored
+            data = apply_overrides(raw_data, overrides) if (version >= ANALYZER_VERSION and overrides) else raw_data
             summary = {
                 'version': version,
                 'current': version >= ANALYZER_VERSION,
                 'duration': data.get('duration'),
                 'tempo': data.get('tempo') or data.get('bpm'),
+                'meter': data.get('meter') or 4,
                 'profile': data.get('profile'),
+                'paletteMode': data.get('paletteMode'),
+                'pinHue': data.get('pinHue'),
                 'sections': data.get('sections') if version >= ANALYZER_VERSION else [],
                 'events': data.get('events') if version >= ANALYZER_VERSION else [],
+                'base_events': raw_data.get('events') if version >= ANALYZER_VERSION else [],
             }
         return jsonify({
             'success': True,
             'show': summary,
+            'overrides': overrides,
             'job': _serialize_lightshow_job(LightshowJobModel.song_job_state(song_id)),
         })
     except Exception:
@@ -2225,6 +2236,44 @@ def delete_lightshow(song_id):
         from models.lightshow_job import LightshowJobModel
         LightshowJobModel.delete_score(song_id)
         return jsonify({'success': True})
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/song/<int:song_id>/lightshow/overrides', methods=['PUT'])
+@require_auth
+@require_song_access
+def save_lightshow_overrides(song_id):
+    """Save non-destructive per-song cue points, timing nudge, or palette pins."""
+    try:
+        from models.lightshow_job import LightshowJobModel
+        from utils.lightshow_overrides import sanitize_overrides
+
+        if not SongModel.get_song_by_id(song_id):
+            return jsonify({'error': 'Song not found'}), 404
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Overrides must be a JSON object'}), 400
+        cleaned = sanitize_overrides(body.get('overrides') if isinstance(body.get('overrides'), dict) else body)
+        LightshowJobModel.save_overrides(song_id, cleaned)
+        from utils.lightshow_hardware import get_bridge
+        get_bridge().invalidate_song(song_id)
+        return jsonify({'success': True, 'overrides': cleaned})
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/song/<int:song_id>/lightshow/overrides', methods=['DELETE'])
+@require_auth
+@require_song_access
+def delete_lightshow_overrides(song_id):
+    """Reset all per-song light show overrides back to the raw analysis."""
+    try:
+        from models.lightshow_job import LightshowJobModel
+        from utils.lightshow_hardware import get_bridge
+        LightshowJobModel.delete_overrides(song_id)
+        get_bridge().invalidate_song(song_id)
+        return jsonify({'success': True, 'overrides': {}})
     except Exception:
         return server_error()
 
@@ -2299,6 +2348,113 @@ def lightshow_jobs():
             'queue': [_serialize_lightshow_job(j) for j in _visible_jobs(LightshowJobModel.active_jobs(), scope)],
             'history': [_serialize_lightshow_job(j) for j in _visible_jobs(LightshowJobModel.list_recent(), scope)],
         })
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/targets', methods=['GET'])
+@require_auth
+def list_lightshow_hardware_targets():
+    """List LAN lighting hardware outputs (full list for sysadmins, enabled count for clients)."""
+    try:
+        from models.lightshow_hardware import LightshowHardwareModel
+        targets = LightshowHardwareModel.list_targets()
+        enabled_count = sum(1 for t in targets if t['enabled'])
+        return jsonify({
+            'success': True,
+            'enabled_count': enabled_count,
+            'targets': targets if is_sysadmin() else [],
+        })
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/targets', methods=['POST'])
+@require_auth
+@require_sysadmin
+def create_lightshow_hardware_target():
+    """Register a new LAN WLED DDP / Art-Net DMX / sACN / UDP JSON output."""
+    try:
+        from models.lightshow_hardware import LightshowHardwareModel
+        from utils.lightshow_hardware import get_bridge
+
+        body = request.get_json(silent=True) or {}
+        target = LightshowHardwareModel.create_target(body)
+        get_bridge().invalidate_targets()
+        return jsonify({'success': True, 'target': target}), 201
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/targets/<int:target_id>', methods=['PUT'])
+@require_auth
+@require_sysadmin
+def update_lightshow_hardware_target(target_id):
+    """Update a physical lighting output target."""
+    try:
+        from models.lightshow_hardware import LightshowHardwareModel
+        from utils.lightshow_hardware import get_bridge
+
+        if not LightshowHardwareModel.get_target(target_id):
+            return jsonify({'error': 'Target not found'}), 404
+        body = request.get_json(silent=True) or {}
+        target = LightshowHardwareModel.update_target(target_id, body)
+        get_bridge().invalidate_targets()
+        return jsonify({'success': True, 'target': target})
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/targets/<int:target_id>', methods=['DELETE'])
+@require_auth
+@require_sysadmin
+def delete_lightshow_hardware_target(target_id):
+    """Remove a physical lighting output target."""
+    try:
+        from models.lightshow_hardware import LightshowHardwareModel
+        from utils.lightshow_hardware import get_bridge
+
+        LightshowHardwareModel.delete_target(target_id)
+        get_bridge().invalidate_targets()
+        return jsonify({'success': True})
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/targets/<int:target_id>/test', methods=['POST'])
+@require_auth
+@require_sysadmin
+def test_lightshow_hardware_target(target_id):
+    """Send a 1-second OKLCH test sweep to one LAN lighting target."""
+    try:
+        from models.lightshow_hardware import LightshowHardwareModel
+        from utils.lightshow_hardware import get_bridge
+
+        target = LightshowHardwareModel.get_target(target_id)
+        if not target:
+            return jsonify({'error': 'Target not found'}), 404
+        get_bridge().send_test_pulse(target)
+        return jsonify({'success': True})
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/sync', methods=['POST'])
+@require_auth
+def sync_lightshow_hardware():
+    """Accept playback clock/palette beacon to drive enabled LAN fixtures with lookahead."""
+    try:
+        from utils.lightshow_hardware import get_bridge
+
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Invalid sync payload'}), 400
+        active = get_bridge().sync_state(body)
+        return jsonify({'success': True, 'active': active})
     except Exception:
         return server_error()
 

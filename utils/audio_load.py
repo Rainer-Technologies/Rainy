@@ -15,33 +15,70 @@ import numpy as np
 _FFMPEG_ONLY = {'.m4a', '.mp4', '.aac', '.wma', '.mkv', '.webm'}
 
 
-def _ffmpeg_load(file_path, sr):
+def _ffmpeg_load(file_path, sr, channels=1):
     proc = subprocess.run(
         ['ffmpeg', '-nostdin', '-v', 'error', '-i', file_path, '-vn',
-         '-f', 'f32le', '-acodec', 'pcm_f32le', '-ac', '1', '-ar', str(sr), '-'],
+         '-f', 'f32le', '-acodec', 'pcm_f32le', '-ac', str(channels), '-ar', str(sr), '-'],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     if proc.returncode != 0 or not proc.stdout:
         detail = proc.stderr.decode('utf-8', 'replace').strip().splitlines()
         raise RuntimeError(f"ffmpeg could not decode {os.path.basename(file_path)}: "
                            f"{detail[-1] if detail else 'no audio'}")
-    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    raw = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    if channels == 2:
+        n = (raw.size // 2) * 2
+        return raw[:n].reshape(-1, 2).T.copy()
+    return raw
 
 
 def load_audio(file_path, sr):
     """(samples, sr): the file as mono float32 at `sr` Hz. Raises if it
     can't be decoded."""
     if os.path.splitext(file_path)[1].lower() in _FFMPEG_ONLY:
-        return _ffmpeg_load(file_path, sr), sr
+        return _ffmpeg_load(file_path, sr, channels=1), sr
     import soundfile
     import librosa
     try:
         data, native = soundfile.read(file_path, dtype='float32', always_2d=True)
     except Exception as e:  # noqa: BLE001
         try:
-            return _ffmpeg_load(file_path, sr), sr
+            return _ffmpeg_load(file_path, sr, channels=1), sr
         except Exception:  # noqa: BLE001
             raise e
     y = np.ascontiguousarray(data.mean(axis=1))
     if native != sr:
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
     return y, sr
+
+
+def load_audio_stereo(file_path, sr):
+    """(mono, stereo_or_none, sr): mono float32 (N,) plus stereo (2, N) when the
+    source carries distinct L/R channels (None for mono files)."""
+    if os.path.splitext(file_path)[1].lower() in _FFMPEG_ONLY:
+        st = _ffmpeg_load(file_path, sr, channels=2)
+        mono = np.ascontiguousarray(st.mean(axis=0))
+        is_stereo = st.shape[1] > 0 and float(np.max(np.abs(st[0] - st[1]))) > 1e-5
+        return mono, (st if is_stereo else None), sr
+    import soundfile
+    import librosa
+    try:
+        data, native = soundfile.read(file_path, dtype='float32', always_2d=True)
+    except Exception as e:  # noqa: BLE001
+        try:
+            st = _ffmpeg_load(file_path, sr, channels=2)
+            mono = np.ascontiguousarray(st.mean(axis=0))
+            is_stereo = st.shape[1] > 0 and float(np.max(np.abs(st[0] - st[1]))) > 1e-5
+            return mono, (st if is_stereo else None), sr
+        except Exception:  # noqa: BLE001
+            raise e
+    if data.shape[1] >= 2:
+        st = np.ascontiguousarray(data[:, :2].T)
+        if native != sr:
+            st = librosa.resample(st, orig_sr=native, target_sr=sr)
+        mono = np.ascontiguousarray(st.mean(axis=0))
+        is_stereo = st.shape[1] > 0 and float(np.max(np.abs(st[0] - st[1]))) > 1e-5
+        return mono, (st if is_stereo else None), sr
+    y = np.ascontiguousarray(data[:, 0])
+    if native != sr:
+        y = librosa.resample(y, orig_sr=native, target_sr=sr)
+    return y, None, sr

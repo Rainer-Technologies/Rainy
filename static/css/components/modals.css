@@ -825,6 +825,16 @@ rainy-song-settings-modal .ss-cover svg {
     filter: brightness(1.35);
 }
 
+.ss-tl-seg.interactive {
+    cursor: pointer;
+}
+
+.ss-tl-seg.selected {
+    outline: 2px solid var(--text-primary);
+    outline-offset: -1px;
+    z-index: 1;
+}
+
 .ss-tl-intro,
 .ss-tl-outro { background: rgba(140, 150, 175, 0.35); }
 .ss-tl-verse { background: color-mix(in srgb, var(--accent-primary) 55%, transparent); }
@@ -843,6 +853,198 @@ rainy-song-settings-modal .ss-cover svg {
     background: #fff;
     box-shadow: 0 0 6px #fff;
     pointer-events: none;
+}
+
+.ss-tl-marker.user-cue {
+    width: 3px;
+    background: var(--accent-primary);
+    box-shadow: 0 0 8px var(--accent-primary);
+}
+
+/* --- Interactive cue-point & palette override editor --- */
+
+.ss-cue-editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+    border: 1px solid var(--border-subtle);
+}
+
+.ss-cue-sec-slot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding-bottom: var(--spacing-sm);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.ss-cue-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+}
+
+.ss-cue-sec-title {
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.ss-cue-sec-hint {
+    font-size: 11px;
+    color: var(--text-tertiary);
+}
+
+.ss-cue-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.ss-cue-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ss-cue-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-xs);
+}
+
+.ss-cue-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.ss-cue-val {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-primary);
+}
+
+.ss-cue-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.ss-cue-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid var(--border-color);
+    margin-left: auto;
+}
+
+.ss-cue-select,
+.ss-cue-time {
+    height: 30px;
+    padding: 0 var(--spacing-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+}
+
+.ss-cue-time {
+    width: 72px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ss-cue-range {
+    width: 100%;
+    accent-color: var(--accent-primary);
+}
+
+.ss-cue-seg-btns {
+    display: flex;
+    gap: 4px;
+}
+
+.ss-cue-seg-btn {
+    flex: 1;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ss-cue-seg-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent);
+}
+
+.ss-cue-add-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ss-cue-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ss-cue-chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ss-cue-chip.custom {
+    border-color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.ss-cue-chip.muted {
+    opacity: 0.45;
+    text-decoration: line-through;
+}
+
+.ss-cue-empty {
+    font-size: 11px;
+    color: var(--text-tertiary);
+}
+
+.ss-cue-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.ss-cue-btn {
+    height: 30px;
+    padding: 0 var(--spacing-sm);
+    font-size: var(--font-size-xs);
+}
+
+.ss-cue-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
 }
 
 .ss-stat-text {

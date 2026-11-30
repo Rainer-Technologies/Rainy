@@ -17,7 +17,7 @@
  *
  * Skins (skins.js) restyle all of it per genre profile.
  */
-import { clamp, lerp } from '@rainy/lightshow';
+import { clamp, lerp, MIN_FLASH_GAP } from '@rainy/lightshow';
 import { THREE, createGlobals, setLinear, blankTexture, rowsTexture } from './glsl.js';
 import {
     FAR, GATE, LABEL_HEAT, PAL_COLS, speedFor, bakeEnvelopes, bakePalettes, sectionPalettes,
@@ -67,6 +67,8 @@ export default class VoyageEnvironment {
         this._hz = [0, 0, 0];
         this._still = false;
         this._lastSpark = 0;
+        this._lightning = 0;
+        this._lastLightningAt = -1;
         this._title = null;          // { key, lines: TextLine[] } the song's title, standing on the road
         this._extra = [];
         this._p = new THREE.Vector3();
@@ -163,6 +165,8 @@ export default class VoyageEnvironment {
         this.beams.reset();
         this.particles.clearBursts();
         this._liveDrop = -1e3;
+        this._lightning = 0;
+        this._lastLightningAt = -1;
     }
 
     resize(cssW, cssH, { tier, lowPower, scale }) {
@@ -201,13 +205,13 @@ export default class VoyageEnvironment {
         this._textures = [];
     }
 
-    /** (Re)build the world when the score on stage or the accent colour changed. */
+    /** (Re)build the world when the score on stage or palette settings changed. */
     _syncWorld(S) {
         const score = S.F.scripted ? this.score : null;
-        const hue = Math.round(S.accentHue);
-        if (score === this._baked && (!score || hue === this._bakedHue)) return;
+        const sig = S.paletteSig || String(Math.round(S.accentHue));
+        if (score === this._baked && (!score || sig === this._bakedHue)) return;
         this._baked = score;
-        this._bakedHue = hue;
+        this._bakedHue = sig;
         this._disposeWorld();
         this.cine.reset();
         this.beams.reset();
@@ -222,7 +226,11 @@ export default class VoyageEnvironment {
             return;
         }
         const env = bakeEnvelopes(score);
-        const palettes = sectionPalettes(score, S.accentHue);
+        const palettes = sectionPalettes(score, S.accentHue, {
+            paletteMode: S.paletteMode,
+            coverPalette: S.coverPalette,
+            hueShift: S.dna ? S.dna.hueShift : 0,
+        });
         const pal = bakePalettes(score, palettes, env.rows);
         const a = rowsTexture(env.a, 1, env.rows);
         const b = rowsTexture(env.b, 1, env.rows);
@@ -261,7 +269,7 @@ export default class VoyageEnvironment {
         G.uDim.value = S.dim;
         G.uKick.value = S.pulse.k;
         G.uSnare.value = S.pulse.s;
-        G.uHat.value = S.pulse.h;
+        G.uHat.value = Math.max(S.pulse.h, (F.hatDensity || 0) * 0.45);
         G.uRms.value = F.bands.rms;
         G.uSub.value = F.bands.sub;
         G.uBuild.value = F.buildProgress || 0;
@@ -294,6 +302,8 @@ export default class VoyageEnvironment {
             } else if (ev.type === 'impact') {
                 S.flash(0.45, P.w);
                 S.burst(0.5);
+            } else if (ev.type === 'riser') {
+                S.burst(0.28);
             }
         }
         if (!score && t - this._liveDrop < 6) drop = { t: this._liveDrop };
@@ -321,8 +331,17 @@ export default class VoyageEnvironment {
         su.uStars.value = skin.stars;
         su.uNebula.value = skin.nebula;
         su.uAurora.value = lerp(su.uAurora.value, quiet ? skin.aurora : 0.12 * skin.aurora, 1 - Math.exp(-dt / 1.5));
-        su.uEnergy.value = lerp(su.uEnergy.value, F.bands.rms * (0.4 + this._heat), 1 - Math.exp(-dt / 0.4));
-        su.uLightning.value = label === 'drop' ? S.pulse.s * S.I * skin.lightning * (prefs.reduceFlashing ? 0.25 : 1) : 0;
+        const bright = F.bands.bright ?? F.bands.high;
+        su.uEnergy.value = lerp(su.uEnergy.value, (F.bands.rms * 0.78 + bright * 0.22) * (0.4 + this._heat), 1 - Math.exp(-dt / 0.4));
+        // Rate-limit sky lightning to WCAG 2.3.1 (<= 3 Hz), matching the conductor's flash cap.
+        this._lightning *= Math.exp(-dt / 0.14);
+        if (S.running && label === 'drop' && F.hits.s >= 0.45 && S.now - this._lastLightningAt >= MIN_FLASH_GAP) {
+            this._lastLightningAt = S.now;
+            this._lightning = Math.max(this._lightning, F.hits.s * S.I * skin.lightning * (prefs.reduceFlashing ? 0.25 : 1));
+        } else if (F.jumped || label !== 'drop') {
+            this._lightning = 0;
+        }
+        su.uLightning.value = this._lightning;
         const sunU = this.sun.uniforms;
         sunU.uStripes.value = skin.sunStripes;
         sunU.uPulse.value = clamp(0.55 * F.bands.sub + 0.6 * S.pulse.k * S.I, 0, 1);
@@ -336,12 +355,13 @@ export default class VoyageEnvironment {
             const g = world.gates;
             for (let i = i0; i < i1; i++) gates.add(-(g.t[i] - t) * U, g.kind[i], g.power[i], g.t[i]);
         } else {
-            // Live: the grid the source is guessing, a bar every four beats.
+            // Live: the grid the source is guessing, respecting song meter.
             const period = F.period || 0.5;
+            const meter = F.meter || 4;
             const first = Math.ceil(F.beat - behind / period);
             for (let n = first; (n - F.beat) * period < ahead; n++) {
                 const tau = t + (n - F.beat) * period;
-                gates.add(-(tau - t) * U, ((n % 4) + 4) % 4 === 0 ? GATE.BAR : GATE.BEAT, 0.5, tau);
+                gates.add(-(tau - t) * U, ((n % meter) + meter) % meter === 0 ? GATE.BAR : GATE.BEAT, 0.5, tau);
             }
         }
         gates.end();

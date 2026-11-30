@@ -48,7 +48,7 @@ vec3 cometPos(vec4 c, float tau) {
         float freqZ = 1.0 + floor(fract(s1 * 3.7) * 2.0);
         float x = rx0 + cos(w * freqX + s2 * 4.0) * rx;
         float z = -110.0 + sin(w * freqZ + s1 * 5.0) * rz;
-        float y = 66.0 + 46.0 * sin(w * 1.5 + s2 * TAU) + 12.0 * uBass;
+        float y = 68.0 + 46.0 * sin(w * 1.5 + s2 * TAU);
         return vec3(x, y, z);
     }
 }
@@ -56,7 +56,7 @@ vec3 cometPos(vec4 c, float tau) {
 void main() {
     float isSky = aComet.w < 0.5 ? 1.0 : 0.0;
     float along = position.x + 0.5;          // 0 = blazing head, 1 = tapered tail tip
-    float trailDur = isSky > 0.5 ? (1.4 + 1.2 * uHeat + 0.9 * uBuild) : (2.2 + 1.6 * uHeat);
+    float trailDur = isSky > 0.5 ? (1.6 + 1.1 * uHeat) : (2.2 + 1.4 * uHeat);
     float tSample = uT - along * trailDur;
     float eps = 0.04;
 
@@ -66,8 +66,8 @@ void main() {
     vec3 toCam = normalize(cameraPosition - p0);
     vec3 side = normalize(cross(tang, toCam));
 
-    // Taper width smoothly from bold glowing comet head down to a silky wispy tail!
-    float width = (isSky > 0.5 ? 1.45 : 1.05) * (1.0 - 0.72 * along) * (0.85 + 0.45 * uKick);
+    // Taper width smoothly from bold glowing comet head down to a silky wispy tail (no beat jitter).
+    float width = (isSky > 0.5 ? 1.35 : 0.95) * (1.0 - 0.72 * along);
     vec3 worldPos = p0 + side * (position.y * width);
 
     // Fade cleanly at start/end of sky meteor cycles so comets never pop across the horizon!
@@ -81,7 +81,7 @@ void main() {
     vCol = mix(baseCol, uPalW, 0.35 + 0.35 * (1.0 - along));
     vUv = vec2(along, uv.y);
     vWorldPos = worldPos;
-    vAlpha = cycleFade * (0.65 + 0.75 * uHeat + 0.55 * uKick + 0.5 * uSnare) * blackoutMask(uT);
+    vAlpha = cycleFade * (0.62 + 0.62 * uHeat + 0.14 * uEvolve) * blackoutMask(uT);
 
     gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
 }`;

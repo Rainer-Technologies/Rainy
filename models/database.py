@@ -1060,6 +1060,39 @@ class Database:
             )
         """)
 
+        # Per-song user cue-point & palette overrides (non-destructive: survive
+        # analyzer upgrades and re-analyses of song_lightshows).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS song_lightshow_overrides (
+                song_id INT PRIMARY KEY,
+                overrides MEDIUMTEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+            )
+        """)
+
+        # Physical LAN lighting outputs (WLED DDP, Art-Net DMX512, sACN E1.31, UDP JSON)
+        # driven with predictive Score lookahead (t + latency_ms).
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS lightshow_hardware_targets (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(80) NOT NULL,
+                protocol ENUM('wled_ddp', 'artnet', 'sacn', 'udp_json') NOT NULL DEFAULT 'wled_ddp',
+                host VARCHAR(128) NOT NULL,
+                port INT NOT NULL DEFAULT 4048,
+                universe INT NOT NULL DEFAULT 0,
+                led_count INT NOT NULL DEFAULT 60,
+                dmx_start INT NOT NULL DEFAULT 1,
+                dmx_mode VARCHAR(24) NOT NULL DEFAULT 'rgb',
+                zone VARCHAR(24) NOT NULL DEFAULT 'all',
+                latency_ms INT NOT NULL DEFAULT 40,
+                brightness FLOAT NOT NULL DEFAULT 0.85,
+                enabled TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            )
+        """)
+
         # Installed UI theme packages (see utils/themes.py), kept the same way.
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS ui_themes (

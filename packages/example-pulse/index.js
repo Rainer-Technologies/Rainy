@@ -95,7 +95,8 @@ export default class Pulse {
         const P = S.palette;
         const cx = w / 2, cy = h * 0.46, unit = Math.min(w, h);
         g.globalCompositeOperation = 'source-over';
-        g.fillStyle = rgba(P.deep, 0.35);
+        const fade = 1 - Math.pow(1 - 0.35, clamp(S.dt || 1 / 60, 0.001, 0.1) * 60);
+        g.fillStyle = rgba(P.deep, fade);
         g.fillRect(0, 0, w, h);
         g.globalCompositeOperation = 'lighter';
 

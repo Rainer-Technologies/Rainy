@@ -44,6 +44,7 @@ export class Score {
         this.fps = d.fps || 50;
         this.tempo = d.tempo || 120;
         this.tempoConf = d.tempoConf ?? 0.5;
+        this.meter = Math.max(2, Math.round(+d.meter) || 4);
         this.period = 60 / this.tempo;
         this.beats = Float64Array.from(d.beats || []);
         this.downbeats = Float64Array.from(d.downbeats || []);
@@ -65,6 +66,13 @@ export class Score {
         this.events = (d.events || []).slice().sort((a, b) => a.t - b.t);
         this._evT = Float64Array.from(this.events.map((e) => e.t));
         this.profile = d.profile || { genre: 'pop', intensity: 0.6 };
+        this.pinHue = Number.isFinite(d.pinHue) ? d.pinHue : null;
+        this.paletteMode = typeof d.paletteMode === 'string' ? d.paletteMode : null;
+    }
+
+    hasEnv(name) {
+        const a = this.env[name];
+        return !!(a && a.length);
     }
 
     envAt(name, t) {
@@ -88,10 +96,10 @@ export class Score {
         return i + (t - b[i]) / (b[i + 1] - b[i]);
     }
 
-    /** Fractional bar number at t (downbeat-aligned). */
+    /** Fractional bar number at t (downbeat-aligned, honours song meter). */
     barAt(t) {
-        const d = this.downbeats, n = d.length, bar = this.period * 4;
-        if (n < 2) return this.beatAt(t) / 4;
+        const d = this.downbeats, n = d.length, bar = this.period * this.meter;
+        if (n < 2) return this.beatAt(t) / this.meter;
         if (t < d[0]) return (t - d[0]) / bar;
         if (t >= d[n - 1]) return n - 1 + (t - d[n - 1]) / bar;
         const i = floorIndex(d, t);
@@ -114,6 +122,19 @@ export class Score {
             i++;
         }
         return best;
+    }
+
+    /** Number of onsets of a type in (t0, t1] (e.g. hi-hat subdivision density). */
+    countHitsIn(type, t0, t1) {
+        const o = this.onsets[type];
+        if (!o || !o.t.length || t1 <= t0) return 0;
+        let i = floorIndex(o.t, t0) + 1;
+        let n = 0;
+        while (i < o.t.length && o.t[i] <= t1) {
+            n++;
+            i++;
+        }
+        return n;
     }
 
     /** Events whose time falls in (t0, t1]. */
