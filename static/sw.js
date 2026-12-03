@@ -1,7 +1,7 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v74';
+const CACHE_NAME = 'rainy-v75';
 const THEME_CACHE = 'rainy-themes-v1';
 const SHELL_ASSETS = [
   '/',
@@ -94,10 +94,12 @@ const SHELL_ASSETS = [
   '/js/modules/globalSearch.js',
   '/js/modules/keyboardShortcuts.js',
   '/js/modules/library.js',
+  '/js/modules/libraryStage.js',
   '/js/modules/mediaSession.js',
   '/js/modules/mixes.js',
   '/js/modules/newViews.js',
   '/js/modules/playlists.js',
+  '/js/modules/sidebarResize.js',
   '/js/modules/shortcutOverlay.js',
   '/js/modules/sleepTimer.js',
   '/js/modules/utils.js',

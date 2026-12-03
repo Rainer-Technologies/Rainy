@@ -60,7 +60,6 @@
 
 /* Cards use one surface, border, and radius language across pages. */
 .stat-card,
-.album-card,
 .settings-card,
 .stats-list-item,
 .discover-item,
@@ -71,13 +70,11 @@
     backdrop-filter: none;
 }
 
-.album-card,
 .discover-item {
     transition: background var(--transition-fast), border-color var(--transition-fast),
         box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 
-.album-card:hover,
 .discover-item:hover {
     background: var(--surface-elevated);
     border-color: var(--border-color);
@@ -99,7 +96,6 @@
     padding-bottom: var(--spacing-sm);
 }
 
-.album-card-cover,
 .recent-song-cover {
     border-radius: var(--radius-sm);
 }

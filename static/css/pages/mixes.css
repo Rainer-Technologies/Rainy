@@ -265,8 +265,8 @@
 
 .mix-songs-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: var(--spacing-lg);
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 22px 18px;
 }
 
 .mix-card-new-badge {

@@ -700,8 +700,8 @@ export class AudioPlayer {
         }
 
         // Update playing state in library
-        if (window.app && !song.videoId) {
-            window.app.updatePlayingState(song.id);
+        if (window.app) {
+            window.app.updatePlayingState(!song.videoId ? song.id : null);
         }
 
         // Update reaction buttons (init if needed, then update)
@@ -1717,6 +1717,7 @@ export class AudioPlayer {
         this.playPauseBtn?.setAttribute('aria-label', t('Pause'));
         this.playPauseBtn?.setAttribute('aria-pressed', 'true');
         this.nowPlayingArtwork.classList.add('playing');
+        window.app?.updatePlayingState(this.currentSong && !this.currentSong.videoId ? this.currentSong.id : null);
         // Tell the other devices now rather than on the next beat
         this._connectHeartbeat();
 
@@ -1753,6 +1754,7 @@ export class AudioPlayer {
         this.playPauseBtn?.setAttribute('aria-label', t('Play'));
         this.playPauseBtn?.setAttribute('aria-pressed', 'false');
         this.nowPlayingArtwork.classList.remove('playing');
+        window.app?.updatePlayingState(null);
 
         // Sync Media Session playback state
         if (this.mediaSession) this.mediaSession.updatePlaybackState();

@@ -127,18 +127,41 @@ export const Library = {
             </div>
             `;}).join('');
 
+        const sortOptions = [
+            { value: 'default', label: t('Default Order') },
+            { value: 'title-asc', label: t('Title (A-Z)') },
+            { value: 'title-desc', label: t('Title (Z-A)') },
+        ];
+        const activeSortOption = sortOptions.find((o) => o.value === currentSort) || sortOptions[0];
+
         const sortFilterHtml = section.id === 'all-songs' ? `
             <div class="section-header-row">
                 <h2 data-part="shelf-title" class="section-heading">${sectionTitle(section, escapeHtml)}</h2>
-                <div class="section-sort">
-                    <svg data-icon="sort" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/>
-                    </svg>
-                    <select id="sort-select" class="sort-select">
-                        <option value="default" ${currentSort === 'default' ? 'selected' : ''}>${t('Default Order')}</option>
-                        <option value="title-asc" ${currentSort === 'title-asc' ? 'selected' : ''}>${t('Title (A-Z)')}</option>
-                        <option value="title-desc" ${currentSort === 'title-desc' ? 'selected' : ''}>${t('Title (Z-A)')}</option>
+                <div class="section-sort" id="library-sort-dropdown">
+                    <select id="sort-select" class="sort-select" tabindex="-1" aria-hidden="true">
+                        ${sortOptions.map((o) => `<option value="${o.value}" ${currentSort === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
                     </select>
+                    <button type="button" class="sort-trigger" id="sort-trigger" aria-haspopup="listbox" aria-expanded="false">
+                        <svg data-icon="sort" class="sort-trigger-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/>
+                        </svg>
+                        <span class="sort-trigger-label">${escapeHtml(activeSortOption.label)}</span>
+                        <svg data-icon="expand-more" class="sort-trigger-chevron" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M7 10l5 5 5-5z"/>
+                        </svg>
+                    </button>
+                    <div class="sort-menu hidden" id="sort-menu" role="listbox" aria-label="${escapeHtml(t('Default Order'))}">
+                        ${sortOptions.map((o) => {
+                            const selected = currentSort === o.value;
+                            return `
+                            <button type="button" class="sort-option${selected ? ' active' : ''}" role="option" aria-selected="${selected}" data-value="${o.value}">
+                                <span>${escapeHtml(o.label)}</span>
+                                <svg data-icon="check" class="sort-option-check" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+                                </svg>
+                            </button>`;
+                        }).join('')}
+                    </div>
                 </div>
             </div>
         ` : `<h2 data-part="shelf-title" class="section-heading">${sectionTitle(section, escapeHtml)}</h2>`;

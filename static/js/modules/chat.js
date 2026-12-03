@@ -108,6 +108,7 @@ export class ChatModule {
         this.conversations = new Map(res.value.conversations.map(c => [c.friend.id, c]));
         this.renderConversations();
         this._paintBadge();
+        this.app?.libraryStage?.renderFriendsActivity?.();
         if (this.openFriendId != null) this._loadThread(this.openFriendId, { keepScroll: true });
     }
 
@@ -153,6 +154,7 @@ export class ChatModule {
         }
         this.renderConversations();
         window.friendsModule?.renderFriends();
+        this.app?.libraryStage?.renderFriendsActivity?.();
         if (this.openFriendId != null) this._paintHead();
     }
 

@@ -699,6 +699,8 @@ export default {
     "Browse": "Explora",
     "New playlist": "Llista nova",
     "Close navigation": "Tanca la navegació",
+    "Resize navigation": "Canvia l'amplada de la navegació",
+    "Drag to resize · Double-click to reset": "Arrossega per redimensionar · Doble clic per restablir",
     "Playlist Settings": "Configuració de la llista",
     "Edit Icon": "Edita la icona",
     "Rename": "Canvia el nom",

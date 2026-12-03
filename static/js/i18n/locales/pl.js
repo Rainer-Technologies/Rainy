@@ -699,6 +699,8 @@ export default {
     "Browse": "Przeglądaj",
     "New playlist": "Nowa playlista",
     "Close navigation": "Zamknij nawigację",
+    "Resize navigation": "Zmień szerokość nawigacji",
+    "Drag to resize · Double-click to reset": "Przeciągnij, aby zmienić rozmiar · Kliknij dwukrotnie, aby zresetować",
     "Playlist Settings": "Ustawienia playlisty",
     "Edit Icon": "Edytuj ikonę",
     "Rename": "Zmień nazwę",

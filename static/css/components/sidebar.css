@@ -3,8 +3,10 @@
    ============================================ */
 
 .app-sidebar {
+    position: relative;
+    flex-shrink: 0;
     width: var(--sidebar-width);
-    background: var(--bg-secondary);
+    background: color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary));
     border-right: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
@@ -13,8 +15,71 @@
     margin-bottom: var(--shell-inset-bottom);
 }
 
+.app-sidebar.resizing {
+    transition: none;
+}
+
 .app-sidebar.collapsed {
     width: 72px;
+}
+
+/* Drag handle along the sidebar's right edge */
+.sidebar-resizer {
+    position: absolute;
+    top: 0;
+    right: -4px;
+    bottom: 0;
+    width: 9px;
+    cursor: col-resize;
+    z-index: 20;
+    touch-action: none;
+}
+
+.sidebar-resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 4px;
+    bottom: 0;
+    width: 2px;
+    background: transparent;
+    transition: background var(--transition-fast), width var(--transition-fast);
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after {
+    background: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+}
+
+.sidebar-resizer:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.sidebar-resizer:focus-visible::after {
+    width: 3px;
+    background: var(--accent-primary);
+}
+
+.sidebar-resizer.active::after {
+    width: 3px;
+    background: var(--accent-primary);
+}
+
+body.sidebar-resizing {
+    cursor: col-resize;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+body.sidebar-resizing * {
+    cursor: col-resize;
+}
+
+@media (max-width: 768px) {
+    .sidebar-resizer {
+        display: none;
+    }
 }
 
 .sidebar-header-actions {
@@ -29,24 +94,24 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    padding: var(--spacing-sm);
-    border-radius: var(--radius-sm);
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: var(--radius-control);
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all var(--transition-fast);
-    min-width: var(--hit-target);
-    min-height: var(--hit-target);
+    transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .sidebar-toggle:hover {
-    background: var(--bg-tertiary);
+    background: var(--bg-hover);
     color: var(--text-primary);
 }
 
 .sidebar-toggle svg {
-    width: 24px;
-    height: 24px;
+    width: 19px;
+    height: 19px;
 }
 
 .app-sidebar.collapsed .sidebar-header-actions {
@@ -59,7 +124,16 @@
     transform: rotate(180deg);
 }
 
-/* Collapsed state internals */
+/* Collapsed state internals (clean centered icon rail) */
+.app-sidebar.collapsed .sidebar-nav {
+    padding: 14px 10px;
+}
+
+.app-sidebar.collapsed .nav-section {
+    margin-bottom: 12px;
+    padding-bottom: 12px;
+}
+
 .app-sidebar.collapsed .nav-header,
 .app-sidebar.collapsed .nav-item span,
 .app-sidebar.collapsed .nav-header-row .icon-btn-small {
@@ -68,13 +142,23 @@
 
 .app-sidebar.collapsed .nav-item {
     justify-content: center;
-    padding: var(--spacing-md) 0;
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    margin: 0 auto 4px;
+    padding: 0;
+    border-radius: var(--radius-control);
 }
 
 .app-sidebar.collapsed .nav-item svg {
     margin: 0;
-    width: 24px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
+}
+
+.app-sidebar.collapsed .nav-item img.playlist-cover {
+    width: 26px;
+    height: 26px;
 }
 
 .app-sidebar.collapsed .nav-header-row {
@@ -82,7 +166,7 @@
 }
 
 .sidebar-nav {
-    padding: var(--spacing-md) 0;
+    padding: 14px 10px;
     flex: 1;
     overflow: hidden;
     display: flex;
@@ -90,7 +174,9 @@
 }
 
 .nav-section {
-    margin-bottom: var(--spacing-lg);
+    margin-bottom: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .sidebar-nav .nav-section:last-child {
@@ -99,6 +185,8 @@
     flex-direction: column;
     min-height: 0;
     margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: none;
 }
 
 #sidebar-playlists {
@@ -106,13 +194,17 @@
     overflow-y: auto;
     padding-bottom: var(--spacing-md);
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--text-primary) 15%, transparent) transparent;
+    scrollbar-color: transparent transparent;
+}
+
+#sidebar-playlists:hover {
+    scrollbar-color: color-mix(in srgb, var(--text-primary) 16%, transparent) transparent;
 }
 
 /* Custom scrollbar for lateral bar playlists */
 #sidebar-playlists::-webkit-scrollbar,
 .sidebar-playlists::-webkit-scrollbar {
-    width: 6px;
+    width: 5px;
 }
 
 #sidebar-playlists::-webkit-scrollbar-track,
@@ -123,34 +215,34 @@
 
 #sidebar-playlists::-webkit-scrollbar-thumb,
 .sidebar-playlists::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    background: transparent;
     border-radius: var(--radius-full);
     transition: background var(--transition-fast);
 }
 
 #sidebar-playlists:hover::-webkit-scrollbar-thumb,
 .sidebar-playlists:hover::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
 }
 
 #sidebar-playlists::-webkit-scrollbar-thumb:hover,
 .sidebar-playlists::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary);
+    background: color-mix(in srgb, var(--text-primary) 30%, transparent);
 }
 
 #sidebar-playlists::-webkit-scrollbar-thumb:active,
 .sidebar-playlists::-webkit-scrollbar-thumb:active {
-    background: var(--accent-secondary);
+    background: var(--accent-primary);
 }
 
 .nav-header {
-    font-size: var(--font-size-xs);
+    font-size: 11px;
     text-transform: uppercase;
     color: var(--text-tertiary);
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    padding: 0 var(--spacing-lg);
-    margin-bottom: var(--spacing-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    padding: 0 10px;
+    margin-bottom: 6px;
 }
 
 /* Collapsible section header (Browse): looks like .nav-header, acts as a button */
@@ -158,78 +250,145 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-xs);
     width: 100%;
-    min-height: 32px;
-    margin-bottom: 0;
+    min-height: 28px;
+    margin-bottom: 4px;
+    padding: 0 8px 0 10px;
     background: transparent;
     border: 0;
+    border-radius: var(--radius-sm);
     font-family: inherit;
     cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast);
 }
 
-.nav-collapse-toggle:hover { color: var(--text-primary); }
+.nav-collapse-toggle:hover {
+    color: var(--text-secondary);
+    background: var(--bg-hover);
+}
+
+.nav-collapse-toggle:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
 
 .nav-collapse-toggle svg {
-    width: 20px;
-    height: 20px;
-    flex: 0 0 20px;
-    transition: transform var(--transition-fast);
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    opacity: 0.7;
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
 }
 
-.app-sidebar:not(.browse-closed) .nav-collapse-toggle svg { transform: rotate(180deg); }
+.nav-collapse-toggle:hover svg {
+    opacity: 1;
+}
+
+.app-sidebar:not(.browse-closed) .nav-collapse-toggle svg {
+    transform: rotate(180deg);
+}
 
 /* Icon-only sidebar has no header to click, so it always shows the items. */
-.app-sidebar:not(.collapsed).browse-closed .nav-browse-items { display: none; }
+.app-sidebar:not(.collapsed).browse-closed .nav-browse-items {
+    display: none;
+}
 
 /* Pending friend requests must stay visible while More is folded. */
 .nav-more-toggle.has-badge span::after {
     content: '';
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     margin-left: 6px;
     border-radius: 50%;
     background: var(--error);
     vertical-align: middle;
 }
 
-.app-sidebar.more-open .nav-more-toggle.has-badge span::after { display: none; }
+.app-sidebar.more-open .nav-more-toggle.has-badge span::after {
+    display: none;
+}
 
 .nav-header-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-right: var(--spacing-sm);
+    padding-right: 4px;
+    margin-bottom: 6px;
 }
 
+.nav-header-row .nav-header {
+    margin-bottom: 0;
+}
+
+.nav-header-row .icon-btn-small {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-tertiary);
+}
+
+.nav-header-row .icon-btn-small:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.nav-header-row .icon-btn-small svg {
+    width: 16px;
+    height: 16px;
+}
+
+/* Inset modern navigation rows */
 .nav-item {
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
-    padding: var(--spacing-xs) var(--spacing-lg);
+    gap: 10px;
+    padding: 0 10px;
+    margin-bottom: 2px;
+    min-height: 36px;
+    border-radius: var(--radius-control);
+    border-left: none;
     color: var(--text-secondary);
+    font-size: 13.5px;
     font-weight: 500;
-    transition: all var(--transition-fast);
-    border-left: 3px solid transparent;
-    min-height: var(--hit-target);
+    transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .nav-item:hover {
     color: var(--text-primary);
-    background: var(--bg-tertiary);
+    background: var(--bg-hover);
+}
+
+.nav-item:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
 }
 
 .nav-item.active {
     color: var(--text-primary);
-    background: var(--bg-tertiary);
-    border-left-color: var(--accent-primary);
+    background: var(--surface-accent);
+    font-weight: 600;
 }
 
 .nav-item svg {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     flex-shrink: 0;
+    opacity: 0.78;
+    transition: opacity var(--transition-fast), color var(--transition-fast);
+}
+
+.nav-item:hover svg,
+.nav-item.active svg {
+    opacity: 1;
+}
+
+.nav-item.active svg:not(.playlist-icon) {
+    color: var(--accent-light);
 }
 
 /* Default icons use currentColor, but playlist icons keep their custom fill */
@@ -237,14 +396,29 @@
     fill: currentColor;
 }
 
-/* Auto-generated playlist cover thumbnails in the sidebar */
+/* Playlist rows: crisp 26px cover thumbnails + balanced rhythm */
+#sidebar-playlists .nav-item {
+    min-height: 38px;
+    padding: 4px 10px;
+    gap: 10px;
+}
+
 .nav-item img.playlist-cover {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
     object-fit: cover;
-    border-radius: 5px;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+#sidebar-playlists .nav-item svg.playlist-icon {
+    width: 26px;
+    height: 26px;
+    padding: 4px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    opacity: 1;
 }
 
 .nav-item span {
@@ -253,37 +427,49 @@
     text-overflow: ellipsis;
 }
 
+/* Secondary section toggle ("More") */
 .nav-more-toggle {
-    width: calc(100% - (2 * var(--spacing-lg)));
-    min-height: 32px;
-    margin: 0 var(--spacing-lg) var(--spacing-xs);
-    padding: var(--spacing-xs) 0;
+    width: 100%;
+    min-height: 30px;
+    margin: 4px 0 2px;
+    padding: 0 8px 0 10px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--spacing-sm);
+    gap: var(--spacing-xs);
     color: var(--text-tertiary);
     background: transparent;
     border: 0;
-    border-top: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
     cursor: pointer;
     font-family: inherit;
-    /* same type as .nav-header so Library / More / Browse / Playlists match */
-    font-size: var(--font-size-xs);
-    font-weight: 700;
-    letter-spacing: 0.05em;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
+    transition: color var(--transition-fast), background var(--transition-fast);
 }
 
 .nav-more-toggle:hover {
-    color: var(--text-primary);
+    color: var(--text-secondary);
+    background: var(--bg-hover);
+}
+
+.nav-more-toggle:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
 }
 
 .nav-more-toggle svg {
-    width: 20px;
-    height: 20px;
-    flex: 0 0 20px;
-    transition: transform var(--transition-fast);
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    opacity: 0.7;
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
+}
+
+.nav-more-toggle:hover svg {
+    opacity: 1;
 }
 
 .app-sidebar.more-open .nav-more-toggle svg {
@@ -296,12 +482,10 @@
 
 .app-sidebar.collapsed .nav-more-toggle {
     justify-content: center;
-    width: 100%;
-    margin-left: 0;
-    margin-right: 0;
-    padding-left: 0;
-    padding-right: 0;
-    border-top: 0;
+    width: 42px;
+    height: 32px;
+    margin: 2px auto 0;
+    padding: 0;
 }
 
 .app-sidebar.collapsed .nav-more-toggle span {
@@ -316,13 +500,26 @@
     transform: rotate(180deg);
 }
 
+/* Keep comfortable 44px touch targets on touch screens */
+@media (hover: none), (pointer: coarse) {
+    .nav-item,
+    #sidebar-playlists .nav-item {
+        min-height: var(--hit-target);
+    }
+
+    .nav-header-row .icon-btn-small {
+        min-width: 36px;
+        min-height: 36px;
+    }
+}
+
 /* Backdrop is only used by the mobile drawer. */
 .sidebar-backdrop {
     position: fixed;
     inset: 0;
     z-index: 999;
     border: 0;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
 }

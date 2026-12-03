@@ -147,11 +147,11 @@
     display: none;
 }
 
-/* Grid Section (All Songs) */
+/* Grid Section (All Songs, Playlists, Filtered Results) */
 .songs-grid-section {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: var(--spacing-lg);
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 22px 18px;
 }
 
 /* Horizontal Scroll Section (Recently Added) */
@@ -533,4 +533,1218 @@
 /* A playlist's cover in its head: there for UI themes, not shown in Rainy's own look. */
 .playlist-cover-art {
     display: none;
+}
+
+/* ============================================
+   Library Rework: Compact Stage + Borderless Shelves
+   Uses theme tokens only (docs/THEMES.md).
+   ============================================ */
+
+.library-stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr);
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-xl);
+    align-items: stretch;
+}
+
+/* Left: Full-height auto-scrolling spotlight banner */
+.library-spotlight {
+    position: relative;
+    min-height: 184px;
+    border-radius: var(--radius-card);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+}
+
+.library-spotlight-viewport {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.library-spotlight-track {
+    display: flex;
+    gap: 24px;
+    width: 100%;
+    height: 100%;
+    transform: translate3d(calc(-1 * var(--slide-index, 0) * (100% + 24px)), 0, 0);
+    transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+}
+
+.library-spotlight-track.no-transition {
+    transition: none;
+}
+
+.library-spotlight-slide {
+    flex: 0 0 100%;
+    width: 100%;
+    min-height: 184px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 184px;
+    overflow: hidden;
+}
+
+.library-spotlight-copy {
+    padding: 20px 24px 20px 42px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    min-width: 0;
+}
+
+.library-spotlight-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    font-size: var(--font-size-xs);
+    color: var(--text-tertiary);
+    margin-bottom: 6px;
+}
+
+.library-spotlight-category {
+    color: var(--accent-light);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-spotlight-body {
+    min-width: 0;
+}
+
+.library-spotlight-title {
+    margin: 0 0 4px;
+    font-size: var(--font-size-xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--text-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.library-spotlight-subtitle {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-spotlight-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    margin-top: 16px;
+}
+
+.library-spotlight-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 16px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+    border-radius: var(--radius-full);
+    background: var(--text-primary);
+    color: var(--bg-primary);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    transition: opacity var(--transition-fast), transform var(--transition-fast), background var(--transition-fast);
+}
+
+.library-spotlight-cta svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    fill: currentColor;
+}
+
+.library-spotlight-cta:hover {
+    opacity: 0.92;
+    transform: translateY(-1px);
+}
+
+.library-spotlight-cta:active {
+    transform: translateY(0);
+}
+
+.library-spotlight-cta:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+/* Natural edge arrows: hidden during auto-scroll, fade in softly on hover/focus */
+.library-spotlight-edge {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 4;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease, background var(--transition-fast), transform var(--transition-fast);
+}
+
+.library-spotlight-edge.prev {
+    left: 7px;
+}
+
+.library-spotlight-edge.next {
+    right: 7px;
+}
+
+.library-spotlight:hover .library-spotlight-edge,
+.library-spotlight:focus-within .library-spotlight-edge {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.library-spotlight-edge:hover {
+    background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+    transform: translateY(-50%) scale(1.06);
+}
+
+.library-spotlight-edge:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.library-spotlight-edge svg {
+    width: 18px;
+    height: 18px;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .library-spotlight-edge {
+        opacity: 0.9;
+        pointer-events: auto;
+    }
+}
+
+.library-spotlight-media {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: var(--bg-tertiary);
+    overflow: hidden;
+}
+
+.library-spotlight-media > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.library-spotlight-mosaic {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 2px;
+    width: 100%;
+    height: 100%;
+}
+
+.library-spotlight-mosaic img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.library-spotlight-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-tertiary);
+}
+
+.library-spotlight-placeholder svg {
+    width: 44px;
+    height: 44px;
+    opacity: 0.45;
+}
+
+.library-spotlight-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 4;
+    height: 2px;
+    background: var(--accent-primary);
+    transform-origin: left center;
+    transform: scaleX(0);
+    pointer-events: none;
+}
+
+.library-spotlight-progress.is-running {
+    animation: library-stage-progress var(--stage-duration, 8000ms) linear forwards;
+}
+
+.library-spotlight.is-paused .library-spotlight-progress.is-running {
+    animation-play-state: paused;
+}
+
+@keyframes library-stage-progress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+/* Right: Live Friend Activity card */
+.library-friends-card {
+    min-height: 184px;
+    border-radius: var(--radius-card);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    padding: 15px 18px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.library-friends-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    margin-bottom: 10px;
+}
+
+.library-friends-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.library-friends-title {
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.01em;
+}
+
+.library-friends-online {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--success);
+}
+
+.library-friends-online::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background: var(--success);
+}
+
+.library-friends-add {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    margin-right: -4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-tertiary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.library-friends-add:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border-color: var(--border-subtle);
+}
+
+.library-friends-add:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.library-friends-add svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+.library-friends-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+}
+
+.library-friend-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px;
+    margin: 0 -8px;
+    border-radius: var(--radius-control);
+    cursor: pointer;
+    min-width: 0;
+    outline: none;
+    transition: background var(--transition-fast);
+}
+
+.library-friend-row:hover {
+    background: var(--bg-hover);
+}
+
+.library-friend-row:focus-visible {
+    box-shadow: var(--focus-ring);
+}
+
+.library-friend-avatar {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-full);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.library-friend-row.is-online .library-friend-avatar {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--accent-primary) 30%, var(--border-subtle));
+}
+
+.library-friend-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 9px;
+    height: 9px;
+    border-radius: var(--radius-full);
+    background: var(--text-tertiary);
+    border: 2px solid var(--bg-secondary);
+    opacity: 0.45;
+}
+
+.library-friend-dot.online {
+    background: var(--success);
+    opacity: 1;
+}
+
+.library-friend-info {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+}
+
+.library-friend-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.library-friend-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-friend-row:not(.is-online) .library-friend-name {
+    color: var(--text-secondary);
+}
+
+.library-friend-status {
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-friend-row.is-listening .library-friend-status {
+    color: var(--text-secondary);
+}
+
+/* Subtle 3-bar live equalizer next to listening friend's name */
+.library-friend-eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1.5px;
+    height: 10px;
+    flex-shrink: 0;
+}
+
+.library-friend-eq i {
+    display: block;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent-light);
+    animation: friendEqBounce 1.1s ease-in-out infinite;
+}
+
+.library-friend-eq i:nth-child(1) { height: 6px; animation-delay: 0s; }
+.library-friend-eq i:nth-child(2) { height: 10px; animation-delay: 0.2s; }
+.library-friend-eq i:nth-child(3) { height: 5px; animation-delay: 0.4s; }
+
+@keyframes friendEqBounce {
+    0%, 100% { transform: scaleY(0.45); }
+    50% { transform: scaleY(1); }
+}
+
+.library-friend-track {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.library-friend-track.is-playable {
+    cursor: pointer;
+}
+
+.library-friend-track img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.library-friend-nocover {
+    color: var(--text-tertiary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.library-friend-nocover svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+.library-friend-play {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--bg-primary) 64%, transparent);
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+}
+
+.library-friend-play svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+.library-friend-track.is-playable:hover .library-friend-play,
+.library-friend-track.is-playable:focus-visible .library-friend-play {
+    opacity: 1;
+}
+
+.library-friends-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+    padding: 12px 8px 18px;
+}
+
+.library-friends-face {
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    color: var(--text-tertiary);
+    opacity: 0.7;
+    user-select: none;
+}
+
+.library-friends-empty-text {
+    font-size: 12.5px;
+    color: var(--text-tertiary);
+}
+
+/* Unified Library Header Toolbar */
+.section-header-main {
+    min-width: 0;
+}
+
+.section-header-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
+}
+
+/* Grid-only layout: keep view-toggle in DOM for theme contracts, hidden in Rainy's UI */
+.section-header .view-toggle {
+    display: none;
+}
+
+/* Clean borderless underline filter tabs */
+.library-filter-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 22px;
+}
+
+.library-filter-tab {
+    position: relative;
+    padding: 6px 2px 12px;
+    border: none;
+    background: transparent;
+    color: var(--text-tertiary);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color var(--transition-fast);
+}
+
+.library-filter-tab:hover {
+    color: var(--text-secondary);
+}
+
+.library-filter-tab.active {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.library-filter-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent-primary);
+}
+
+.library-filter-tab:focus-visible {
+    outline: none;
+    color: var(--text-primary);
+    box-shadow: var(--focus-ring);
+    border-radius: var(--radius-xs);
+}
+
+.library-filter-empty {
+    padding: var(--spacing-2xl) var(--spacing-lg);
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+/* Custom Rainy Sort Dropdown (keeps native #sort-select synced for theme contract) */
+.section-sort {
+    position: relative;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.section-sort:hover,
+.section-sort:focus-within {
+    background: transparent;
+    border-color: transparent;
+}
+
+.section-sort .sort-select {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+    pointer-events: none;
+}
+
+.sort-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.sort-trigger:hover,
+.section-sort.is-open .sort-trigger {
+    background: var(--bg-tertiary);
+    border-color: var(--border-color);
+    color: var(--text-primary);
+}
+
+.sort-trigger:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.sort-trigger-icon {
+    width: 15px;
+    height: 15px;
+    color: var(--text-tertiary);
+}
+
+.sort-trigger-chevron {
+    width: 16px;
+    height: 16px;
+    color: var(--text-tertiary);
+    transition: transform var(--transition-fast);
+}
+
+.section-sort.is-open .sort-trigger-chevron {
+    transform: rotate(180deg);
+    color: var(--text-primary);
+}
+
+.sort-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 60;
+    min-width: 176px;
+    padding: 6px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--bg-secondary) 94%, var(--bg-elevated));
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    animation: sortMenuPop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sortMenuPop {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.sort-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: 8px 10px;
+    border: none;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.sort-option:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.sort-option.active {
+    background: var(--surface-accent);
+    color: var(--accent-light);
+    font-weight: 600;
+}
+
+.sort-option-check {
+    width: 15px;
+    height: 15px;
+    opacity: 0;
+    color: var(--accent-light);
+    flex-shrink: 0;
+}
+
+.sort-option.active .sort-option-check {
+    opacity: 1;
+}
+
+/* Clean Library header bar (title left, borderless underline tabs right, stats hidden) */
+html[data-view="library"] .section-header {
+    align-items: flex-end;
+    margin-bottom: var(--spacing-xl);
+    padding-bottom: 0;
+    gap: var(--spacing-md);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+html[data-view="library"] .section-header .title-row {
+    display: flex;
+    align-items: center;
+    padding-bottom: 10px;
+}
+
+html[data-view="library"] .section-title {
+    font-size: 21px;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+}
+
+html[data-view="library"] #library-subtitle {
+    display: none;
+}
+
+/* Keep #library-stats in DOM for themes (contract.json), hidden in Rainy's default look */
+html[data-view="library"] .library-stats {
+    display: none;
+}
+
+/* Personal Home Shelves in Library "All" View (Your Playlists + On Repeat) */
+.library-curated-shelves {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+    margin-bottom: var(--spacing-xl);
+}
+
+.library-shelf-more {
+    padding: 4px 8px;
+    margin-right: -8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-tertiary);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.library-shelf-more:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.library-shelf-more:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+/* Refresh icon button on On Repeat / Quick Picks */
+.library-shelf-refresh {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--text-tertiary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.library-shelf-refresh:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border-color: var(--border-subtle);
+}
+
+.library-shelf-refresh:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.library-shelf-refresh svg {
+    width: 17px;
+    height: 17px;
+    fill: currentColor;
+}
+
+.library-shelf-refresh.is-spinning svg {
+    animation: shelfRefreshSpin 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes shelfRefreshSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+/* Horizontal shelf mouse navigation: frosted edge arrows + smooth drag */
+.horizontal-scroll-content.is-dragging {
+    cursor: grabbing;
+    user-select: none;
+    scroll-behavior: auto;
+}
+
+.shelf-scroll-btn {
+    position: absolute;
+    top: 94px;
+    transform: translateY(-50%);
+    z-index: 6;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--bg-primary) 78%, var(--bg-secondary));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-md);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease, background var(--transition-fast), transform var(--transition-fast);
+}
+
+.shelf-scroll-btn.prev { left: 10px; }
+.shelf-scroll-btn.next { right: 10px; }
+
+.horizontal-scroll-container:hover .shelf-scroll-btn:not(.is-edge),
+.horizontal-scroll-container:focus-within .shelf-scroll-btn:not(.is-edge) {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.shelf-scroll-btn.is-edge {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.shelf-scroll-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-elevated));
+    transform: translateY(-50%) scale(1.06);
+}
+
+.shelf-scroll-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.shelf-scroll-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .shelf-scroll-btn {
+        display: none;
+    }
+}
+
+/* Unified borderless cover-first shelf cards (matches Recently Added & All Songs) */
+.library-shelf-card {
+    flex: 0 0 172px;
+    width: 172px;
+    cursor: pointer;
+    outline: none;
+}
+
+.library-shelf-art {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--bg-primary) 45%, transparent),
+                inset 0 0 0 1px var(--border-subtle);
+}
+
+.library-shelf-art > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.library-shelf-card:hover .library-shelf-art > img {
+    transform: scale(1.035);
+}
+
+.library-shelf-nocover {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-tertiary);
+}
+
+.library-shelf-nocover svg {
+    width: 44px;
+    height: 44px;
+    fill: currentColor;
+    opacity: 0.55;
+}
+
+.library-shelf-overlay {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 54%, transparent) 0%, transparent 48%);
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 10px;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+}
+
+.library-shelf-card:hover .library-shelf-overlay,
+.library-shelf-card:focus-within .library-shelf-overlay {
+    opacity: 1;
+}
+
+.library-shelf-play {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-full);
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: var(--shadow-md);
+    transform: translateY(6px);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background var(--transition-fast);
+}
+
+.library-shelf-card:hover .library-shelf-play,
+.library-shelf-card:focus-within .library-shelf-play {
+    transform: translateY(0);
+}
+
+.library-shelf-play:hover {
+    background: var(--accent-light);
+    transform: scale(1.06);
+}
+
+.library-shelf-play svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+}
+
+.library-shelf-info {
+    padding: 9px 2px 2px 1px;
+}
+
+.library-shelf-title {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-primary);
+    margin-bottom: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-shelf-sub {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.library-shelf-card:focus-visible .library-shelf-art {
+    box-shadow: var(--focus-ring);
+}
+
+/* Tighter section rhythm in Library view */
+html[data-view="library"] .songs-grid {
+    gap: var(--spacing-xl);
+}
+
+html[data-view="library"] .section-heading {
+    font-size: var(--font-size-base);
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+html[data-view="library"] .section-header-row {
+    margin-bottom: var(--spacing-md);
+}
+
+html[data-view="library"] .library-section:not(:has(.section-header-row)) .section-heading {
+    margin-bottom: var(--spacing-md);
+}
+
+.horizontal-scroll-content {
+    gap: 18px;
+}
+
+@media (max-width: 1024px) {
+    .library-stage {
+        grid-template-columns: 1fr;
+    }
+
+    .library-friends-card {
+        min-height: auto;
+    }
+}
+
+@media (max-width: 768px) {
+    .library-friends-card {
+        padding: 14px 16px;
+    }
+
+    .library-spotlight,
+    .library-spotlight-slide {
+        min-height: 156px;
+    }
+
+    .library-spotlight-slide {
+        grid-template-columns: minmax(0, 1fr) 120px;
+    }
+
+    .library-spotlight-copy {
+        padding: 14px 16px;
+    }
+
+    .library-spotlight-title {
+        font-size: var(--font-size-base);
+    }
+
+    .library-spotlight-subtitle {
+        font-size: var(--font-size-xs);
+    }
+
+    html[data-view="library"] .section-header {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: var(--spacing-xs);
+    }
+
+    html[data-view="library"] .section-header .title-row {
+        padding-bottom: 2px;
+    }
+
+    .library-filter-tabs {
+        gap: 18px;
+        overflow-x: auto;
+        max-width: 100%;
+    }
+
+    .library-filter-tab {
+        padding: 6px 2px 10px;
+        flex-shrink: 0;
+    }
+
+    .songs-grid-section {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px 14px;
+    }
+
+    .song-card-horizontal,
+    .library-shelf-card {
+        flex-basis: 148px;
+        width: 148px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .library-spotlight-progress.is-running,
+    .sort-menu,
+    .library-friend-eq i {
+        animation: none;
+    }
+
+    .library-spotlight-track {
+        transition: none;
+    }
 }

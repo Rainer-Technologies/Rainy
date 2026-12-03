@@ -27,42 +27,60 @@
     margin-top: var(--spacing-xs);
 }
 
-/* Song Card */
-.song-card {
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
+/* Song Card — unified borderless cover-first style across Library, Playlists, Artists & Mixes */
+.song-card,
+.song-card-horizontal {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    overflow: visible;
     cursor: pointer;
-    transition: all var(--transition-base);
     position: relative;
 }
 
-.song-card:hover {
-    transform: translateY(-4px);
-    border-color: var(--accent-primary);
-    box-shadow: var(--shadow-lg), var(--shadow-glow);
+.song-card-horizontal {
+    flex-shrink: 0;
+    width: 172px;
 }
 
-.song-card.playing {
-    border-color: var(--accent-primary);
-    box-shadow: var(--shadow-glow);
+.song-card:hover,
+.song-card-horizontal:hover,
+.song-card.playing,
+.song-card-horizontal.playing {
+    transform: none;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
 }
 
 .song-artwork {
     aspect-ratio: 1;
-    background: linear-gradient(135deg, var(--bg-tertiary) 0%, var(--bg-elevated) 100%);
+    width: 100%;
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--bg-primary) 45%, transparent),
+                inset 0 0 0 1px var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: center;
     position: relative;
     overflow: hidden;
+    transition: box-shadow var(--transition-fast);
+}
+
+.song-card.playing .song-artwork,
+.song-card-horizontal.playing .song-artwork {
+    box-shadow: 0 0 0 2px var(--accent-primary),
+                0 6px 18px color-mix(in srgb, var(--bg-primary) 45%, transparent);
 }
 
 .song-artwork svg {
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
     fill: var(--text-tertiary);
+    opacity: 0.55;
 }
 
 .song-artwork img,
@@ -70,208 +88,172 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
+}
+
+.song-card .song-artwork img,
+.song-card-horizontal .song-artwork img {
+    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.song-card:hover .song-artwork img,
+.song-card-horizontal:hover .song-artwork img {
+    transform: scale(1.035);
 }
 
 .song-artwork-overlay {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 54%, transparent) 0%, transparent 48%);
     display: flex;
-    align-items: center;
-    justify-content: center;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 10px;
     opacity: 0;
     transition: opacity var(--transition-fast);
 }
 
-.song-card:hover .song-artwork-overlay {
-    opacity: 1;
-}
-
-.song-card.playing .song-artwork-overlay {
+.song-card:hover .song-artwork-overlay,
+.song-card.playing .song-artwork-overlay,
+.song-card-horizontal:hover .song-artwork-overlay,
+.song-card-horizontal.playing .song-artwork-overlay {
     opacity: 1;
 }
 
 .play-btn-overlay {
-    width: 56px;
-    height: 56px;
-    background: var(--accent-gradient);
+    width: 38px;
+    height: 38px;
+    background: var(--accent-primary);
     border-radius: var(--radius-full);
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: var(--shadow-md);
-    transform: scale(0.9);
-    transition: transform var(--transition-fast);
+    transform: translateY(6px);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background var(--transition-fast);
 }
 
-.song-card:hover .play-btn-overlay {
-    transform: scale(1);
+.song-card:hover .play-btn-overlay,
+.song-card.playing .play-btn-overlay,
+.song-card-horizontal:hover .play-btn-overlay,
+.song-card-horizontal.playing .play-btn-overlay {
+    transform: translateY(0);
+}
+
+.song-card .play-btn-overlay:hover,
+.song-card-horizontal .play-btn-overlay:hover {
+    background: var(--accent-light);
+    transform: scale(1.06);
 }
 
 .play-btn-overlay svg {
-    width: 24px;
-    height: 24px;
-    fill: white;
-    margin-left: 3px;
+    width: 18px;
+    height: 18px;
+    fill: var(--text-on-accent);
+    margin-left: 1px;
 }
 
-.song-card.playing .play-btn-overlay svg {
+.song-card.playing .play-btn-overlay svg,
+.song-card-horizontal.playing .play-btn-overlay svg {
     margin-left: 0;
 }
 
 .song-info {
-    padding: var(--spacing-md);
+    padding: 9px 28px 2px 1px;
 }
 
 .song-title {
-    font-size: var(--font-size-base);
+    font-size: var(--font-size-sm);
     font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-bottom: var(--spacing-xs);
+    margin-bottom: 2px;
+}
+
+.song-card.playing .song-title,
+.song-card-horizontal.playing .song-title {
+    color: var(--accent-light);
 }
 
 .song-artist {
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-xs);
     color: var(--text-secondary);
+    line-height: 1.3;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .song-duration {
-    font-size: var(--font-size-xs);
-    color: var(--text-tertiary);
-    margin-top: var(--spacing-xs);
+    display: none;
 }
 
-/* Horizontal Song Card */
-.song-card-horizontal {
-    flex-shrink: 0;
-    width: 180px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    cursor: pointer;
-    transition: all var(--transition-base);
-    position: relative;
-}
-
-.song-card-horizontal:hover {
-    transform: translateY(-4px);
-    border-color: var(--accent-primary);
-    box-shadow: var(--shadow-lg), var(--shadow-glow);
-}
-
-.song-card-horizontal .song-artwork {
-    aspect-ratio: 1;
-    width: 100%;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    overflow: hidden;
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, var(--bg-tertiary) 0%, var(--bg-elevated) 100%);
-}
-
-.song-card-horizontal .song-artwork img,
-.song-card-horizontal .song-artwork svg {
-    width: 100%;
-    height: 100%;
-}
-
-.song-card-horizontal .song-artwork img {
-    object-fit: cover;
-}
-
-.song-card-horizontal .song-artwork>svg {
-    width: 48px;
-    height: 48px;
-    object-fit: none;
-    fill: var(--text-tertiary);
-}
-
-.song-card-horizontal .song-menu-btn {
-    position: absolute;
-    top: var(--spacing-sm);
-    right: var(--spacing-sm);
-    z-index: 10;
-    opacity: 0;
-}
-
-.song-card-horizontal:hover .song-menu-btn {
-    opacity: 1;
-}
-
-.song-card-horizontal:hover .song-artwork-overlay {
-    opacity: 1;
-}
-
-.song-card-horizontal .play-btn-overlay {
-    width: 56px;
-    height: 56px;
-    background: var(--accent-gradient);
-    border-radius: var(--radius-full);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: var(--shadow-md);
-    transform: scale(0.9);
-    transition: transform var(--transition-fast);
-}
-
-.song-card-horizontal:hover .play-btn-overlay {
-    transform: scale(1);
-}
-
-.song-card-horizontal .play-btn-overlay svg {
-    width: 24px;
-    height: 24px;
-    fill: white;
-    margin-left: 3px;
-}
-
-/* Song Menu Button */
+/* Song Menu Button (base for list rows) */
 .song-menu-btn {
     position: absolute;
     top: var(--spacing-sm);
     right: var(--spacing-sm);
     width: 32px;
     height: 32px;
-    background: rgba(0, 0, 0, 0.6);
+    min-width: var(--hit-target);
+    min-height: var(--hit-target);
+    background: color-mix(in srgb, var(--bg-primary) 64%, transparent);
     backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border: none;
     border-radius: var(--radius-full);
+    color: var(--text-primary);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     opacity: 0;
-    transition: all var(--transition-fast);
+    transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
     z-index: 10;
-}
-
-.song-menu-btn {
-    min-width: var(--hit-target);
-    min-height: var(--hit-target);
-}
-
-.song-card:hover .song-menu-btn,
-.song-row:hover .song-menu-btn {
-    opacity: 1;
-}
-
-.song-menu-btn:hover {
-    background: rgba(0, 0, 0, 0.8);
-    transform: scale(1.1);
 }
 
 .song-menu-btn svg {
     width: 16px;
     height: 16px;
-    fill: white;
+    fill: currentColor;
+}
+
+.song-menu-btn:hover {
+    background: var(--bg-elevated);
+}
+
+/* On cover-first cards, tuck 3-dots cleanly beside the title instead of over the cover */
+.song-card .song-menu-btn,
+.song-card-horizontal .song-menu-btn {
+    top: auto;
+    bottom: 6px;
+    right: -2px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    color: var(--text-tertiary);
+}
+
+.song-card .song-menu-btn:hover,
+.song-card-horizontal .song-menu-btn:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.song-card:hover .song-menu-btn,
+.song-card:focus-within .song-menu-btn,
+.song-card-horizontal:hover .song-menu-btn,
+.song-card-horizontal:focus-within .song-menu-btn,
+.song-row:hover .song-menu-btn {
+    opacity: 1;
 }
 
 /* Hover should decorate an action, not be the only way to discover it. */
@@ -291,6 +273,10 @@
 
 .song-card:focus-visible,
 .song-card-horizontal:focus-visible {
-    outline: 2px solid var(--accent-primary);
-    outline-offset: 3px;
+    outline: none;
+}
+
+.song-card:focus-visible .song-artwork,
+.song-card-horizontal:focus-visible .song-artwork {
+    box-shadow: var(--focus-ring);
 }

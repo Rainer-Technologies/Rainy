@@ -6,8 +6,10 @@ import { Result } from './helper/result.js';
 import { Router, View } from './helper/router.js';
 import { setIcon } from './helper/icons.js';
 import { Library } from './modules/library.js';
+import { LibraryStage, wireHorizontalShelf } from './modules/libraryStage.js';
 import { LibraryWatcher } from './modules/libraryWatcher.js';
 import { Playlists, playlistDisplayName } from './modules/playlists.js';
+import { SidebarResizer } from './modules/sidebarResize.js';
 import { Utils } from './modules/utils.js';
 import { browserLanguage, fillLanguageSelect, getLanguage, onThemeWordsChange, setLanguage, t } from './i18n/index.js';
 import { useAuthService } from "./services/auth.js";
@@ -82,8 +84,7 @@ export class RainyApp {
         this.user = null;
         this.songs = [];
         this.filteredSongs = [];
-        const savedViewMode = localStorage.getItem('rainy_library_view_mode');
-        this.currentViewMode = savedViewMode === 'list' ? 'list' : 'grid'; // 'grid' or 'list'
+        this.currentViewMode = 'grid';
         this.selectedSong = null; // For context menu
         this.listSortOrder = 'none'; // 'none', 'asc', 'desc'
         this.currentSort = 'default';
@@ -94,6 +95,7 @@ export class RainyApp {
         // Picks up songs/playlists added elsewhere (other tabs, devices,
         // users, background imports) without a reload.
         this.libraryWatcher = new LibraryWatcher(this);
+        this.libraryStage = new LibraryStage(this);
 
         useContext().set('app', this);
 
@@ -120,6 +122,13 @@ export class RainyApp {
             'aria-expanded',
             String(!this.isMobileViewport() && !isCollapsed)
         );
+        this.sidebarResizer = new SidebarResizer({
+            sidebar: document.querySelector('.app-sidebar'),
+            resizer: document.getElementById('sidebar-resizer'),
+            isMobileViewport: () => this.isMobileViewport(),
+            onCollapseChange: (collapsed) => this.setSidebarCollapsed(collapsed),
+        });
+        this.sidebarResizer.init();
 
         // Restore the "More" nav section (Recently Played / Smart Mix / Discover)
         this.setMoreNavigationOpen(this.loadMoreNavigationPref());
@@ -246,9 +255,23 @@ export class RainyApp {
             settingsSearchInput?.focus();
         });
 
-        // Header search filters the library in place.
+        // Header search opens the unified Global Search command palette with a morph transition.
         const searchInput = document.getElementById('search-input');
+        const headerSearch = searchInput?.closest('.header-search');
         if (searchInput) {
+            const launchGlobalSearch = (e) => {
+                if (!window.globalSearch) return;
+                e.preventDefault();
+                searchInput.blur();
+                window.globalSearch.open({ originEl: headerSearch || searchInput });
+            };
+            searchInput.addEventListener('mousedown', launchGlobalSearch);
+            searchInput.addEventListener('click', launchGlobalSearch);
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    launchGlobalSearch(e);
+                }
+            });
             searchInput.addEventListener('input', (e) => this.handleSearch(e.target.value));
         }
 
@@ -271,6 +294,7 @@ export class RainyApp {
                 headerLeft?.classList.toggle('collapsed', isCollapsed);
                 document.getElementById('sidebar-toggle')?.setAttribute('aria-expanded', String(!isCollapsed));
             }
+            this.sidebarResizer?.sync();
         });
 
         document.getElementById('sidebar-backdrop')?.addEventListener('click', () => {
@@ -958,6 +982,21 @@ export class RainyApp {
         document.getElementById('user-menu-trigger')?.setAttribute('aria-expanded', 'false');
     }
 
+    setSidebarCollapsed(isCollapsed) {
+        const sidebar = document.querySelector('.app-sidebar');
+        const headerLeft = document.querySelector('.header-left');
+        if (!sidebar) return;
+
+        sidebar.classList.toggle('collapsed', isCollapsed);
+        // Sync header-left width for browsers without :has() support
+        if (headerLeft) {
+            headerLeft.classList.toggle('collapsed', isCollapsed);
+        }
+        localStorage.setItem('sidebarCollapsed', isCollapsed);
+        document.getElementById('sidebar-toggle')?.setAttribute('aria-expanded', String(!isCollapsed));
+        this.sidebarResizer?.sync();
+    }
+
     toggleSidebar() {
         const sidebar = document.querySelector('.app-sidebar');
         const headerLeft = document.querySelector('.header-left');
@@ -969,17 +1008,11 @@ export class RainyApp {
             headerLeft?.classList.remove('collapsed');
             this.setSidebarBackdrop(isOpen);
             document.getElementById('sidebar-toggle')?.setAttribute('aria-expanded', String(isOpen));
+            this.sidebarResizer?.sync();
             return;
         }
 
-        sidebar.classList.toggle('collapsed');
-        const isCollapsed = sidebar.classList.contains('collapsed');
-        // Sync header-left width for browsers without :has() support
-        if (headerLeft) {
-            headerLeft.classList.toggle('collapsed', isCollapsed);
-        }
-        localStorage.setItem('sidebarCollapsed', isCollapsed);
-        document.getElementById('sidebar-toggle')?.setAttribute('aria-expanded', String(!isCollapsed));
+        this.setSidebarCollapsed(!sidebar.classList.contains('collapsed'));
     }
 
     isMobileViewport() {
@@ -1956,6 +1989,7 @@ export class RainyApp {
             this.updateViewModeControls();
             this.renderSections();
             this.updateStats();
+            this.libraryStage?.refresh();
 
             // Restore last played song only on initial load (when player has no active playback)
             // Don't restore if player is already playing or has a song loaded
@@ -2012,6 +2046,7 @@ export class RainyApp {
         } else {
             this.updateViewModeControls();
             this.updateStats();
+            this.libraryStage?.refresh({ soft: false });
         }
 
         if (main) main.scrollTop = scrollTop;
@@ -2053,6 +2088,9 @@ export class RainyApp {
 
         // Bind click events
         this.bindSongEvents();
+        songsGrid.querySelectorAll('.horizontal-scroll-container').forEach((el) => {
+            wireHorizontalShelf(el);
+        });
     }
 
     bindSongEvents() {
@@ -2087,12 +2125,51 @@ export class RainyApp {
             });
         });
 
-        // Bind sort dropdown
+        // Bind sort dropdown (native select + custom Rainy popover)
         const sortSelect = document.getElementById('sort-select');
         if (sortSelect) {
             sortSelect.addEventListener('change', (e) => {
                 this.applySortFilter(e.target.value);
             });
+        }
+        const sortDropdown = document.getElementById('library-sort-dropdown');
+        const sortTrigger = document.getElementById('sort-trigger');
+        const sortMenu = document.getElementById('sort-menu');
+        if (this._closeSortMenuHandler) {
+            document.removeEventListener('click', this._closeSortMenuHandler);
+            document.removeEventListener('keydown', this._closeSortMenuKeyHandler);
+            this._closeSortMenuHandler = null;
+            this._closeSortMenuKeyHandler = null;
+        }
+        if (sortDropdown && sortTrigger && sortMenu && sortSelect) {
+            const setOpen = (open) => {
+                sortMenu.classList.toggle('hidden', !open);
+                sortDropdown.classList.toggle('is-open', open);
+                sortTrigger.setAttribute('aria-expanded', String(open));
+            };
+            sortTrigger.addEventListener('click', (e) => {
+                e.stopPropagation();
+                setOpen(sortMenu.classList.contains('hidden'));
+            });
+            sortMenu.querySelectorAll('.sort-option').forEach((opt) => {
+                opt.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const val = opt.dataset.value;
+                    setOpen(false);
+                    if (val && val !== sortSelect.value) {
+                        sortSelect.value = val;
+                        sortSelect.dispatchEvent(new Event('change'));
+                    }
+                });
+            });
+            this._closeSortMenuHandler = (e) => {
+                if (!sortDropdown.contains(e.target)) setOpen(false);
+            };
+            this._closeSortMenuKeyHandler = (e) => {
+                if (e.key === 'Escape') setOpen(false);
+            };
+            document.addEventListener('click', this._closeSortMenuHandler);
+            document.addEventListener('keydown', this._closeSortMenuKeyHandler);
         }
 
         this.bindRightClickEvents(songsGrid);
@@ -2365,6 +2442,8 @@ export class RainyApp {
             document.getElementById('search-input').value = query;
         }
 
+        this.libraryStage?.setSearchActive(Boolean(searchTerm));
+
         if (!searchTerm) {
             this.filteredSongs = [...this.songs];
             this.renderSections();
@@ -2409,6 +2488,7 @@ export class RainyApp {
     teardownSession() {
         window.player?.shutdownSession();
         this.libraryWatcher.stop();
+        this.libraryStage?.reset();
         window.friendsModule?.stop();
         window.chatModule?.stop();
         window.listenModule?.stop();
@@ -2515,14 +2595,17 @@ export class RainyApp {
 
     // Method to update song playing state
     updatePlayingState(songId) {
-        // Remove playing class from all cards/rows
-        document.querySelectorAll('.song-card, .song-row').forEach(el => {
+        // Remove playing class from all song cards (grid & horizontal) and rows
+        document.querySelectorAll('.song-card, .song-card-horizontal, .song-row').forEach(el => {
             el.classList.remove('playing');
         });
 
-        // Add playing class to current song
-        if (songId) {
-            document.querySelectorAll(`[data-id="${songId}"]`).forEach(el => {
+        // Add playing class only to matching song items
+        if (songId != null) {
+            const safeId = CSS.escape(String(songId));
+            document.querySelectorAll(
+                `.song-card[data-id="${safeId}"], .song-card-horizontal[data-id="${safeId}"], .song-row[data-id="${safeId}"]`
+            ).forEach(el => {
                 el.classList.add('playing');
             });
         }
@@ -2636,6 +2719,7 @@ export class RainyApp {
             Utils.escapeHtml,
             (id) => this.openPlaylist(id)
         );
+        this.libraryStage?.refreshCuratedShelves?.();
 
     }
 
@@ -3020,8 +3104,13 @@ export class RainyApp {
 
         // Clear search
         document.getElementById('search-input').value = '';
+        if (this.libraryStage) {
+            this.libraryStage.activeFilter = 'all';
+            this.libraryStage.setSearchActive(false);
+        }
 
         this.renderSections();
+        this.libraryStage?.refresh({ soft: true });
     }
 
     switchToDiscoverView(query = null, { updateUrl = true } = {}) {

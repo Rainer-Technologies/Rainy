@@ -301,7 +301,8 @@
                         <path
                             d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
                     </svg>
-                    <input type="text" id="search-input" placeholder="Search songs, artists..." aria-label="Search your library" data-i18n-attr="aria-label placeholder">
+                    <input type="text" id="search-input" placeholder="Search songs, artists..." aria-label="Search your library" data-i18n-attr="aria-label placeholder" readonly>
+                    <kbd class="header-search-kbd" aria-hidden="true">/</kbd>
                 </div>
 
                 <button type="button" class="header-icon-btn shortcuts-btn" id="shortcuts-btn"
@@ -437,16 +438,56 @@
                         </div>
                     </div>
                 </nav>
+                <div class="sidebar-resizer" id="sidebar-resizer" role="separator"
+                    aria-orientation="vertical" aria-label="Resize navigation"
+                    aria-valuemin="160" aria-valuemax="480" tabindex="0"
+                    title="Drag to resize · Double-click to reset"
+                    data-i18n-attr="aria-label title"></div>
             </aside>
             <button data-part="sidebar-backdrop" class="sidebar-backdrop hidden" id="sidebar-backdrop" type="button"
                 aria-label="Close navigation" aria-hidden="true" data-i18n-attr="aria-label"></button>
             <main data-part="main" class="app-main" id="app-main">
+                <!-- Library Stage: Compact rotating spotlight + Live Friend Activity -->
+                <section data-part="library-stage" class="library-stage hidden" id="library-stage" aria-label="Library highlights" data-i18n-attr="aria-label">
+                    <div class="library-spotlight" id="library-spotlight">
+                        <div class="library-spotlight-viewport">
+                            <div class="library-spotlight-track" id="library-spotlight-track"></div>
+                        </div>
+                        <button type="button" class="library-spotlight-edge prev" id="library-spotlight-prev" aria-label="Previous highlight" data-i18n-attr="aria-label">
+                            <svg data-icon="chevron-left" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z" />
+                            </svg>
+                        </button>
+                        <button type="button" class="library-spotlight-edge next" id="library-spotlight-next" aria-label="Next highlight" data-i18n-attr="aria-label">
+                            <svg data-icon="chevron-right" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z" />
+                            </svg>
+                        </button>
+                        <div class="library-spotlight-progress" id="library-spotlight-progress" aria-hidden="true"></div>
+                    </div>
+
+                    <aside class="library-friends-card" id="library-friends-card" aria-label="Friend Activity" data-i18n-attr="aria-label">
+                        <div class="library-friends-head">
+                            <div class="library-friends-title-group">
+                                <span class="library-friends-title" data-i18n>Friend Activity</span>
+                                <span class="library-friends-online hidden" id="library-friends-online"></span>
+                            </div>
+                            <button type="button" class="library-friends-add" id="library-friends-open" title="Add Friends" aria-label="Add Friends" data-i18n-attr="title aria-label">
+                                <svg data-icon="add" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="library-friends-list" id="library-friends-list"></div>
+                    </aside>
+                </section>
+
                 <div data-part="section-header" class="section-header">
                     <!-- A playlist's cover: shown by UI themes that want it (Rainy's own look does not). -->
                     <div data-part="playlist-cover" class="playlist-cover-art hidden" id="playlist-cover-art" aria-hidden="true">
                         <img id="playlist-cover-img" alt="" decoding="async" hidden>
                     </div>
-                    <div>
+                    <div class="section-header-main">
                         <div class="title-row">
                             <h1 data-part="view-title" class="section-title" data-i18n>Your Library</h1>
                             <div class="playlist-menu-container hidden" id="playlist-menu-container">
@@ -529,18 +570,25 @@
                         </div>
                     </div>
 
-                    <div class="view-toggle">
-                        <button class="view-toggle-btn active" id="grid-view-btn" type="button" title="Grid View" aria-label="Grid view" aria-pressed="true" data-i18n-attr="title aria-label">
-                            <svg data-icon="grid-view" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                                <path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z" />
-                            </svg>
-                        </button>
-                        <button class="view-toggle-btn" id="list-view-btn" type="button" title="List View" aria-label="List view" aria-pressed="false" data-i18n-attr="title aria-label">
-                            <svg data-icon="list-view" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                                <path
-                                    d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
-                            </svg>
-                        </button>
+                    <div class="section-header-controls">
+                        <div class="library-filter-tabs" id="library-filter-tabs" role="tablist" aria-label="Library filters" data-i18n-attr="aria-label">
+                            <button type="button" class="library-filter-tab active" data-filter="all" role="tab" aria-selected="true" data-i18n>All</button>
+                            <button type="button" class="library-filter-tab" data-filter="favorites" role="tab" aria-selected="false" data-i18n>Favorites</button>
+                            <button type="button" class="library-filter-tab" data-filter="recent" role="tab" aria-selected="false" data-i18n>Recent</button>
+                        </div>
+                        <div class="view-toggle">
+                            <button class="view-toggle-btn active" id="grid-view-btn" type="button" title="Grid View" aria-label="Grid view" aria-pressed="true" data-i18n-attr="title aria-label">
+                                <svg data-icon="grid-view" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z" />
+                                </svg>
+                            </button>
+                            <button class="view-toggle-btn" id="list-view-btn" type="button" title="List View" aria-label="List view" aria-pressed="false" data-i18n-attr="title aria-label">
+                                <svg data-icon="list-view" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                    <path
+                                        d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -575,6 +623,9 @@
                     <h3 data-i18n>No Music Found</h3>
                     <p data-i18n>Add some music files to your library folder and refresh to see them here.</p>
                 </div>
+
+                <!-- Curated Mix & Recommendation Shelves (shown in Library "All" view) -->
+                <div class="library-curated-shelves hidden" id="library-curated-shelves"></div>
 
                 <!-- Songs Grid View -->
                 <div data-part="song-grid" id="songs-grid" class="songs-grid"></div>

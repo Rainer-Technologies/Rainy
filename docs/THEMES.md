@@ -139,6 +139,7 @@ Regions of the page carry a `data-part` attribute. Select them with `[data-part~
 | `nav-title` | The title of a group of the navigation, where it is only a title (Library, Playlists). *May be hidden.* |
 | `playlists` | The list of playlists in the sidebar. |
 | `main` | The scrolling area where every view is shown. |
+| `library-stage` | The top spotlight banner and Friend Activity card of the library view. |
 | `section-header` | The title row of the library and playlist views, with the grid/list toggle. |
 | `playlist-cover` | A playlist's cover in its head: its picture (an `img`, hidden when the playlist has none). Rainy's own look does not show it; a theme may. *May be hidden.* |
 | `button-label` | The words of a button that also has an icon and tells screen readers what it does (a playlist's or an album's Play). *May be hidden*, which leaves the icon. |

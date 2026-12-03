@@ -293,6 +293,12 @@
       "static": true
     },
     {
+      "part": "library-stage",
+      "selector": "[data-part~=\"library-stage\"]",
+      "description": "The top spotlight banner and Friend Activity card of the library view.",
+      "static": true
+    },
+    {
       "part": "section-header",
       "selector": "[data-part~=\"section-header\"]",
       "description": "The title row of the library and playlist views, with the grid/list toggle.",
