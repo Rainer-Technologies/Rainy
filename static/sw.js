@@ -1,7 +1,7 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v75';
+const CACHE_NAME = 'rainy-v77';
 const THEME_CACHE = 'rainy-themes-v1';
 const SHELL_ASSETS = [
   '/',

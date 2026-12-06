@@ -38,6 +38,7 @@
     overflow: visible;
     cursor: pointer;
     position: relative;
+    contain: layout style;
 }
 
 .song-card-horizontal {
@@ -67,7 +68,12 @@
     justify-content: center;
     position: relative;
     overflow: hidden;
-    transition: box-shadow var(--transition-fast);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow var(--transition-fast);
+}
+
+.song-card:active .song-artwork,
+.song-card-horizontal:active .song-artwork {
+    transform: scale(0.98);
 }
 
 .song-card.playing .song-artwork,
@@ -93,12 +99,17 @@
 
 .song-card .song-artwork img,
 .song-card-horizontal .song-artwork img {
-    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .song-card:hover .song-artwork img,
 .song-card-horizontal:hover .song-artwork img {
     transform: scale(1.035);
+}
+
+.song-card:active .song-artwork img,
+.song-card-horizontal:active .song-artwork img {
+    transform: scale(1.01);
 }
 
 .song-artwork-overlay {
@@ -144,6 +155,11 @@
 .song-card-horizontal .play-btn-overlay:hover {
     background: var(--accent-light);
     transform: scale(1.06);
+}
+
+.song-card .play-btn-overlay:active,
+.song-card-horizontal .play-btn-overlay:active {
+    transform: scale(0.94);
 }
 
 .play-btn-overlay svg {
@@ -279,4 +295,20 @@
 .song-card:focus-visible .song-artwork,
 .song-card-horizontal:focus-visible .song-artwork {
     box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .song-artwork,
+    .song-card .song-artwork img,
+    .song-card-horizontal .song-artwork img,
+    .play-btn-overlay {
+        transition: none;
+    }
+
+    .song-card:hover .song-artwork img,
+    .song-card-horizontal:hover .song-artwork img,
+    .song-card:active .song-artwork,
+    .song-card-horizontal:active .song-artwork {
+        transform: none;
+    }
 }

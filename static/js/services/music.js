@@ -68,7 +68,7 @@ export class MusicService extends Service {
 
     /** @returns {Promise<Result<LibraryModel, ErrorModel | ResponseError>>} */
     library() {
-        return this.wrap(RequestHelper.request(this.url('/library')));
+        return this.wrap(RequestHelper.request(this.url('/library'), { cache: 'no-store' }));
     }
 
     /**
@@ -77,7 +77,7 @@ export class MusicService extends Service {
      * @returns {Promise<Result<LibraryVersionModel, ErrorModel | ResponseError>>}
      */
     libraryVersion() {
-        return this.wrap(RequestHelper.request(this.url('/library/version')));
+        return this.wrap(RequestHelper.request(this.url('/library/version'), { cache: 'no-store' }));
     }
 
     /**

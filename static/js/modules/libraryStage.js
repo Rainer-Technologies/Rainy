@@ -1,11 +1,12 @@
 /**
  * Rainy Music Player - Library Stage Module
  *
- * Powers the reworked Library header experience:
+ * Powers the Library header experience:
  *  - Compact auto-scrolling spotlight banner (2-4 user-relevant highlights:
  *    Smart Mix, Recently Added, Insights, and active Listen Together sessions)
- *  - Quick Play 2x2 launcher deck (Shuffle All, Favorites, Endless Mix, Rediscover)
- *  - Quick Library filter tabs (All, Favorites, Recent, Albums)
+ *  - Live Friend Activity card
+ *  - Quick Library filter tabs (All, Favorites, Recent) with sliding indicator
+ *  - Curated borderless horizontal shelves (Your Playlists, On Repeat / Quick Picks)
  */
 import { PLAYLIST_ICONS, playlistIconName } from '../data/playlist-icons.js';
 import { useContext } from '../helper/context.js';
@@ -31,96 +32,228 @@ const ICON_MORE = '<svg data-icon="more-vert" viewBox="0 0 24 24" fill="currentC
 const ICON_PREV = '<svg data-icon="chevron-left" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>';
 const ICON_NEXT = '<svg data-icon="chevron-right" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg>';
 
+const shelfCleanups = new WeakMap();
+
+function prefersReducedMotion() {
+    return typeof window !== 'undefined' &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 /**
- * Enhance any `.horizontal-scroll-container` with frosted edge scroll arrows
- * and smooth mouse drag-to-scroll so desktop mouse users never fight sideways scroll.
+ * Enhance any `.horizontal-scroll-container` with edge scroll arrows
+ * and smooth mouse drag-to-scroll (with gentle momentum) without leaking
+ * global window listeners or thrashing layout on scroll.
  */
 export function wireHorizontalShelf(container) {
-    if (!container || container.dataset.shelfWired) return;
+    if (!container || container.dataset.shelfWired) return shelfCleanups.get(container) || null;
     const scroller = container.querySelector('.horizontal-scroll-content');
-    if (!scroller) return;
+    if (!scroller) return null;
     container.dataset.shelfWired = '1';
 
     const prevBtn = document.createElement('button');
     prevBtn.type = 'button';
     prevBtn.className = 'shelf-scroll-btn prev is-edge';
     prevBtn.setAttribute('aria-label', t('Scroll left'));
+    prevBtn.disabled = true;
     prevBtn.innerHTML = ICON_PREV;
 
     const nextBtn = document.createElement('button');
     nextBtn.type = 'button';
     nextBtn.className = 'shelf-scroll-btn next is-edge';
     nextBtn.setAttribute('aria-label', t('Scroll right'));
+    nextBtn.disabled = true;
     nextBtn.innerHTML = ICON_NEXT;
 
     container.append(prevBtn, nextBtn);
 
-    const sync = () => {
+    let lastCanLeft = null;
+    let lastCanRight = null;
+    let syncRaf = 0;
+    let momentumRaf = 0;
+
+    const stopMomentum = () => {
+        if (momentumRaf) {
+            cancelAnimationFrame(momentumRaf);
+            momentumRaf = 0;
+        }
+    };
+
+    const syncNow = () => {
+        syncRaf = 0;
         const maxScroll = scroller.scrollWidth - scroller.clientWidth;
         const canLeft = scroller.scrollLeft > 4;
         const canRight = maxScroll - scroller.scrollLeft > 4;
-        prevBtn.classList.toggle('is-edge', !canLeft);
-        nextBtn.classList.toggle('is-edge', !canRight);
-        prevBtn.disabled = !canLeft;
-        nextBtn.disabled = !canRight;
-        container.classList.toggle('can-scroll-left', canLeft);
-        container.classList.toggle('can-scroll-right', canRight);
+
+        // Only mutate the DOM when edge state actually changes (0 work on mid-scroll frames).
+        if (canLeft !== lastCanLeft) {
+            lastCanLeft = canLeft;
+            prevBtn.classList.toggle('is-edge', !canLeft);
+            prevBtn.disabled = !canLeft;
+            container.classList.toggle('can-scroll-left', canLeft);
+        }
+        if (canRight !== lastCanRight) {
+            lastCanRight = canRight;
+            nextBtn.classList.toggle('is-edge', !canRight);
+            nextBtn.disabled = !canRight;
+            container.classList.toggle('can-scroll-right', canRight);
+        }
+    };
+
+    const scheduleSync = () => {
+        if (!syncRaf) {
+            syncRaf = requestAnimationFrame(syncNow);
+        }
     };
 
     const step = (dir) => {
+        stopMomentum();
         const delta = Math.max(360, Math.round(scroller.clientWidth * 0.78));
-        scroller.scrollBy({ left: dir * delta, behavior: 'smooth' });
+        scroller.scrollBy({
+            left: dir * delta,
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        });
     };
 
-    prevBtn.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
-    nextBtn.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
-    scroller.addEventListener('scroll', sync, { passive: true });
+    const onPrevClick = (e) => { e.stopPropagation(); step(-1); };
+    const onNextClick = (e) => { e.stopPropagation(); step(1); };
+    const onWheel = () => stopMomentum();
+
+    prevBtn.addEventListener('click', onPrevClick);
+    nextBtn.addEventListener('click', onNextClick);
+    scroller.addEventListener('scroll', scheduleSync, { passive: true });
+    scroller.addEventListener('wheel', onWheel, { passive: true });
+
+    let resizeObserver = null;
     if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(sync).observe(scroller);
+        resizeObserver = new ResizeObserver(scheduleSync);
+        resizeObserver.observe(scroller);
     }
 
-    // Smooth click-and-drag panning with threshold so normal clicks stay crisp
+    // Smooth click-and-drag panning: attach window listeners ONLY while dragging
+    // so removed shelves never leak global pointermove handlers.
     let dragStartX = 0;
     let dragStartScroll = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let velocity = 0;
     let isPointerDown = false;
     let didDrag = false;
+    let activePointerId = null;
 
-    scroller.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.pointerType !== 'mouse') return;
-        if (e.target.closest('button, a')) return;
-        isPointerDown = true;
-        didDrag = false;
-        dragStartX = e.clientX;
-        dragStartScroll = scroller.scrollLeft;
-    });
-
-    window.addEventListener('pointermove', (e) => {
+    const onPointerMove = (e) => {
         if (!isPointerDown) return;
         const dx = e.clientX - dragStartX;
         if (!didDrag && Math.abs(dx) > 6) {
             didDrag = true;
             scroller.classList.add('is-dragging');
+            try {
+                if (activePointerId != null && scroller.setPointerCapture) {
+                    scroller.setPointerCapture(activePointerId);
+                }
+            } catch { /* ignore if pointer cannot be captured */ }
         }
         if (didDrag) {
+            const now = performance.now();
+            const dt = Math.max(1, now - lastTime);
+            const instantVelocity = (lastX - e.clientX) / dt; // px/ms
+            velocity = velocity * 0.5 + instantVelocity * 0.5;
+            lastX = e.clientX;
+            lastTime = now;
             scroller.scrollLeft = dragStartScroll - dx;
         }
-    });
+    };
 
-    const endDrag = () => {
+    const detachDragWindowListeners = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerEnd);
+        window.removeEventListener('pointercancel', onPointerEnd);
+    };
+
+    const runMomentum = (initialVelocityPxPerFrame) => {
+        stopMomentum();
+        if (prefersReducedMotion()) return;
+        let v = Math.max(-42, Math.min(42, initialVelocityPxPerFrame));
+        const tick = () => {
+            if (Math.abs(v) < 0.35) {
+                momentumRaf = 0;
+                return;
+            }
+            const before = scroller.scrollLeft;
+            scroller.scrollLeft = before + v;
+            if (Math.abs(scroller.scrollLeft - before) < 0.25) {
+                momentumRaf = 0;
+                return;
+            }
+            v *= 0.91;
+            momentumRaf = requestAnimationFrame(tick);
+        };
+        momentumRaf = requestAnimationFrame(tick);
+    };
+
+    const onPointerEnd = () => {
         if (!isPointerDown) return;
         isPointerDown = false;
+        detachDragWindowListeners();
+        try {
+            if (activePointerId != null && scroller.hasPointerCapture?.(activePointerId)) {
+                scroller.releasePointerCapture(activePointerId);
+            }
+        } catch { /* ignore */ }
+        activePointerId = null;
         scroller.classList.remove('is-dragging');
+
         if (didDrag) {
             const suppress = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
             scroller.addEventListener('click', suppress, { capture: true, once: true });
             setTimeout(() => scroller.removeEventListener('click', suppress, { capture: true }), 40);
             didDrag = false;
+
+            const ageMs = performance.now() - lastTime;
+            if (ageMs < 90 && Math.abs(velocity) > 0.12) {
+                runMomentum(velocity * 16.6);
+            }
         }
     };
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', endDrag);
 
-    requestAnimationFrame(sync);
+    const onPointerDown = (e) => {
+        if (e.button !== 0 || e.pointerType !== 'mouse') return;
+        if (e.target.closest('button, a')) return;
+        stopMomentum();
+        isPointerDown = true;
+        didDrag = false;
+        activePointerId = e.pointerId;
+        dragStartX = e.clientX;
+        lastX = e.clientX;
+        lastTime = performance.now();
+        velocity = 0;
+        dragStartScroll = scroller.scrollLeft;
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerEnd);
+        window.addEventListener('pointercancel', onPointerEnd);
+    };
+
+    scroller.addEventListener('pointerdown', onPointerDown);
+    scheduleSync();
+
+    const cleanup = () => {
+        stopMomentum();
+        if (syncRaf) {
+            cancelAnimationFrame(syncRaf);
+            syncRaf = 0;
+        }
+        detachDragWindowListeners();
+        resizeObserver?.disconnect();
+        prevBtn.removeEventListener('click', onPrevClick);
+        nextBtn.removeEventListener('click', onNextClick);
+        scroller.removeEventListener('scroll', scheduleSync);
+        scroller.removeEventListener('wheel', onWheel);
+        scroller.removeEventListener('pointerdown', onPointerDown);
+        delete container.dataset.shelfWired;
+        shelfCleanups.delete(container);
+    };
+    shelfCleanups.set(container, cleanup);
+    return cleanup;
 }
 
 const esc = (s) => Utils.escapeHtml(String(s ?? ''));
@@ -134,32 +267,15 @@ function shuffleArray(list) {
     return arr;
 }
 
-function formatMixTitle(mix) {
-    const title = mix?.title || '';
-    let m;
-    if (mix?.kind === 'my' && (m = title.match(/^My Mix (\d+)$/))) return t('My Mix {number}', { number: m[1] });
-    if (mix?.kind === 'artist' && (m = title.match(/^(.*) Mix$/))) return t('{name} Mix', { name: m[1] });
-    return t(title);
-}
-
-function formatMixSubtitle(mix) {
-    const sub = mix?.subtitle || '';
-    if (sub.endsWith(' and more')) return t('{names} and more', { names: sub.slice(0, -' and more'.length) });
-    return t(sub);
-}
-
-function coverSrc(pathOrUrl, overrides = {}, versions = {}, songId = null) {
+function coverSrc(pathOrUrl, overrides = {}, versions = {}, songId = null, width = 360) {
     const raw = (songId != null && overrides[songId]) || pathOrUrl || '';
     if (!raw) return '';
     if (/^https?:\/\//.test(raw)) return raw;
-    const bust = songId != null && versions[songId] ? `?t=${versions[songId]}` : '';
-    return `/api/music/cover/${encodeURIComponent(raw)}${bust}`;
-}
-
-function prefersReducedMotion() {
-    return typeof window !== 'undefined' &&
-        window.matchMedia &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const params = [];
+    if (width) params.push(`w=${width}`);
+    if (songId != null && versions[songId]) params.push(`t=${encodeURIComponent(versions[songId])}`);
+    const query = params.length ? `?${params.join('&')}` : '';
+    return `/api/music/cover/${encodeURIComponent(raw)}${query}`;
 }
 
 export class LibraryStage {
@@ -186,6 +302,13 @@ export class LibraryStage {
         this._fetchToken = 0;
         this._lastLoadedAt = 0;
         this._hasRenderedSlide = false;
+        this._repeatSongs = [];
+        this._lastCuratedKey = '';
+        this._lastSlidesKey = '';
+        this._lastFriendsKey = '';
+        this._progressRaf = 0;
+        this._slideResetRaf = 0;
+        this._indicatorRaf = 0;
 
         this.stageEl = document.getElementById('library-stage');
         this.spotlightEl = document.getElementById('library-spotlight');
@@ -198,12 +321,51 @@ export class LibraryStage {
         this.friendsOpenBtn = document.getElementById('library-friends-open');
         this._fallbackFriends = null;
         this.filterTabsEl = document.getElementById('library-filter-tabs');
+        this.filterIndicatorEl = null;
         this.curatedShelvesEl = document.getElementById('library-curated-shelves');
 
+        this._initFilterIndicator();
         this._bindEvents();
         if (this.curatedShelvesEl && this.app.bindRightClickEvents) {
             this.app.bindRightClickEvents(this.curatedShelvesEl);
         }
+    }
+
+    _initFilterIndicator() {
+        if (!this.filterTabsEl) return;
+        let indicator = this.filterTabsEl.querySelector('.library-filter-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.className = 'library-filter-indicator';
+            indicator.setAttribute('aria-hidden', 'true');
+            this.filterTabsEl.appendChild(indicator);
+        }
+        this.filterIndicatorEl = indicator;
+        this.filterTabsEl.classList.add('has-indicator');
+
+        if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(() => this._positionFilterIndicator(false)).observe(this.filterTabsEl);
+        }
+    }
+
+    _positionFilterIndicator(animate = true) {
+        if (!this.filterTabsEl || !this.filterIndicatorEl) return;
+        if (this._indicatorRaf) cancelAnimationFrame(this._indicatorRaf);
+        this._indicatorRaf = requestAnimationFrame(() => {
+            this._indicatorRaf = 0;
+            const activeTab = this.filterTabsEl?.querySelector('.library-filter-tab.active');
+            if (!activeTab) return;
+            const x = activeTab.offsetLeft;
+            const w = activeTab.offsetWidth;
+            if (!w) return;
+            if (!animate || prefersReducedMotion()) {
+                this.filterIndicatorEl.classList.add('no-transition');
+            } else {
+                this.filterIndicatorEl.classList.remove('no-transition');
+            }
+            this.filterIndicatorEl.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+            this.filterIndicatorEl.classList.add('is-ready');
+        });
     }
 
     _bindEvents() {
@@ -244,12 +406,127 @@ export class LibraryStage {
             this.app.openFriendsView?.();
         });
 
-        // Quick filter tabs (All, Favorites, Recent, Albums)
-        this.filterTabsEl?.querySelectorAll('.library-filter-tab').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const filter = btn.dataset.filter || 'all';
-                this.setFilter(filter);
+        // Delegated listeners on Friend Activity list (bound once)
+        if (this.friendsListEl) {
+            this.friendsListEl.addEventListener('click', (e) => {
+                const playBtn = e.target.closest('[data-play-friend-song]');
+                if (playBtn) {
+                    e.stopPropagation();
+                    const libSongs = this.app.librarySongs || this.app.songs || [];
+                    const id = playBtn.dataset.playFriendSong;
+                    const idx = libSongs.findIndex((s) => String(s.id) === String(id));
+                    if (idx >= 0 && window.player) {
+                        window.player.playSong(idx, libSongs, { type: 'library', id: null });
+                    }
+                    return;
+                }
+                const row = e.target.closest('.library-friend-row');
+                if (!row) return;
+                const id = Number(row.dataset.friendId);
+                if (Number.isFinite(id) && window.chatModule?.openChat) {
+                    window.chatModule.openChat(id);
+                } else {
+                    this.app.openFriendsView?.();
+                }
             });
+
+            this.friendsListEl.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                const row = e.target.closest('.library-friend-row');
+                if (!row || e.target !== row) return;
+                e.preventDefault();
+                row.click();
+            });
+        }
+
+        // Delegated listeners on Curated Shelves (bound once — zero per-card closures)
+        if (this.curatedShelvesEl) {
+            this.curatedShelvesEl.addEventListener('click', async (e) => {
+                // Play playlist button
+                const playPlBtn = e.target.closest('[data-play-playlist]');
+                if (playPlBtn) {
+                    e.stopPropagation();
+                    const id = Number(playPlBtn.dataset.playPlaylist);
+                    if (!Number.isFinite(id) || !window.player) return;
+                    const res = await usePlaylistService().fetch(id).catch(() => null);
+                    const songs = res && !res.error && Array.isArray(res.value?.songs) ? res.value.songs : [];
+                    if (songs.length) {
+                        window.player.playSong(0, [...songs], { type: 'playlist', id });
+                    } else {
+                        this.app.openPlaylist?.(id);
+                    }
+                    return;
+                }
+
+                // Refresh On Repeat / Quick Picks button
+                const refreshBtn = e.target.closest('[data-refresh-picks]');
+                if (refreshBtn) {
+                    const allSongs = this.app.librarySongs || this.app.songs || [];
+                    this._renderCuratedShelves(allSongs, { shuffleFresh: true, force: true });
+                    const newBtn = this.curatedShelvesEl.querySelector('[data-refresh-picks]');
+                    if (newBtn) {
+                        newBtn.classList.add('is-spinning');
+                        setTimeout(() => newBtn.classList.remove('is-spinning'), 420);
+                    }
+                    return;
+                }
+
+                // 3-dots song context menu button
+                const menuBtn = e.target.closest('.song-menu-btn');
+                if (menuBtn) {
+                    e.stopPropagation();
+                    const allSongs = this.app.librarySongs || this.app.songs || [];
+                    const full = allSongs.find((s) => String(s.id) === String(menuBtn.dataset.songId));
+                    const data = full ? {
+                        songId: full.id,
+                        songTitle: full.title,
+                        songArtist: full.artist,
+                        songAlbum: full.album || '',
+                        songDuration: full.duration || 0,
+                        songCover: (full.cover_path || '').replace(/\\/g, '/') || null,
+                        songGenre: full.genre || null,
+                    } : menuBtn.dataset;
+                    this.app.showContextMenu?.(e, data);
+                    return;
+                }
+
+                // Playlist card click
+                const plCard = e.target.closest('[data-playlist-id]');
+                if (plCard) {
+                    const id = Number(plCard.dataset.playlistId);
+                    if (Number.isFinite(id)) this.app.openPlaylist?.(id);
+                    return;
+                }
+
+                // Artist link handled globally
+                if (e.target.closest('.song-artist-link')) return;
+
+                // On Repeat / Quick Picks card click
+                const repeatCard = e.target.closest('[data-repeat-index]');
+                if (repeatCard && window.player) {
+                    const idx = Number(repeatCard.dataset.repeatIndex);
+                    if (Number.isFinite(idx) && this._repeatSongs[idx]) {
+                        window.player.playSong(idx, [...this._repeatSongs], { type: 'library', id: null });
+                    }
+                }
+            });
+
+            this.curatedShelvesEl.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target.closest('button, a')) return;
+                const card = e.target.closest('[data-playlist-id], [data-repeat-index]');
+                if (!card || e.target !== card) return;
+                e.preventDefault();
+                card.click();
+            });
+        }
+
+        // Quick filter tabs (All, Favorites, Recent) — delegated
+        this.filterTabsEl?.addEventListener('click', (e) => {
+            const btn = e.target.closest('.library-filter-tab');
+            if (!btn) return;
+            const filter = btn.dataset.filter || 'all';
+            this.setFilter(filter);
         });
 
         // Track view transitions via global context
@@ -257,7 +534,7 @@ export class LibraryStage {
             const isLibrary = view === 'library';
             this._updateVisibility(isLibrary);
             if (isLibrary) {
-                this._syncFilterButtons();
+                this._syncFilterButtons(false);
                 this.refresh({ soft: true });
             }
         });
@@ -268,10 +545,12 @@ export class LibraryStage {
         this._searchActive = Boolean(active);
         if (this._searchActive && this.activeFilter !== 'all') {
             this.activeFilter = 'all';
-            this._syncFilterButtons();
+            this._syncFilterButtons(false);
             if (this.app.librarySongs?.length) {
                 this.app.songs = [...this.app.librarySongs];
-                this.app.sections = JSON.parse(JSON.stringify(this.app.librarySections || []));
+                this.app.sections = this.app._cloneSections
+                    ? this.app._cloneSections(this.app.librarySections || [])
+                    : JSON.parse(JSON.stringify(this.app.librarySections || []));
             }
         }
         this._updateVisibility(useContext().get('current-view-type') === 'library');
@@ -280,6 +559,9 @@ export class LibraryStage {
     /** Reset state on logout / session teardown. */
     reset() {
         this._stopTimer();
+        if (this._progressRaf) { cancelAnimationFrame(this._progressRaf); this._progressRaf = 0; }
+        if (this._slideResetRaf) { cancelAnimationFrame(this._slideResetRaf); this._slideResetRaf = 0; }
+        this._cleanupCuratedShelves();
         this.slides = [];
         this.mixes = [];
         this.insights = null;
@@ -287,6 +569,10 @@ export class LibraryStage {
         this.recentIds = new Set();
         this.customPicks = null;
         this.likedIds = null;
+        this._repeatSongs = [];
+        this._lastCuratedKey = '';
+        this._lastSlidesKey = '';
+        this._lastFriendsKey = '';
         this.activeIndex = 0;
         this.activeFilter = 'all';
         this._remainingMs = SLIDE_INTERVAL_MS;
@@ -296,10 +582,18 @@ export class LibraryStage {
         this._lastLoadedAt = 0;
         this._fallbackFriends = null;
         this.spotlightEl?.classList.remove('is-paused');
-        this._syncFilterButtons();
+        this._syncFilterButtons(false);
         this.stageEl?.classList.add('hidden');
         this.curatedShelvesEl?.classList.add('hidden');
         if (this.curatedShelvesEl) this.curatedShelvesEl.innerHTML = '';
+    }
+
+    _cleanupCuratedShelves() {
+        if (!this.curatedShelvesEl) return;
+        this.curatedShelvesEl.querySelectorAll('.horizontal-scroll-container').forEach((el) => {
+            const cleanup = shelfCleanups.get(el);
+            if (cleanup) cleanup();
+        });
     }
 
     /** Refresh stage data (slides + quick play metadata) from live library & APIs. */
@@ -363,8 +657,13 @@ export class LibraryStage {
 
         const nextSlideId = this.slides[this.activeIndex]?.id;
         const slideChanged = prevSlideId && nextSlideId && prevSlideId !== nextSlideId;
-        this._renderTrack();
-        this._updateSlidePosition({ animate: Boolean(slideChanged), resetTimer: Boolean(slideChanged || !this._timer) });
+        const trackUpdated = this._renderTrack();
+        if (trackUpdated || slideChanged || !this._timer) {
+            this._updateSlidePosition({
+                animate: Boolean(slideChanged),
+                resetTimer: Boolean(slideChanged || !this._timer),
+            });
+        }
         this._updateVisibility(useContext().get('current-view-type') === 'library');
     }
 
@@ -427,6 +726,9 @@ export class LibraryStage {
         }
 
         if (!onlineCount) {
+            const emptyKey = 'empty';
+            if (this._lastFriendsKey === emptyKey) return;
+            this._lastFriendsKey = emptyKey;
             this.friendsListEl.innerHTML = `
                 <div class="library-friends-empty">
                     <span class="library-friends-face" aria-hidden="true">:(</span>
@@ -443,7 +745,15 @@ export class LibraryStage {
             return (a.friend?.username || '').localeCompare(b.friend?.username || '');
         }).slice(0, 3);
 
+        const friendsKey = sorted.map(({ friend, presence }) => {
+            const song = presence?.listening;
+            return `${friend?.id}|${friend?.username}|${presence?.online ? 1 : 0}|${song?.song_id ?? song?.id ?? ''}|${song?.title ?? ''}|${song?.cover_path ?? ''}`;
+        }).join(';');
+        if (this._lastFriendsKey === friendsKey) return;
+        this._lastFriendsKey = friendsKey;
+
         const libSongs = this.app.librarySongs || this.app.songs || [];
+        const libSongIds = new Set(libSongs.map((s) => String(s.id)));
 
         this.friendsListEl.innerHTML = sorted.map(({ friend, presence }) => {
             const name = friend?.username || '?';
@@ -451,7 +761,7 @@ export class LibraryStage {
             const isOnline = Boolean(presence?.online);
             const song = isOnline ? presence?.listening : null;
             const songId = song?.song_id ?? song?.id ?? null;
-            const playable = songId != null && libSongs.some((s) => String(s.id) === String(songId));
+            const playable = songId != null && libSongIds.has(String(songId));
 
             const statusText = song
                 ? `${song.title || t('A song')}${song.artist ? ` · ${song.artist}` : ''}`
@@ -460,7 +770,7 @@ export class LibraryStage {
             let trackHtml = '';
             if (song) {
                 const cov = song.cover_path
-                    ? `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}" alt="" loading="lazy">`
+                    ? `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}?w=128" alt="" width="36" height="36" loading="lazy" decoding="async">`
                     : `<span class="library-friend-nocover">${ICON_NOTE}</span>`;
                 trackHtml = playable
                     ? `<button type="button" class="library-friend-track is-playable" data-play-friend-song="${esc(songId)}" title="${esc(t('Play {title}', { title: song.title || '' }))}" aria-label="${esc(t('Play {title}', { title: song.title || '' }))}">${cov}<span class="library-friend-play">${ICON_PLAY}</span></button>`
@@ -483,38 +793,6 @@ export class LibraryStage {
                     ${trackHtml}
                 </div>`;
         }).join('');
-
-        this.friendsListEl.querySelectorAll('[data-play-friend-song]').forEach((btn) => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const id = btn.dataset.playFriendSong;
-                const idx = libSongs.findIndex((s) => String(s.id) === String(id));
-                if (idx >= 0 && window.player) {
-                    window.player.playSong(idx, libSongs, { type: 'library', id: null });
-                }
-            });
-        });
-
-        this.friendsListEl.querySelectorAll('.library-friend-row').forEach((row) => {
-            const openFriend = () => {
-                const id = Number(row.dataset.friendId);
-                if (Number.isFinite(id) && window.chatModule?.openChat) {
-                    window.chatModule.openChat(id);
-                } else {
-                    this.app.openFriendsView?.();
-                }
-            };
-            row.addEventListener('click', (e) => {
-                if (e.target.closest('[data-play-friend-song]')) return;
-                openFriend();
-            });
-            row.addEventListener('keydown', (e) => {
-                if (e.target === row && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    openFriend();
-                }
-            });
-        });
     }
 
     /** Re-render personal home shelves (called when playlists or library update). */
@@ -585,9 +863,9 @@ export class LibraryStage {
         return [...others, ...(liked ? [liked] : [])];
     }
 
-    _playlistCoverHtml(pl) {
+    _playlistCoverHtml(pl, eager = false) {
         if (pl.cover_path) {
-            return `<img src="/api/music/cover/${encodeURIComponent(pl.cover_path)}" alt="" loading="lazy">`;
+            return `<img src="/api/music/cover/${encodeURIComponent(pl.cover_path)}?w=360" alt="" width="172" height="172" loading="${eager ? 'eager' : 'lazy'}" decoding="async">`;
         }
         const isLiked = (pl.name || '').toLowerCase() === 'liked music';
         const iconId = pl.icon || (isLiked ? 'like' : 'music-note');
@@ -596,11 +874,23 @@ export class LibraryStage {
         return `<span class="library-shelf-nocover"><svg data-icon="${iconName}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${icon.path}"/></svg></span>`;
     }
 
-    _renderCuratedShelves(allSongs = this.app.librarySongs || this.app.songs || [], { shuffleFresh = false } = {}) {
+    _renderCuratedShelves(allSongs = this.app.librarySongs || this.app.songs || [], { shuffleFresh = false, force = false } = {}) {
         if (!this.curatedShelvesEl) return;
 
         const playlists = this._buildHomePlaylists();
         const onRepeat = this._buildOnRepeatSongs(allSongs, { shuffleFresh });
+
+        const plKey = playlists.map((p) => `${p.id}:${p.name}:${p.song_count}:${p.cover_path || ''}:${p.icon || ''}`).join('|');
+        const repKey = onRepeat.map((x) => `${x.song.id}:${this.app.coverOverride?.[x.song.id] || x.song.cover_path || ''}:${this.app.coverVersion?.[x.song.id] || ''}`).join('|');
+        const curatedKey = `${plKey}#${repKey}#${this.customPicks ? 1 : 0}`;
+        if (!force && !shuffleFresh && this._lastCuratedKey === curatedKey) {
+            return;
+        }
+        this._lastCuratedKey = curatedKey;
+        this._repeatSongs = onRepeat.map((x) => x.song);
+
+        this._cleanupCuratedShelves();
+
         const blocks = [];
 
         // 1. Your Playlists — unified borderless cover-first horizontal shelf
@@ -612,15 +902,15 @@ export class LibraryStage {
                     </div>
                     <div class="horizontal-scroll-container">
                         <div class="horizontal-scroll-content">
-                            ${playlists.map((pl) => {
+                            ${playlists.map((pl, idx) => {
                                 const name = playlistDisplayName(pl.name);
                                 const sub = typeof pl.song_count === 'number' && pl.song_count > 0
                                     ? t('{count} songs', { count: pl.song_count })
                                     : (pl.shared ? t('Shared playlist') : t('Playlist'));
                                 return `
-                                    <div class="library-shelf-card fade-in" role="button" tabindex="0" data-playlist-id="${pl.id}" aria-label="${esc(name)}">
+                                    <div class="library-shelf-card" role="button" tabindex="0" data-playlist-id="${pl.id}" aria-label="${esc(name)}">
                                         <div class="library-shelf-art">
-                                            ${this._playlistCoverHtml(pl)}
+                                            ${this._playlistCoverHtml(pl, idx < 6)}
                                             <div class="library-shelf-overlay">
                                                 <button type="button" class="library-shelf-play" data-play-playlist="${pl.id}" aria-label="${esc(t('Play {title}', { title: name }))}">${ICON_PLAY}</button>
                                             </div>
@@ -641,9 +931,11 @@ export class LibraryStage {
         if (onRepeat.length >= 3) {
             const isShuffled = Boolean(this.customPicks);
             const hasPlays = !isShuffled && onRepeat.some((x) => x.playCount > 0);
-            const playingId = window.player?.audio && !window.player.audio.paused
-                ? window.player?.currentSong?.id
-                : null;
+            const playingId = this.app._playingSongId ?? (
+                window.player?.audio && !window.player.audio.paused
+                    ? window.player?.currentSong?.id
+                    : null
+            );
             blocks.push(`
                 <section class="library-section" data-shelf="repeat">
                     <div class="section-header-row">
@@ -654,17 +946,17 @@ export class LibraryStage {
                         <div class="horizontal-scroll-content">
                             ${onRepeat.map((item, idx) => {
                                 const s = item.song;
-                                const src = coverSrc(s.cover_path, this.app.coverOverride, this.app.coverVersion, s.id);
+                                const src = coverSrc(s.cover_path, this.app.coverOverride, this.app.coverVersion, s.id, 360);
                                 const coverHtml = src
-                                    ? `<img src="${esc(src)}" alt="Cover" loading="lazy" onerror="window.Utils.handleCoverError(this)">`
+                                    ? `<img src="${esc(src)}" alt="" width="172" height="172" loading="${idx < 6 ? 'eager' : 'lazy'}" decoding="async" onerror="window.Utils.handleCoverError(this)">`
                                     : ICON_NOTE;
                                 const artistNames = Utils.splitArtists(s.artist || 'Unknown Artist');
                                 const artistLinksHtml = artistNames
                                     .map((name) => `<span class="song-artist-link" data-artist="${esc(name)}">${esc(name)}</span>`)
                                     .join(', ');
-                                const isPlaying = playingId != null && s.id === playingId;
+                                const isPlaying = playingId != null && String(s.id) === String(playingId);
                                 return `
-                                    <div class="song-card-horizontal fade-in${isPlaying ? ' playing' : ''}" role="button" tabindex="0" data-repeat-index="${idx}" data-id="${s.id}" aria-label="${esc(t('Play {title} by {artist}', { title: s.title, artist: s.artist || t('Unknown Artist') }))}">
+                                    <div class="song-card-horizontal${isPlaying ? ' playing' : ''}" role="button" tabindex="0" data-repeat-index="${idx}" data-id="${s.id}" aria-label="${esc(t('Play {title} by {artist}', { title: s.title, artist: s.artist || t('Unknown Artist') }))}">
                                         <button class="song-menu-btn" type="button" aria-label="${esc(t('More actions for {title}', { title: s.title }))}" data-song-id="${s.id}" data-song-title="${esc(s.title)}" data-song-artist="${esc(s.artist || '')}">${ICON_MORE}</button>
                                         <div class="song-artwork">
                                             ${coverHtml}
@@ -696,88 +988,6 @@ export class LibraryStage {
         this.curatedShelvesEl.querySelectorAll('.horizontal-scroll-container').forEach((el) => {
             wireHorizontalShelf(el);
         });
-
-        // Wire playlist cards (click opens playlist, play button starts playback immediately)
-        this.curatedShelvesEl.querySelectorAll('[data-play-playlist]').forEach((btn) => {
-            btn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                const id = Number(btn.dataset.playPlaylist);
-                if (!Number.isFinite(id) || !window.player) return;
-                const res = await usePlaylistService().fetch(id).catch(() => null);
-                const songs = res && !res.error && Array.isArray(res.value?.songs) ? res.value.songs : [];
-                if (songs.length) {
-                    window.player.playSong(0, [...songs], { type: 'playlist', id });
-                } else {
-                    this.app.openPlaylist?.(id);
-                }
-            });
-        });
-
-        this.curatedShelvesEl.querySelectorAll('[data-playlist-id]').forEach((card) => {
-            const openPl = () => {
-                const id = Number(card.dataset.playlistId);
-                if (Number.isFinite(id)) this.app.openPlaylist?.(id);
-            };
-            card.addEventListener('click', (e) => {
-                if (e.target.closest('[data-play-playlist]')) return;
-                openPl();
-            });
-            card.addEventListener('keydown', (e) => {
-                if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    openPl();
-                }
-            });
-        });
-
-        // Wire Refresh button on On Repeat / Quick Picks
-        const refreshBtn = this.curatedShelvesEl.querySelector('[data-refresh-picks]');
-        refreshBtn?.addEventListener('click', () => {
-            this._renderCuratedShelves(allSongs, { shuffleFresh: true });
-            const newBtn = this.curatedShelvesEl.querySelector('[data-refresh-picks]');
-            if (newBtn) {
-                newBtn.classList.add('is-spinning');
-                setTimeout(() => newBtn.classList.remove('is-spinning'), 420);
-            }
-        });
-
-        // Wire On Repeat / Quick Picks playback & 3-dots menu
-        const repeatSongs = onRepeat.map((x) => x.song);
-        this.curatedShelvesEl.querySelectorAll('[data-repeat-index]').forEach((card) => {
-            const playAt = () => {
-                const idx = Number(card.dataset.repeatIndex);
-                if (Number.isFinite(idx) && repeatSongs[idx] && window.player) {
-                    window.player.playSong(idx, [...repeatSongs], { type: 'library', id: null });
-                }
-            };
-            card.addEventListener('click', (e) => {
-                if (e.target.closest('.song-menu-btn') || e.target.closest('.song-artist-link')) return;
-                playAt();
-            });
-            card.addEventListener('keydown', (e) => {
-                if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    playAt();
-                }
-            });
-        });
-
-        this.curatedShelvesEl.querySelectorAll('.song-menu-btn').forEach((btn) => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const full = allSongs.find((s) => String(s.id) === String(btn.dataset.songId));
-                const data = full ? {
-                    songId: full.id,
-                    songTitle: full.title,
-                    songArtist: full.artist,
-                    songAlbum: full.album || '',
-                    songDuration: full.duration || 0,
-                    songCover: (full.cover_path || '').replace(/\\/g, '/') || null,
-                    songGenre: full.genre || null,
-                } : btn.dataset;
-                this.app.showContextMenu?.(e, data);
-            });
-        });
     }
 
     _buildSlides({ allSongs, mixes, insights }) {
@@ -799,7 +1009,7 @@ export class LibraryStage {
                 subtitle: `${liveSession.song.artist || ''}${liveSession.song.title ? ` · ${liveSession.song.title}` : ''}`,
                 ctaLabel: liveSession.state === 'invited' ? t('Join session') : t('Open Friends'),
                 ctaIcon: 'arrow',
-                covers: liveSession.song.cover_path ? [coverSrc(liveSession.song.cover_path)] : [],
+                covers: liveSession.song.cover_path ? [coverSrc(liveSession.song.cover_path, {}, {}, null, 512)] : [],
                 onAction: () => {
                     if (liveSession.state === 'invited' && window.listenModule?.join) {
                         window.listenModule.join(liveSession.id);
@@ -814,8 +1024,10 @@ export class LibraryStage {
         if (Array.isArray(mixes) && mixes.length) {
             const heroMix = mixes.find((m) => m.kind === 'supermix') || mixes[0];
             if (heroMix && Array.isArray(heroMix.songs) && heroMix.songs.length) {
-                const rawCovers = (heroMix.covers || []).slice(0, 4).map((c) => coverSrc(c)).filter(Boolean);
-                const fallbackCover = rawCovers.length ? rawCovers : [coverSrc(heroMix.songs[0]?.cover_path || heroMix.songs[0]?.cover_url)].filter(Boolean);
+                const rawCovers = (heroMix.covers || []).slice(0, 4).map((c) => coverSrc(c, {}, {}, null, 360)).filter(Boolean);
+                const fallbackCover = rawCovers.length
+                    ? rawCovers
+                    : [coverSrc(heroMix.songs[0]?.cover_path || heroMix.songs[0]?.cover_url, {}, {}, null, 512)].filter(Boolean);
                 slides.push({
                     id: `mix-${heroMix.id}`,
                     category: t('Smart Mix · Made for you'),
@@ -846,7 +1058,7 @@ export class LibraryStage {
             const recentCovers = [];
             const seenCov = new Set();
             for (const s of recentSongs) {
-                const src = coverSrc(s.cover_path, this.app.coverOverride, this.app.coverVersion, s.id);
+                const src = coverSrc(s.cover_path, this.app.coverOverride, this.app.coverVersion, s.id, 512);
                 if (src && !seenCov.has(src)) {
                     seenCov.add(src);
                     recentCovers.push(src);
@@ -887,7 +1099,8 @@ export class LibraryStage {
                 topSong?.cover_path || matchingSong?.cover_path,
                 this.app.coverOverride,
                 this.app.coverVersion,
-                matchingSong?.id
+                matchingSong?.id,
+                512
             );
 
             const parts = [t('{hours}h listened', { hours })];
@@ -918,7 +1131,7 @@ export class LibraryStage {
         if (slides.length < 2 && this.likedIds && this.likedIds.size > 0) {
             const likedSongs = allSongs.filter((s) => this.likedIds.has(s.id));
             if (likedSongs.length) {
-                const cov = coverSrc(likedSongs[0].cover_path, this.app.coverOverride, this.app.coverVersion, likedSongs[0].id);
+                const cov = coverSrc(likedSongs[0].cover_path, this.app.coverOverride, this.app.coverVersion, likedSongs[0].id, 512);
                 slides.push({
                     id: 'favorites',
                     category: t('Favorites'),
@@ -940,15 +1153,25 @@ export class LibraryStage {
     }
 
     _renderTrack() {
-        if (!this.trackEl) return;
+        if (!this.trackEl) return false;
+
+        const slidesKey = this.slides
+            .map((s) => `${s.id}|${s.title}|${s.subtitle}|${(s.covers || []).join(',')}`)
+            .join(';;');
+        if (this._lastSlidesKey === slidesKey) return false;
+        this._lastSlidesKey = slidesKey;
 
         this.trackEl.innerHTML = this.slides.map((slide, idx) => {
             const covers = slide.covers || [];
+            const isActive = idx === this.activeIndex;
+            const loadAttrs = isActive
+                ? 'loading="eager" fetchpriority="high" decoding="async"'
+                : 'loading="lazy" fetchpriority="low" decoding="async"';
             let mediaHtml;
             if (covers.length >= 4) {
-                mediaHtml = `<div class="library-spotlight-mosaic">${covers.slice(0, 4).map((src) => `<img src="${esc(src)}" alt="" loading="lazy">`).join('')}</div>`;
+                mediaHtml = `<div class="library-spotlight-mosaic">${covers.slice(0, 4).map((src) => `<img src="${esc(src)}" alt="" width="92" height="92" ${loadAttrs}>`).join('')}</div>`;
             } else if (covers.length >= 1) {
-                mediaHtml = `<img src="${esc(covers[0])}" alt="" loading="lazy">`;
+                mediaHtml = `<img src="${esc(covers[0])}" alt="" width="184" height="184" ${loadAttrs}>`;
             } else {
                 mediaHtml = `<div class="library-spotlight-placeholder">${ICON_NOTE}</div>`;
             }
@@ -959,7 +1182,7 @@ export class LibraryStage {
                 : `${ICON_PLAY}<span>${esc(slide.ctaLabel || t('Play'))}</span>`;
 
             return `
-                <article class="library-spotlight-slide" data-slide-index="${idx}" aria-hidden="${idx === this.activeIndex ? 'false' : 'true'}">
+                <article class="library-spotlight-slide" data-slide-index="${idx}" aria-hidden="${isActive ? 'false' : 'true'}">
                     <div class="library-spotlight-copy">
                         <div class="library-spotlight-meta">
                             <span class="library-spotlight-category">${esc(slide.category || '')}</span>
@@ -969,24 +1192,33 @@ export class LibraryStage {
                             <p class="library-spotlight-subtitle">${esc(slide.subtitle || '')}</p>
                         </div>
                         <div class="library-spotlight-foot">
-                            <button type="button" class="library-spotlight-cta" data-slide-index="${idx}" tabindex="${idx === this.activeIndex ? '0' : '-1'}">${ctaInner}</button>
+                            <button type="button" class="library-spotlight-cta" data-slide-index="${idx}" tabindex="${isActive ? '0' : '-1'}">${ctaInner}</button>
                         </div>
                     </div>
                     <div class="library-spotlight-media" aria-hidden="true">${mediaHtml}</div>
                 </article>`;
         }).join('');
+        return true;
     }
 
     _updateSlidePosition({ animate = true, resetTimer = true } = {}) {
         if (!this.trackEl || !this.slides.length) return;
+
+        if (this._slideResetRaf) {
+            cancelAnimationFrame(this._slideResetRaf);
+            this._slideResetRaf = 0;
+        }
 
         const useAnim = animate && this._hasRenderedSlide && !prefersReducedMotion();
         this.trackEl.classList.toggle('no-transition', !useAnim);
         this.trackEl.style.setProperty('--slide-index', String(this.activeIndex));
 
         if (!useAnim) {
-            void this.trackEl.offsetWidth;
-            this.trackEl.classList.remove('no-transition');
+            // Re-enable transitions on the next frame without forcing a synchronous reflow.
+            this._slideResetRaf = requestAnimationFrame(() => {
+                this._slideResetRaf = 0;
+                this.trackEl?.classList.remove('no-transition');
+            });
         }
 
         this.trackEl.querySelectorAll('.library-spotlight-slide').forEach((el, idx) => {
@@ -1036,12 +1268,23 @@ export class LibraryStage {
 
     _restartProgress() {
         if (!this.progressEl) return;
+        if (this._progressRaf) {
+            cancelAnimationFrame(this._progressRaf);
+            this._progressRaf = 0;
+        }
         const animate = this._isVisible && this.slides.length > 1 && !prefersReducedMotion();
         this.progressEl.classList.remove('is-running');
         this.progressEl.style.setProperty('--stage-duration', `${SLIDE_INTERVAL_MS}ms`);
         if (animate) {
-            void this.progressEl.offsetWidth;
-            this.progressEl.classList.add('is-running');
+            // Restart CSS keyframe on the next animation frame without a synchronous layout flush.
+            this._progressRaf = requestAnimationFrame(() => {
+                this._progressRaf = requestAnimationFrame(() => {
+                    this._progressRaf = 0;
+                    if (this._isVisible && this.slides.length > 1 && !prefersReducedMotion()) {
+                        this.progressEl?.classList.add('is-running');
+                    }
+                });
+            });
         }
     }
 
@@ -1102,6 +1345,9 @@ export class LibraryStage {
 
         this.stageEl?.classList.toggle('hidden', !showStage);
         this.filterTabsEl?.classList.toggle('hidden', !isLibrary);
+        if (isLibrary) {
+            this._positionFilterIndicator(false);
+        }
         const showCurated = Boolean(
             isLibrary &&
             this.activeFilter === 'all' &&
@@ -1124,19 +1370,21 @@ export class LibraryStage {
 
     // --------------------------------------------------------- Filter
 
-    _syncFilterButtons() {
+    _syncFilterButtons(animate = true) {
         this.filterTabsEl?.querySelectorAll('.library-filter-tab').forEach((btn) => {
             const active = btn.dataset.filter === this.activeFilter;
             btn.classList.toggle('active', active);
             btn.setAttribute('aria-selected', String(active));
         });
+        this._positionFilterIndicator(animate);
     }
 
     async setFilter(filter) {
         if (useContext().get('current-view-type') !== 'library') return;
+        if (filter === this.activeFilter) return;
 
         this.activeFilter = filter;
-        this._syncFilterButtons();
+        this._syncFilterButtons(true);
         this._updateVisibility(true);
 
         const baseSongs = this.app.librarySongs || [];
@@ -1144,7 +1392,9 @@ export class LibraryStage {
 
         if (filter === 'all') {
             this.app.songs = [...baseSongs];
-            this.app.sections = JSON.parse(JSON.stringify(baseSections));
+            this.app.sections = this.app._cloneSections
+                ? this.app._cloneSections(baseSections)
+                : baseSections.map((s) => ({ ...s, songs: [...(s.songs || [])] }));
             this.app.filteredSongs = [...this.app.songs];
             if (this.app.currentSort && this.app.currentSort !== 'default') {
                 this.app.applySortFilter(this.app.currentSort);
@@ -1190,6 +1440,7 @@ export class LibraryStage {
                 songs: favSongs,
             }];
             if (!favSongs.length) {
+                this.app._libraryDomReusable = false;
                 const grid = document.getElementById('songs-grid');
                 const list = document.getElementById('songs-list');
                 list?.classList.add('hidden');

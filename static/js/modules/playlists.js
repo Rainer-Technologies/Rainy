@@ -111,6 +111,21 @@ export const Playlists = {
             ...(playlists || []).filter(p => (p.name || '').toLowerCase() !== 'liked music'),
         ];
 
+        const listKey = visiblePlaylists.map(p =>
+            `${p.id}:${playlistDisplayName(p.name) || ''}:${p.icon || ''}:${p.icon_color || ''}:${p.cover_path || ''}:${p.shared ? 1 : 0}:${p.owner_username || ''}`
+        ).join('|');
+
+        // Skip wiping the sidebar DOM when the playlists themselves are unchanged —
+        // just update the active highlight in place (no cover flashing on polls or view switches).
+        if (container.dataset.playlistsKey === listKey && container.children.length === visiblePlaylists.length) {
+            container.querySelectorAll('.nav-item').forEach(item => {
+                const isActive = currentViewType === 'playlist' && Number(item.dataset.id) === Number(currentPlaylistId);
+                item.classList.toggle('active', isActive);
+            });
+            return;
+        }
+        container.dataset.playlistsKey = listKey;
+
         container.innerHTML = visiblePlaylists.map(playlist => {
             const isLiked = (playlist.name || '').toLowerCase() === 'liked music';
             const isShared = !!playlist.shared;
@@ -126,8 +141,8 @@ export const Playlists = {
 
             // Prefer the auto-generated cover image; fall back to the icon.
             const media = playlist.cover_path
-                ? `<img src="/api/music/cover/${encodeURIComponent(playlist.cover_path)}"
-                        class="playlist-icon playlist-cover" alt="" loading="lazy"
+                ? `<img src="/api/music/cover/${encodeURIComponent(playlist.cover_path)}?w=128"
+                        class="playlist-icon playlist-cover" alt="" width="24" height="24" loading="lazy" decoding="async"
                         onerror="this.style.display='none'" />`
                 : `<svg data-icon="${playlistIconName(iconId)}" viewBox="0 0 24 24" fill="${iconColor}" class="playlist-icon"><path d="${icon.path}"/></svg>`;
 

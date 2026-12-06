@@ -17,8 +17,6 @@ export class LibraryWatcher {
         this.app = app;
         this._timer = null;
         this._busy = false;
-        // null = not seen yet; the first check then refreshes once so
-        // nothing that changed during the initial load is missed.
         this._songsVersion = null;
         this._playlistsVersion = null;
         this._onVisibilityChange = () => {
@@ -48,7 +46,16 @@ export class LibraryWatcher {
      * @param {string|undefined} version
      */
     noteSongsVersion(version) {
-        if (version) this._songsVersion = version;
+        if (version != null && version !== '') this._songsVersion = String(version);
+    }
+
+    /**
+     * Record the playlists version the UI already loaded, avoiding an
+     * unnecessary playlist re-fetch 5 seconds after initial boot.
+     * @param {string|undefined} version
+     */
+    notePlaylistsVersion(version) {
+        if (version != null && version !== '') this._playlistsVersion = String(version);
     }
 
     async check() {
@@ -59,14 +66,29 @@ export class LibraryWatcher {
             const data = await useMusicService().libraryVersion();
             if (data.error || !data.value || !this.app.user) return;
 
-            const { songs, playlists } = data.value;
-            if (songs !== this._songsVersion) {
-                // loadLibrary records the version it rendered on success; a
-                // failed refresh leaves the old one so the next tick retries.
-                await this.app.loadLibrary({ silent: true });
+            const songs = data.value.songs != null ? String(data.value.songs) : null;
+            const playlists = data.value.playlists != null ? String(data.value.playlists) : null;
+
+            if (songs !== null) {
+                if (this._songsVersion === null && Array.isArray(this.app.librarySongs)) {
+                    // Initial load already ran without seeding a version: adopt this baseline
+                    // instead of forcing an immediate redundant library reload.
+                    this._songsVersion = songs;
+                } else if (songs !== this._songsVersion) {
+                    const ok = await this.app.loadLibrary({ silent: true });
+                    // Always advance to the polled version on success so a stale/cached
+                    // payload can never trap the watcher in a 5-second refresh loop.
+                    if (ok) this._songsVersion = songs;
+                }
             }
-            if (playlists !== this._playlistsVersion) {
-                if (await this.app.refreshPlaylists()) this._playlistsVersion = playlists;
+
+            if (playlists !== null) {
+                if (this._playlistsVersion === null && Array.isArray(this.app.playlists)) {
+                    // Initial loadPlaylists() already populated the sidebar: adopt baseline.
+                    this._playlistsVersion = playlists;
+                } else if (playlists !== this._playlistsVersion) {
+                    if (await this.app.refreshPlaylists()) this._playlistsVersion = playlists;
+                }
             }
         } catch (e) {
             Logger.warn('Library watcher check failed:', e);

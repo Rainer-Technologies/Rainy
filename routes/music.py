@@ -31,18 +31,23 @@ def get_library():
         # Get all songs visible to this user
         all_songs = SongModel.get_all_songs(user_id=user_id)
         # Lets the client's change watcher know which state it has rendered.
+        from models.playlist import PlaylistModel
         version = SongModel.get_library_version(user_id)
+        playlists_version = PlaylistModel.get_version_for_user(user_id)
         
         # If database is empty, suggest running a scan
         if not all_songs:
-            return jsonify({
+            resp = jsonify({
                 'success': True,
                 'sections': [],
                 'all_songs': [],
                 'total': 0,
                 'version': version,
+                'playlists_version': playlists_version,
                 'message': 'Library is empty. Run a scan to populate the library.'
             })
+            resp.headers['Cache-Control'] = 'no-store'
+            return resp
         
         # Get recently added songs (last 20)
         recently_added = SongModel.get_recently_added(20, user_id=user_id)
@@ -66,13 +71,16 @@ def get_library():
             'songs': all_songs
         })
         
-        return jsonify({
+        resp = jsonify({
             'success': True,
             'sections': sections,
             'all_songs': all_songs,  # Keep for backward compatibility and search
             'total': len(all_songs),
-            'version': version
+            'version': version,
+            'playlists_version': playlists_version
         })
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
         
     except Exception:
         return server_error()
@@ -109,10 +117,12 @@ def get_library_version():
     """
     from models.playlist import PlaylistModel
     user_id = get_current_user_id()
-    return jsonify({
+    resp = jsonify({
         'songs': SongModel.get_library_version(user_id),
         'playlists': PlaylistModel.get_version_for_user(user_id),
     })
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 
 @music_bp.route('/tempo', methods=['GET'])
@@ -673,10 +683,76 @@ def apply_metadata(song_id):
         return server_error()
 
 
+_COVER_THUMB_BUCKETS = (128, 360, 512)
+
+
+def _resolve_cover_thumb_bucket(raw_width):
+    """Snap an optional ?w= query param to a fixed thumbnail bucket (or None)."""
+    if not raw_width:
+        return None
+    try:
+        requested = int(raw_width)
+    except (TypeError, ValueError):
+        return None
+    if requested <= 0:
+        return None
+    for bucket in _COVER_THUMB_BUCKETS:
+        if requested <= bucket:
+            return bucket
+    return None
+
+
+def _get_or_create_cover_thumb(full_path, covers_dir, relative_path, bucket):
+    """Return a cached WebP thumbnail path for cover art, or None on fallback."""
+    import hashlib
+    import tempfile
+    try:
+        from PIL import Image, ImageOps, features
+        if not features.check('webp'):
+            return None
+    except Exception:
+        return None
+
+    thumbs_dir = os.path.join(covers_dir, '_thumbs')
+    cache_key = hashlib.sha1(relative_path.encode('utf-8')).hexdigest()
+    thumb_path = os.path.join(thumbs_dir, f'{cache_key}_{bucket}.webp')
+
+    try:
+        src_mtime = os.path.getmtime(full_path)
+        if os.path.isfile(thumb_path) and os.path.getmtime(thumb_path) >= src_mtime:
+            return thumb_path
+
+        os.makedirs(thumbs_dir, exist_ok=True)
+        with Image.open(full_path) as img:
+            img = ImageOps.exif_transpose(img)
+            # If the source is already a small WebP, serve it directly.
+            if max(img.size) <= bucket and full_path.lower().endswith('.webp'):
+                return None
+            if max(img.size) > bucket:
+                img.thumbnail((bucket, bucket), Image.Resampling.LANCZOS)
+            if img.mode not in ('RGB', 'RGBA'):
+                img = img.convert('RGBA' if 'A' in img.getbands() else 'RGB')
+
+            fd, tmp_path = tempfile.mkstemp(prefix='.thumb_', suffix='.webp', dir=thumbs_dir)
+            os.close(fd)
+            try:
+                img.save(tmp_path, format='WEBP', quality=82, method=4)
+                os.replace(tmp_path, thumb_path)
+            except Exception:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                return None
+        return thumb_path
+    except Exception:
+        return None
+
+
 @music_bp.route('/cover/<path:cover_path>', methods=['GET'])
 @require_auth
 def serve_cover(cover_path):
-    """Serve cover art images."""
+    """Serve cover art images, with optional cached thumbnail resizing (?w=)."""
     try:
         from urllib.parse import unquote
         
@@ -692,10 +768,9 @@ def serve_cover(cover_path):
         # Aug 2026).
         relative_path = relative_path.replace('\\', '/')
         
-        # Security: only allow access to 'covers' directory
-        # Check standard path separators
+        # Security: only allow access to 'covers' directory (never internal _thumbs)
         is_covers_dir = relative_path.startswith('covers/') or relative_path.startswith('covers\\')
-        if not is_covers_dir:
+        if not is_covers_dir or relative_path.startswith('covers/_thumbs/'):
              return jsonify({'error': 'Invalid cover path'}), 403
 
         # Build full path
@@ -703,7 +778,7 @@ def serve_cover(cover_path):
         covers_dir = os.path.normpath(os.path.join(music_path, 'covers'))
         
         # Security check: ensure file is specifically within the covers directory
-        if not full_path.startswith(covers_dir):
+        if os.path.commonpath([covers_dir, full_path]) != covers_dir:
             return jsonify({'error': 'Access denied'}), 403
         
         if not os.path.isfile(full_path):
@@ -719,9 +794,24 @@ def serve_cover(cover_path):
             '.gif': 'image/gif'
         }
         
+        serve_path = full_path
         mime_type = mime_types.get(ext, 'image/jpeg')
-        
-        return send_file(full_path, mimetype=mime_type)
+
+        bucket = _resolve_cover_thumb_bucket(request.args.get('w'))
+        if bucket and ext != '.gif':
+            thumb_path = _get_or_create_cover_thumb(full_path, covers_dir, relative_path, bucket)
+            if thumb_path:
+                serve_path = thumb_path
+                mime_type = 'image/webp'
+
+        is_versioned = bool(request.args.get('t'))
+        max_age = 31536000 if is_versioned else 86400
+        response = send_file(serve_path, mimetype=mime_type, conditional=True, max_age=max_age)
+        if is_versioned:
+            response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+        else:
+            response.headers['Cache-Control'] = 'private, max-age=86400, stale-while-revalidate=604800'
+        return response
         
     except Exception:
         return server_error()

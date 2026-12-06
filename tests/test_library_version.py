@@ -43,8 +43,16 @@ def test_songs_version_tracks_library_membership(client, song):
     added = _version(client)['songs']
     assert added != before
 
-    # The full library payload reports the same version it rendered.
-    assert client.get('/api/music/library').get_json()['version'] == added
+    # The full library payload reports the same version it rendered, and both
+    # endpoints disable caching so stale proxies cannot trigger refresh loops.
+    lib_res = client.get('/api/music/library')
+    assert lib_res.headers.get('Cache-Control') == 'no-store'
+    lib_json = lib_res.get_json()
+    assert lib_json['version'] == added
+    assert 'playlists_version' in lib_json
+    ver_res = client.get('/api/music/library/version')
+    assert ver_res.headers.get('Cache-Control') == 'no-store'
+    assert lib_json['playlists_version'] == ver_res.get_json()['playlists']
 
     Database.execute_query("DELETE FROM songs WHERE id = %s", (song,))
     assert _version(client)['songs'] == before

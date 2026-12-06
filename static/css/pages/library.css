@@ -31,6 +31,7 @@
     margin-bottom: var(--shell-inset-bottom);
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior-y: contain;
     min-width: 0;
 }
 
@@ -72,6 +73,14 @@
 /* Library Sections */
 .library-section {
     width: 100%;
+    contain: layout style;
+}
+
+.library-scroll-sentinel {
+    width: 100%;
+    height: 1px;
+    pointer-events: none;
+    contain: strict;
 }
 
 .section-header-row {
@@ -100,7 +109,7 @@
     background: var(--bg-tertiary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-full);
-    transition: all var(--transition-fast);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
     position: relative;
     box-shadow: var(--shadow-sm);
 }
@@ -165,10 +174,25 @@
     display: flex;
     gap: var(--spacing-lg);
     overflow-x: auto;
-    scroll-behavior: smooth;
+    overscroll-behavior-x: contain;
     padding: var(--spacing-sm) 0 var(--spacing-md) 0;
     -ms-overflow-style: none;
     scrollbar-width: none;
+}
+
+.horizontal-scroll-container.can-scroll-right .horizontal-scroll-content {
+    -webkit-mask-image: linear-gradient(to right, var(--text-primary) 0, var(--text-primary) calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, var(--text-primary) 0, var(--text-primary) calc(100% - 28px), transparent 100%);
+}
+
+.horizontal-scroll-container.can-scroll-left .horizontal-scroll-content {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 28px, var(--text-primary) 100%);
+    mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 28px, var(--text-primary) 100%);
+}
+
+.horizontal-scroll-container.can-scroll-left.can-scroll-right .horizontal-scroll-content {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 28px, var(--text-primary) calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 28px, var(--text-primary) calc(100% - 28px), transparent 100%);
 }
 
 .horizontal-scroll-content::-webkit-scrollbar {
@@ -193,8 +217,16 @@
     background: transparent;
     border-radius: var(--radius-md);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast);
     position: relative;
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 68px;
+}
+
+@supports not (content-visibility: auto) {
+    .song-row {
+        contain: layout style paint;
+    }
 }
 
 .song-row:hover {
@@ -327,7 +359,7 @@
     width: 16px;
     height: 16px;
     opacity: 0.5;
-    transition: all var(--transition-fast);
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
 }
 
 .list-header-sortable:hover .sort-icon {
@@ -546,6 +578,7 @@
     gap: var(--spacing-md);
     margin-bottom: var(--spacing-xl);
     align-items: stretch;
+    contain: layout style;
 }
 
 /* Left: Full-height auto-scrolling spotlight banner */
@@ -556,6 +589,7 @@
     background: var(--bg-secondary);
     border: 1px solid var(--border-subtle);
     overflow: hidden;
+    contain: layout style;
 }
 
 .library-spotlight-viewport {
@@ -571,7 +605,6 @@
     height: 100%;
     transform: translate3d(calc(-1 * var(--slide-index, 0) * (100% + 24px)), 0, 0);
     transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
 }
 
 .library-spotlight-track.no-transition {
@@ -680,7 +713,7 @@
 }
 
 .library-spotlight-cta:active {
-    transform: translateY(0);
+    transform: scale(0.97);
 }
 
 .library-spotlight-cta:focus-visible {
@@ -709,8 +742,9 @@
     cursor: pointer;
     user-select: none;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 200ms ease, background var(--transition-fast), transform var(--transition-fast);
+    transition: opacity 180ms ease, visibility 0s linear 180ms, background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .library-spotlight-edge.prev {
@@ -724,7 +758,9 @@
 .library-spotlight:hover .library-spotlight-edge,
 .library-spotlight:focus-within .library-spotlight-edge {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
+    transition: opacity 180ms ease, visibility 0s linear 0s, background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .library-spotlight-edge:hover {
@@ -745,6 +781,7 @@
 @media (hover: none), (pointer: coarse) {
     .library-spotlight-edge {
         opacity: 0.9;
+        visibility: visible;
         pointer-events: auto;
     }
 }
@@ -831,6 +868,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    contain: layout style;
 }
 
 .library-friends-head {
@@ -1147,11 +1185,34 @@
     display: none;
 }
 
-/* Clean borderless underline filter tabs */
+/* Clean borderless underline filter tabs with compositor-animated indicator */
 .library-filter-tabs {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 22px;
+}
+
+.library-filter-indicator {
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    width: 1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent-primary);
+    transform-origin: left center;
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.library-filter-indicator.is-ready {
+    opacity: 1;
+}
+
+.library-filter-indicator.no-transition {
+    transition: none;
 }
 
 .library-filter-tab {
@@ -1185,6 +1246,10 @@
     height: 2px;
     border-radius: 2px;
     background: var(--accent-primary);
+}
+
+.library-filter-tabs.has-indicator .library-filter-tab.active::after {
+    opacity: 0;
 }
 
 .library-filter-tab:focus-visible {
@@ -1480,8 +1545,9 @@ html[data-view="library"] .library-stats {
     justify-content: center;
     cursor: pointer;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 180ms ease, background var(--transition-fast), transform var(--transition-fast);
+    transition: opacity 160ms ease, visibility 0s linear 160ms, background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .shelf-scroll-btn.prev { left: 10px; }
@@ -1490,11 +1556,14 @@ html[data-view="library"] .library-stats {
 .horizontal-scroll-container:hover .shelf-scroll-btn:not(.is-edge),
 .horizontal-scroll-container:focus-within .shelf-scroll-btn:not(.is-edge) {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
+    transition: opacity 160ms ease, visibility 0s linear 0s, background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .shelf-scroll-btn.is-edge {
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
 }
 
@@ -1526,6 +1595,7 @@ html[data-view="library"] .library-stats {
     width: 172px;
     cursor: pointer;
     outline: none;
+    contain: layout style;
 }
 
 .library-shelf-art {
@@ -1537,6 +1607,11 @@ html[data-view="library"] .library-stats {
     background: var(--bg-tertiary);
     box-shadow: 0 6px 18px color-mix(in srgb, var(--bg-primary) 45%, transparent),
                 inset 0 0 0 1px var(--border-subtle);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.library-shelf-card:active .library-shelf-art {
+    transform: scale(0.98);
 }
 
 .library-shelf-art > img {
@@ -1544,7 +1619,7 @@ html[data-view="library"] .library-stats {
     height: 100%;
     object-fit: cover;
     display: block;
-    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .library-shelf-card:hover .library-shelf-art > img {
@@ -1609,6 +1684,10 @@ html[data-view="library"] .library-stats {
 .library-shelf-play:hover {
     background: var(--accent-light);
     transform: scale(1.06);
+}
+
+.library-shelf-play:active {
+    transform: scale(0.94);
 }
 
 .library-shelf-play svg {
@@ -1737,6 +1816,14 @@ html[data-view="library"] .library-section:not(:has(.section-header-row)) .secti
     }
 }
 
+/* Keep sidebar resize dragging locked to 60fps by pausing card transitions */
+body.sidebar-resizing .song-artwork,
+body.sidebar-resizing .song-artwork img,
+body.sidebar-resizing .library-shelf-art,
+body.sidebar-resizing .library-shelf-art > img {
+    transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .library-spotlight-progress.is-running,
     .sort-menu,
@@ -1744,7 +1831,17 @@ html[data-view="library"] .library-section:not(:has(.section-header-row)) .secti
         animation: none;
     }
 
-    .library-spotlight-track {
+    .library-spotlight-track,
+    .library-filter-indicator,
+    .library-shelf-art,
+    .library-shelf-art > img,
+    .library-shelf-play,
+    .library-spotlight-cta {
         transition: none;
+    }
+
+    .library-shelf-card:hover .library-shelf-art > img,
+    .library-shelf-card:active .library-shelf-art {
+        transform: none;
     }
 }

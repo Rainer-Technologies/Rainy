@@ -90,6 +90,9 @@ export class RainyApp {
         this.currentSort = 'default';
         this.coverVersion = {};
         this.coverOverride = {};
+        this._playingSongId = null;
+        this._libraryDomReusable = false;
+        this._libraryScrollTop = 0;
         this._routingStarted = false;
         this._settingsReturnPath = null;
         // Picks up songs/playlists added elsewhere (other tabs, devices,
@@ -511,6 +514,17 @@ export class RainyApp {
             listViewBtn.addEventListener('click', () => this.setViewMode('list'));
         }
 
+        // Single delegated listeners for library/playlist song grids & lists
+        this._bindLibraryDelegation();
+
+        // Preserve Library scroll position when navigating away to other views
+        useContext().listen('current-view-type', (_path, oldView, newView) => {
+            if (oldView === 'library' && newView !== 'library') {
+                const main = document.getElementById('app-main');
+                if (main) this._libraryScrollTop = main.scrollTop;
+            }
+        });
+
         // User menu dropdown
         const userMenuTrigger = document.getElementById('user-menu-trigger');
         const userMenu = document.getElementById('user-menu');
@@ -545,15 +559,6 @@ export class RainyApp {
         document.getElementById('menu-logout')?.addEventListener('click', () => {
             this.closeDropdown();
             this.handleLogout();
-        });
-
-        // View toggle
-        document.getElementById('grid-view-btn')?.addEventListener('click', () => {
-            this.setViewMode('grid');
-        });
-
-        document.getElementById('list-view-btn')?.addEventListener('click', () => {
-            this.setViewMode('list');
         });
 
         // List view sort by title
@@ -1950,10 +1955,14 @@ export class RainyApp {
         }
 
         if (!silent) {
+            this._libraryDomReusable = false;
             loadingState.classList.remove('hidden');
             emptyState.classList.add('hidden');
+            Library.cancelProgressiveRender(songsGrid);
             songsGrid.innerHTML = '';
-            document.getElementById('songs-list-content').innerHTML = '';
+            const listContent = document.getElementById('songs-list-content');
+            Library.cancelProgressiveRender(listContent);
+            if (listContent) listContent.innerHTML = '';
         }
 
         const data = await useMusicService().library();
@@ -1972,6 +1981,7 @@ export class RainyApp {
         const library = data.value;
         if (!library) throw new Error('unreachable');
         this.libraryWatcher.noteSongsVersion(library.version);
+        this.libraryWatcher.notePlaylistsVersion?.(library.playlists_version);
         if (silent) {
             this.applyLibraryUpdate(library);
             return true;
@@ -1984,7 +1994,9 @@ export class RainyApp {
             this.librarySongs = [...this.songs];
             useContext().set('current-view-type', 'library');
             this.sections = library.sections || [];
-            this.librarySections = JSON.parse(JSON.stringify(this.sections));
+            this.librarySections = this._cloneSections
+                ? this._cloneSections(this.sections)
+                : this.sections.map((s) => ({ ...s, songs: [...(s.songs || [])] }));
             this.filteredSongs = [...this.songs];
             this.updateViewModeControls();
             this.renderSections();
@@ -2008,17 +2020,46 @@ export class RainyApp {
         return true;
     }
 
+    _songsFingerprint(songs) {
+        if (!Array.isArray(songs) || !songs.length) return '0';
+        let out = `${songs.length}|`;
+        for (let i = 0; i < songs.length; i++) {
+            const s = songs[i];
+            out += `${s.id}:${s.title || ''}:${s.artist || ''}:${s.cover_path || ''};`;
+        }
+        return out;
+    }
+
     /**
      * Swap in a library fetched in the background without the loading
-     * flash. Only re-renders when the Library view is on screen, and keeps
-     * the user's place there: search filter, sort and scroll position.
+     * flash. Only re-renders when the Library view is on screen and songs
+     * actually changed, keeping the user's filter, search, sort and scroll.
      * Other views pick the new songs up when the user returns to Library.
      * @param {import('./services/music.js').LibraryModel} library
      */
     applyLibraryUpdate(library) {
         const allSongs = library.all_songs || [];
+        const fingerprint = (list) => {
+            if (!Array.isArray(list) || !list.length) return '0';
+            let out = `${list.length}|`;
+            for (let i = 0; i < list.length; i++) {
+                const s = list[i];
+                out += `${s.id}:${s.title || ''}:${s.artist || ''}:${s.cover_path || ''};`;
+            }
+            return out;
+        };
+        const unchanged = Array.isArray(this.librarySongs)
+            && this.librarySongs.length === allSongs.length
+            && fingerprint(this.librarySongs) === fingerprint(allSongs);
+
+        const sections = library.sections || [];
         this.librarySongs = [...allSongs];
-        this.librarySections = JSON.parse(JSON.stringify(library.sections || []));
+        this.librarySections = this._cloneSections
+            ? this._cloneSections(sections)
+            : sections.map((s) => ({ ...s, songs: [...(s.songs || [])] }));
+
+        if (unchanged) return;
+        this._libraryDomReusable = false;
 
         if (useContext().get('current-view-type') !== 'library') return;
 
@@ -2031,42 +2072,231 @@ export class RainyApp {
 
         document.getElementById('loading-state').classList.add('hidden');
         document.getElementById('empty-state').classList.toggle('hidden', allSongs.length > 0);
+
+        const activeFilter = this.libraryStage?.activeFilter || 'all';
+        const query = document.getElementById('search-input')?.value || '';
+
         if (allSongs.length === 0) {
             document.getElementById('songs-grid').innerHTML = '';
             document.getElementById('songs-list-content').innerHTML = '';
+        } else if (query.trim()) {
+            this.handleSearch(query);
+        } else if (activeFilter !== 'all' && this.libraryStage) {
+            this.libraryStage.activeFilter = '';
+            this.libraryStage.setFilter(activeFilter);
         } else if (this.currentSort !== 'default') {
-            this.applySortFilter(this.currentSort); // re-sorts, then renders
+            this.applySortFilter(this.currentSort);
         } else {
-            this.renderSections();
+            this.renderSections({ progressive: scrollTop <= 0 });
         }
 
-        const query = document.getElementById('search-input')?.value || '';
-        if (query.trim()) {
-            this.handleSearch(query); // re-applies the filter and stats
-        } else {
+        if (!query.trim()) {
             this.updateViewModeControls();
             this.updateStats();
-            this.libraryStage?.refresh({ soft: false });
+            this.libraryStage?.refreshCuratedShelves?.();
         }
 
         if (main) main.scrollTop = scrollTop;
         this.refreshLibraryQueue();
     }
 
-    renderSections() {
-        if (useContext().get('current-view-type') === 'discover') {
+    _cloneSections(sections) {
+        return (sections || []).map((section) => ({
+            ...section,
+            songs: [...(section.songs || [])],
+        }));
+    }
+
+    _resolveSongDataForMenu(songId, fallbackDataset = {}) {
+        const full = (this.songs || []).find((s) => String(s.id) === String(songId))
+            || (this.librarySongs || []).find((s) => String(s.id) === String(songId));
+        if (full) {
+            return {
+                songId: full.id,
+                songTitle: full.title,
+                songArtist: full.artist,
+                songAlbum: full.album || '',
+                songDuration: full.duration || 0,
+                songCover: (full.cover_path || full.cover || '').replace(/\\/g, '/') || null,
+                songGenre: full.genre || null,
+            };
+        }
+        return fallbackDataset;
+    }
+
+    _setSortMenuOpen(open) {
+        const sortDropdown = document.getElementById('library-sort-dropdown');
+        const sortTrigger = document.getElementById('sort-trigger');
+        const sortMenu = document.getElementById('sort-menu');
+        if (!sortDropdown || !sortTrigger || !sortMenu) return;
+        sortMenu.classList.toggle('hidden', !open);
+        sortDropdown.classList.toggle('is-open', open);
+        sortTrigger.setAttribute('aria-expanded', String(open));
+    }
+
+    _bindLibraryDelegation() {
+        if (this._libraryDelegationBound) return;
+        this._libraryDelegationBound = true;
+
+        const songsGrid = document.getElementById('songs-grid');
+        if (songsGrid) {
+            songsGrid.addEventListener('click', (e) => {
+                // Sort dropdown trigger
+                const sortTrigger = e.target.closest('#sort-trigger');
+                if (sortTrigger) {
+                    e.stopPropagation();
+                    const sortMenu = document.getElementById('sort-menu');
+                    this._setSortMenuOpen(Boolean(sortMenu?.classList.contains('hidden')));
+                    return;
+                }
+
+                // Sort menu option
+                const sortOption = e.target.closest('.sort-option');
+                if (sortOption) {
+                    e.stopPropagation();
+                    const val = sortOption.dataset.value;
+                    const sortSelect = document.getElementById('sort-select');
+                    this._setSortMenuOpen(false);
+                    if (val && sortSelect && val !== sortSelect.value) {
+                        sortSelect.value = val;
+                        this.applySortFilter(val);
+                    }
+                    return;
+                }
+
+                // Song 3-dot menu button
+                const menuBtn = e.target.closest('.song-menu-btn');
+                if (menuBtn) {
+                    e.stopPropagation();
+                    const data = this._resolveSongDataForMenu(menuBtn.dataset.songId, menuBtn.dataset);
+                    this.showContextMenu(e, data);
+                    return;
+                }
+
+                // Artist link handled by global delegation
+                if (e.target.closest('.song-artist-link')) return;
+
+                // Song card play
+                const card = e.target.closest('.song-card, .song-card-horizontal');
+                if (!card || !window.player) return;
+
+                const isSearchSection = Boolean(card.closest('[data-section-id="filtered-songs"]'));
+                const list = isSearchSection ? this.filteredSongs : this.songs;
+                const context = isSearchSection
+                    ? { type: 'search', id: null }
+                    : useContext().get('current-view-type') === 'playlist'
+                        ? { type: 'playlist', id: this.currentPlaylistId }
+                        : { type: 'library', id: null };
+
+                let index = parseInt(card.dataset.index, 10);
+                const cardId = card.dataset.id;
+                if (
+                    cardId != null &&
+                    (!Number.isFinite(index) || index < 0 || !list[index] || String(list[index].id) !== String(cardId))
+                ) {
+                    index = list.findIndex((s) => String(s.id) === String(cardId));
+                }
+                if (index >= 0) {
+                    window.player.playSong(index, list, context);
+                }
+            });
+
+            songsGrid.addEventListener('change', (e) => {
+                if (e.target.id === 'sort-select') {
+                    this.applySortFilter(e.target.value);
+                }
+            });
+
+            songsGrid.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target.closest('.song-menu-btn, button, a, select')) return;
+                const card = e.target.closest('.song-card, .song-card-horizontal');
+                if (!card) return;
+                e.preventDefault();
+                card.click();
+            });
+
+            this.bindRightClickEvents(songsGrid);
+        }
+
+        const listContent = document.getElementById('songs-list-content');
+        if (listContent) {
+            listContent.addEventListener('click', (e) => {
+                const menuBtn = e.target.closest('.song-menu-btn');
+                if (menuBtn) {
+                    e.stopPropagation();
+                    const data = this._resolveSongDataForMenu(menuBtn.dataset.songId, menuBtn.dataset);
+                    this.showContextMenu(e, data);
+                    return;
+                }
+                if (e.target.closest('.song-artist-link')) return;
+
+                const row = e.target.closest('.song-row');
+                if (!row || !window.player) return;
+
+                let index = parseInt(row.dataset.index, 10);
+                const rowId = row.dataset.id;
+                if (
+                    rowId != null &&
+                    (!Number.isFinite(index) || index < 0 || !this.filteredSongs[index] || String(this.filteredSongs[index].id) !== String(rowId))
+                ) {
+                    index = this.filteredSongs.findIndex((s) => String(s.id) === String(rowId));
+                }
+                if (index < 0) return;
+
+                const currentViewType = useContext().get('current-view-type');
+                const context = currentViewType === 'playlist'
+                    ? { type: 'playlist', id: this.currentPlaylistId }
+                    : currentViewType === 'library'
+                        ? { type: 'library', id: null }
+                        : { type: 'search', id: null };
+                window.player.playSong(index, this.filteredSongs, context);
+            });
+
+            listContent.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if (e.target.closest('.song-menu-btn, button, a')) return;
+                const row = e.target.closest('.song-row');
+                if (!row) return;
+                e.preventDefault();
+                row.click();
+            });
+
+            this.bindRightClickEvents(listContent);
+        }
+
+        document.addEventListener('click', (e) => {
+            const sortDropdown = document.getElementById('library-sort-dropdown');
+            if (sortDropdown?.classList.contains('is-open') && !sortDropdown.contains(e.target)) {
+                this._setSortMenuOpen(false);
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const sortDropdown = document.getElementById('library-sort-dropdown');
+                if (sortDropdown?.classList.contains('is-open')) {
+                    this._setSortMenuOpen(false);
+                }
+            }
+        });
+    }
+
+    renderSections({ progressive = true } = {}) {
+        const viewType = useContext().get('current-view-type');
+        if (viewType === 'discover') {
             return;
         }
 
         const songsGrid = document.getElementById('songs-grid');
         const songsList = document.getElementById('songs-list');
 
-        // Clear existing content
-        songsGrid.innerHTML = '';
-
         if (this.currentViewMode === 'list') {
+            Library.cancelProgressiveRender(songsGrid);
             // In list view, just show all songs
             this.renderListView();
+            this._libraryDomReusable = viewType === 'library'
+                && (!this.libraryStage || (this.libraryStage.activeFilter === 'all' && !this.libraryStage._searchActive));
             return;
         }
 
@@ -2078,105 +2308,33 @@ export class RainyApp {
             songsGrid,
             this.sections,
             this.songs,
-            // FIXME: Why are we even passing on these methods???
             Utils.escapeHtml,
             Utils.formatDuration,
             this.currentSort,
             this.coverOverride,
-            this.coverVersion
+            this.coverVersion,
+            {
+                progressive,
+                getPlayingId: () => this._playingSongId,
+            }
         );
 
-        // Bind click events
-        this.bindSongEvents();
         songsGrid.querySelectorAll('.horizontal-scroll-container').forEach((el) => {
             wireHorizontalShelf(el);
         });
+
+        this._libraryDomReusable = viewType === 'library'
+            && (!this.libraryStage || (this.libraryStage.activeFilter === 'all' && !this.libraryStage._searchActive));
     }
 
     bindSongEvents() {
-        const songsGrid = document.getElementById('songs-grid');
-
-        // Add click listeners for play
-        songsGrid.querySelectorAll('.song-card, .song-card-horizontal').forEach(card => {
-            card.addEventListener('click', (e) => {
-                if (e.target.closest('.song-menu-btn')) return;
-                if (e.target.closest('.song-artist-link')) return;
-                const index = parseInt(card.dataset.index);
-                if (index >= 0) {
-                    const context = useContext().get('current-view-type') === 'playlist'
-                        ? { type: 'playlist', id: this.currentPlaylistId }
-                        : { type: 'library', id: null };
-                    window.player.playSong(index, this.songs, context);
-                }
-            });
-            card.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                if (e.target.closest('.song-menu-btn')) return;
-                e.preventDefault();
-                card.click();
-            });
-        });
-
-        // Add menu button listeners
-        songsGrid.querySelectorAll('.song-menu-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.showContextMenu(e, btn.dataset);
-            });
-        });
-
-        // Bind sort dropdown (native select + custom Rainy popover)
-        const sortSelect = document.getElementById('sort-select');
-        if (sortSelect) {
-            sortSelect.addEventListener('change', (e) => {
-                this.applySortFilter(e.target.value);
-            });
-        }
-        const sortDropdown = document.getElementById('library-sort-dropdown');
-        const sortTrigger = document.getElementById('sort-trigger');
-        const sortMenu = document.getElementById('sort-menu');
-        if (this._closeSortMenuHandler) {
-            document.removeEventListener('click', this._closeSortMenuHandler);
-            document.removeEventListener('keydown', this._closeSortMenuKeyHandler);
-            this._closeSortMenuHandler = null;
-            this._closeSortMenuKeyHandler = null;
-        }
-        if (sortDropdown && sortTrigger && sortMenu && sortSelect) {
-            const setOpen = (open) => {
-                sortMenu.classList.toggle('hidden', !open);
-                sortDropdown.classList.toggle('is-open', open);
-                sortTrigger.setAttribute('aria-expanded', String(open));
-            };
-            sortTrigger.addEventListener('click', (e) => {
-                e.stopPropagation();
-                setOpen(sortMenu.classList.contains('hidden'));
-            });
-            sortMenu.querySelectorAll('.sort-option').forEach((opt) => {
-                opt.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const val = opt.dataset.value;
-                    setOpen(false);
-                    if (val && val !== sortSelect.value) {
-                        sortSelect.value = val;
-                        sortSelect.dispatchEvent(new Event('change'));
-                    }
-                });
-            });
-            this._closeSortMenuHandler = (e) => {
-                if (!sortDropdown.contains(e.target)) setOpen(false);
-            };
-            this._closeSortMenuKeyHandler = (e) => {
-                if (e.key === 'Escape') setOpen(false);
-            };
-            document.addEventListener('click', this._closeSortMenuHandler);
-            document.addEventListener('keydown', this._closeSortMenuKeyHandler);
-        }
-
-        this.bindRightClickEvents(songsGrid);
+        // Delegated once via _bindLibraryDelegation(); kept as a no-op for compatibility.
+        this._bindLibraryDelegation();
     }
 
     bindRightClickEvents(container) {
-        if (!container) return;
+        if (!container || container.dataset.rightClickWired) return;
+        container.dataset.rightClickWired = '1';
 
         container.addEventListener('contextmenu', (e) => {
             const songElement = e.target.closest('.song-card, .song-card-horizontal, .song-row, .artist-track-row');
@@ -2187,26 +2345,13 @@ export class RainyApp {
             e.preventDefault();
 
             const menuBtn = songElement.querySelector('.song-menu-btn');
-            let songData = menuBtn ? menuBtn.dataset : {
+            const fallbackData = menuBtn ? menuBtn.dataset : {
                 songId: songElement.dataset.id,
                 songTitle: songElement.querySelector('.song-title, .track-title')?.textContent || '',
                 songArtist: songElement.querySelector('.song-artist, .track-artists')?.textContent || ''
             };
-            // Prefer the FULL library song object (cover, duration, album,
-            // genre) — the DOM fallback is a shell and loses details the
-            // context menu actions need (bug fixed Aug 2026).
-            const full = this.librarySongs.find(s => String(s.id) === String(songData.songId));
-            if (full) {
-                songData = {
-                    songId: full.id,
-                    songTitle: full.title,
-                    songArtist: full.artist,
-                    songAlbum: full.album || '',
-                    songDuration: full.duration || 0,
-                    songCover: (full.cover_path || full.cover || '').replace(/\\/g, '/') || null,
-                    songGenre: full.genre || null,
-                };
-            }
+            // Prefer the FULL song object (cover, duration, album, genre)
+            const songData = this._resolveSongDataForMenu(fallbackData.songId, fallbackData);
 
             this.showContextMenu(e, songData);
         });
@@ -2224,52 +2369,32 @@ export class RainyApp {
         const songsGrid = document.getElementById('songs-grid');
         const songsList = document.getElementById('songs-list');
 
+        this._libraryDomReusable = false;
         songsGrid.classList.remove('hidden');
         songsList.classList.add('hidden');
 
-        // We wrap filtered songs in a section to use Library.renderGridSection
+        // Wrap filtered songs in a section so progressive rendering & delegation apply uniformly.
         const section = {
             id: 'filtered-songs',
             title: t('Search Results'),
+            type: 'grid',
             songs: this.filteredSongs
         };
 
-        songsGrid.innerHTML = Library.renderGridSection(
-            section,
-            // FIXME: Why are we even passing on these methods???
+        Library.renderSections(
+            songsGrid,
+            [section],
+            this.filteredSongs,
             Utils.escapeHtml,
             Utils.formatDuration,
             this.currentSort,
             this.coverOverride,
-            this.coverVersion
+            this.coverVersion,
+            {
+                progressive: true,
+                getPlayingId: () => this._playingSongId,
+            }
         );
-
-        // Add click listeners for play
-        songsGrid.querySelectorAll('.song-card').forEach(card => {
-            card.addEventListener('click', (e) => {
-                // Don't play if clicking menu button
-                if (e.target.closest('.song-menu-btn')) return;
-                const index = parseInt(card.dataset.index);
-                const context = { type: 'search', id: null };
-                window.player.playSong(index, this.filteredSongs, context);
-            });
-            card.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                if (e.target.closest('.song-menu-btn')) return;
-                e.preventDefault();
-                card.click();
-            });
-        });
-
-        // Add menu button listeners
-        songsGrid.querySelectorAll('.song-menu-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.showContextMenu(e, btn.dataset);
-            });
-        });
-
-        this.bindRightClickEvents(songsGrid);
     }
 
     renderListView() {
@@ -2280,53 +2405,27 @@ export class RainyApp {
         songsGrid.classList.add('hidden');
         songsList.classList.remove('hidden');
 
+        const isEditablePlaylist = useContext().get('current-view-type') === 'playlist'
+            && Boolean(this.currentPlaylistId)
+            && this.currentPlaylistCanEdit();
+
         Library.renderListView(
             listContent,
             this.filteredSongs,
-            // FIXME: Why are we even passing on these methods???
             Utils.escapeHtml,
             Utils.formatDuration,
             this.coverOverride,
-            this.coverVersion
+            this.coverVersion,
+            {
+                // Editable playlists use full-DOM drag-and-drop reordering.
+                progressive: !isEditablePlaylist,
+                getPlayingId: () => this._playingSongId,
+            }
         );
-
-        // Add click listeners for play
-        listContent.querySelectorAll('.song-row').forEach(row => {
-            row.addEventListener('click', (e) => {
-                // Don't play if clicking menu button or artist links
-                if (e.target.closest('.song-menu-btn')) return;
-                if (e.target.closest('.song-artist-link')) return;
-                const index = parseInt(row.dataset.index);
-                const currentViewType = useContext().get('current-view-type');
-                const context = currentViewType === 'playlist'
-                    ? { type: 'playlist', id: this.currentPlaylistId }
-                    : currentViewType === 'library'
-                        ? { type: 'library', id: null }
-                        : { type: 'search', id: null };
-                window.player.playSong(index, this.filteredSongs, context);
-            });
-            row.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                if (e.target.closest('.song-menu-btn')) return;
-                e.preventDefault();
-                row.click();
-            });
-        });
-
-        // Add menu button listeners
-        listContent.querySelectorAll('.song-menu-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.showContextMenu(e, btn.dataset);
-            });
-        });
-
-        this.bindRightClickEvents(listContent);
 
         // Enable drag-and-drop reordering when viewing a playlist in list mode
         // (only if the viewer may edit it — viewers get read-only rows).
-        if (useContext().get('current-view-type') === 'playlist' && this.currentPlaylistId
-                && this.currentPlaylistCanEdit()) {
+        if (isEditablePlaylist) {
             this.enablePlaylistDragDrop(listContent);
         }
     }
@@ -2495,6 +2594,9 @@ export class RainyApp {
         this.user = null;
         this.songs = [];
         this.filteredSongs = [];
+        this._playingSongId = null;
+        this._libraryDomReusable = false;
+        this._libraryScrollTop = 0;
     }
 
     async handleLogout() {
@@ -2553,7 +2655,42 @@ export class RainyApp {
                 break;
         }
 
-        // Re-render sections
+        // Keep playback order in sync with the sorted grid
+        this.songs = [...allSongsSection.songs];
+        this.filteredSongs = [...this.songs];
+
+        // Update the All Songs grid in place when already mounted, leaving
+        // horizontal shelves and headers completely untouched (zero flicker).
+        const songsGrid = document.getElementById('songs-grid');
+        const allSongsEl = this.currentViewMode === 'grid'
+            ? songsGrid?.querySelector('.library-section[data-section-id="all-songs"]')
+            : null;
+        if (allSongsEl && Library.renderGridSectionCardsInPlace(
+            songsGrid,
+            allSongsEl,
+            allSongsSection.songs,
+            Utils.escapeHtml,
+            Utils.formatDuration,
+            this.coverOverride,
+            this.coverVersion,
+            { progressive: true, getPlayingId: () => this._playingSongId }
+        )) {
+            const sortSelect = document.getElementById('sort-select');
+            if (sortSelect) sortSelect.value = sortValue;
+            const sortMenu = document.getElementById('sort-menu');
+            let activeLabel = '';
+            sortMenu?.querySelectorAll('.sort-option').forEach((opt) => {
+                const selected = opt.dataset.value === sortValue;
+                opt.classList.toggle('active', selected);
+                opt.setAttribute('aria-selected', String(selected));
+                if (selected) activeLabel = opt.querySelector('span')?.textContent || '';
+            });
+            const triggerLabel = document.querySelector('#sort-trigger .sort-trigger-label');
+            if (triggerLabel && activeLabel) triggerLabel.textContent = activeLabel;
+            return;
+        }
+
+        // Fallback full render (e.g. list mode or first mount)
         this.renderSections();
     }
 
@@ -2595,8 +2732,10 @@ export class RainyApp {
 
     // Method to update song playing state
     updatePlayingState(songId) {
-        // Remove playing class from all song cards (grid & horizontal) and rows
-        document.querySelectorAll('.song-card, .song-card-horizontal, .song-row').forEach(el => {
+        this._playingSongId = songId ?? null;
+
+        // Remove playing class only from currently-playing items (O(1) instead of scanning every card)
+        document.querySelectorAll('.song-card.playing, .song-card-horizontal.playing, .song-row.playing').forEach(el => {
             el.classList.remove('playing');
         });
 
@@ -2719,8 +2858,9 @@ export class RainyApp {
             Utils.escapeHtml,
             (id) => this.openPlaylist(id)
         );
-        this.libraryStage?.refreshCuratedShelves?.();
-
+        if (useContext().get('current-view-type') === 'library') {
+            this.libraryStage?.refreshCuratedShelves?.();
+        }
     }
 
     initIconPicker(pickerContainerId, colorInputId, colorPresetsId, selectedIcon = 'music-note', selectedColor = '#888888', previewContainerId = null) {
@@ -3084,13 +3224,14 @@ export class RainyApp {
         this.renderSidebarPlaylists(); // Remove active state from playlist items
 
         // Restore Library Content
-        this.songs = [...(this.librarySongs || [])];
-        this.sections = JSON.parse(JSON.stringify(this.librarySections || []));
-        this.filteredSongs = [...this.songs];
+        const canReuseLibraryDom = Boolean(
+            this._libraryDomReusable &&
+            this.librarySongs?.length &&
+            (!this.libraryStage || this.libraryStage.activeFilter === 'all')
+        );
 
         // Update Header
         document.querySelector('.section-title').textContent = t('Your Library');
-        const totalSongs = this.songs.length;
         document.getElementById('library-subtitle').textContent = t('All your music in one place');
 
         // Hide playlist settings menu
@@ -3100,7 +3241,6 @@ export class RainyApp {
 
         // Show Stats
         document.getElementById('library-stats').classList.remove('hidden');
-        document.getElementById('stat-songs').textContent = totalSongs;
 
         // Clear search
         document.getElementById('search-input').value = '';
@@ -3109,7 +3249,37 @@ export class RainyApp {
             this.libraryStage.setSearchActive(false);
         }
 
-        this.renderSections();
+        if (canReuseLibraryDom) {
+            // Library DOM is still intact in #songs-grid / #songs-list — unhide instantly (0ms rebuild)
+            const songsGrid = document.getElementById('songs-grid');
+            const songsList = document.getElementById('songs-list');
+            document.getElementById('empty-state')?.classList.add('hidden');
+            document.getElementById('loading-state')?.classList.add('hidden');
+            if (this.currentViewMode === 'list') {
+                songsGrid?.classList.add('hidden');
+                songsList?.classList.remove('hidden');
+            } else {
+                songsList?.classList.add('hidden');
+                songsGrid?.classList.remove('hidden');
+            }
+            document.getElementById('stat-songs').textContent = this.songs.length;
+            const main = document.getElementById('app-main');
+            if (main && this._libraryScrollTop > 0) {
+                main.scrollTop = this._libraryScrollTop;
+            }
+        } else {
+            this.songs = [...(this.librarySongs || [])];
+            this.sections = this._cloneSections
+                ? this._cloneSections(this.librarySections || [])
+                : (this.librarySections || []).map((s) => ({ ...s, songs: [...(s.songs || [])] }));
+            this.filteredSongs = [...this.songs];
+            document.getElementById('stat-songs').textContent = this.songs.length;
+            if (this.currentSort && this.currentSort !== 'default') {
+                this.applySortFilter(this.currentSort);
+            } else {
+                this.renderSections();
+            }
+        }
         this.libraryStage?.refresh({ soft: true });
     }
 
@@ -4140,6 +4310,7 @@ export class RainyApp {
      */
     refreshThemeWords() {
         if (!this._routingStarted) return;
+        this._libraryDomReusable = false;
         window.globalSearch?._applyModeUI?.();
         this.renderSidebarPlaylists();
         if (useContext().get('current-view-type') === 'library') this.renderSections();
