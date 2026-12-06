@@ -6,6 +6,7 @@
 <title>Rainy Light Show Stage</title>
 <link rel="stylesheet" href="/css/variables.css">
 <link rel="stylesheet" href="/css/components/fullscreen.css">
+<link rel="stylesheet" href="/css/components/lightshow.css">
 <style>
   html, body {
     margin: 0;
@@ -83,9 +84,11 @@
     width: 100% !important;
     height: 100% !important;
   }
-  /* Keep Classic StageLyrics centered cleanly between mobile top/bottom HUDs. */
+  /* Keep Classic StageLyrics centered cleanly on the dedicated stage (and PiP). */
   #fullscreen-player .ls-lyrics {
     z-index: 5 !important;
+    top: 20% !important;
+    height: 60% !important;
   }
 </style>
 <script type="importmap">{ "imports": { "@rainy/lightshow": "/js/lightshow/sdk.js" } }</script>
