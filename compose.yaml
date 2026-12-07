@@ -15,6 +15,14 @@ services:
       YT_OAUTH_CLIENT_SECRET: ${YT_OAUTH_CLIENT_SECRET:-}
     volumes:
       - ${MUSIC_LIBRARY_PATH:-./music}:/music
+      # Optional: Server-side Bluetooth LE lighting (ELK-BLEDOB, Linux hosts only).
+      # Requires BlueZ (bluetooth.service) running on the host. Uncomment below,
+      # and also force a single Gunicorn worker so workers do not fight over the
+      # strip's exclusive BLE connection:
+      # - /var/run/dbus:/var/run/dbus
+    # security_opt:
+    #   - apparmor=unconfined  # uncomment if Ubuntu/Debian BlueZ denies D-Bus access
+    # command: ["gunicorn", "--bind", "0.0.0.0:6969", "--workers", "1", "--threads", "32", "--timeout", "120", "app:app"]
     deploy:
       resources:
         reservations:

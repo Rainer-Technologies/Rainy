@@ -35,6 +35,7 @@ from datetime import datetime
 import logging
 import math
 import re
+import sys
 import threading
 import time
 
@@ -78,6 +79,8 @@ _CMD_POWER_OFF = bytes.fromhex('7e07040000000201ef')
 
 # Tuning constants for live Light Show streaming over BLE
 MIN_FRAME_INTERVAL_S = 0.05      # 20 Hz ceiling (~45 ms median in LotusLamp X captures)
+HANDSHAKE_DELAY_S = 0.08         # > 45 ms BLE connection interval so init writes aren't dropped
+BLACKOUT_DELAY_S = 0.06          # > 45 ms gap between RGB(0,0,0) and power-off
 DELTA_THRESHOLD = 3              # skip RGB writes smaller than this (0..255)
 IDLE_DISCONNECT_SECONDS = 30.0   # release exclusive BLE slot after inactivity
 CONNECT_TIMEOUT_S = 8.0
@@ -200,6 +203,17 @@ def is_supported_advertisement(name, service_uuids=None):
 def _friendly_ble_error(exc, address=''):
     msg = str(exc or '').strip()
     low = msg.lower()
+    if (
+        isinstance(exc, FileNotFoundError)
+        or getattr(exc, 'errno', None) == 2
+        or 'no such file or directory' in low
+    ):
+        if sys.platform.startswith('linux'):
+            return (
+                'Linux D-Bus / BlueZ socket (/var/run/dbus/system_bus_socket) not found — '
+                'ensure bluetooth.service is running on the host, and if using Docker mount '
+                '/var/run/dbus:/var/run/dbus (see compose.yaml).'
+            )
     if 'not found' in low or 'no device' in low or 'was not found' in low:
         return (
             f'Device {address or "BLE strip"} not found — check power/range '
@@ -239,7 +253,7 @@ class _DeviceSession:
 
         # Pending latest-frame state (written from sync threads under state_lock)
         self._state_lock = threading.Lock()
-        self._pending_rgb = None          # (r, g, b, color_order)
+        self._pending_rgb = None          # (r, g, b, color_order, brightness_pct)
         self._pending_blackout = False    # True -> send (0,0,0) + power_off
         self._pending_order = 'rgb'
         self._pending_seq = 0
@@ -248,6 +262,7 @@ class _DeviceSession:
         self._wake = None
         self._task = None
         self._powered_on = False
+        self._hw_brightness_sent = None
         self._last_sent_rgb = None
         self._last_write_at = 0.0
         self._last_activity_at = 0.0
@@ -269,6 +284,7 @@ class _DeviceSession:
         self._client = None
         self._write_char = None
         self._powered_on = False
+        self._hw_brightness_sent = None
         self._last_sent_rgb = None
         if self.status != 'error':
             self._set_status('disconnected', None)
@@ -280,9 +296,10 @@ class _DeviceSession:
             self._closed = False
             self._task = loop.create_task(self._worker_loop(), name=f'elk-bledob-{self.address}')
 
-    def enqueue_rgb(self, r, g, b, color_order='rgb'):
+    def enqueue_rgb(self, r, g, b, color_order='rgb', brightness_pct=100):
+        pct = max(1, min(100, int(round(brightness_pct))))
         with self._state_lock:
-            self._pending_rgb = (int(r), int(g), int(b), color_order or 'rgb')
+            self._pending_rgb = (int(r), int(g), int(b), color_order or 'rgb', pct)
             self._pending_blackout = False
             self._pending_order = color_order or 'rgb'
             self._pending_seq += 1
@@ -290,7 +307,7 @@ class _DeviceSession:
 
     def enqueue_blackout(self, power_off=True, color_order='rgb'):
         with self._state_lock:
-            self._pending_rgb = (0, 0, 0, color_order or 'rgb')
+            self._pending_rgb = (0, 0, 0, color_order or 'rgb', 100)
             self._pending_blackout = bool(power_off)
             self._pending_order = color_order or 'rgb'
             self._pending_seq += 1
@@ -368,6 +385,7 @@ class _DeviceSession:
         self._client = client
         self._write_char = char
         self._powered_on = False
+        self._hw_brightness_sent = None
         self._last_sent_rgb = None
         self._backoff_s = 2.0
         self._backoff_until = 0.0
@@ -375,8 +393,11 @@ class _DeviceSession:
         self._set_status('connected', None)
 
         # Best-effort device clock sync on connect (matches LotusLamp X / 8none1/elk-bledob).
+        # Space past the 45 ms BLE connection interval so power-on isn't dropped.
         try:
             await self._write_raw_locked(build_time_sync_packet())
+            if HANDSHAKE_DELAY_S > 0:
+                await asyncio.sleep(HANDSHAKE_DELAY_S)
         except Exception:  # noqa: BLE001
             LOGGER.debug('ELK-BLEDOB %s: initial time sync skipped', self.address)
 
@@ -390,10 +411,21 @@ class _DeviceSession:
         if self._powered_on:
             return
         await self._write_raw_locked(build_power_packet(True))
-        await asyncio.sleep(0.02)
-        await self._write_raw_locked(build_brightness_packet(100))
-        await asyncio.sleep(0.02)
+        if HANDSHAKE_DELAY_S > 0:
+            await asyncio.sleep(HANDSHAKE_DELAY_S)
         self._powered_on = True
+        self._hw_brightness_sent = None
+
+    async def _sync_brightness_locked(self, brightness_pct):
+        pct = max(1, min(100, int(round(brightness_pct))))
+        if self._hw_brightness_sent == pct:
+            return
+        if HANDSHAKE_DELAY_S > 0:
+            await asyncio.sleep(HANDSHAKE_DELAY_S)
+        pkt = build_brightness_packet(pct)
+        LOGGER.debug('ELK-BLEDOB %s: setting hardware brightness=%d%% (%s)', self.address, pct, pkt.hex())
+        await self._write_raw_locked(pkt)
+        self._hw_brightness_sent = pct
 
     async def _disconnect_locked(self, power_off=False):
         client = self._client
@@ -401,7 +433,8 @@ class _DeviceSession:
             if power_off and self._write_char is not None:
                 try:
                     await self._write_raw_locked(build_rgb_packet(0, 0, 0))
-                    await asyncio.sleep(0.015)
+                    if BLACKOUT_DELAY_S > 0:
+                        await asyncio.sleep(BLACKOUT_DELAY_S)
                     await self._write_raw_locked(build_power_packet(False))
                 except Exception:  # noqa: BLE001
                     pass
@@ -412,6 +445,7 @@ class _DeviceSession:
         self._client = None
         self._write_char = None
         self._powered_on = False
+        self._hw_brightness_sent = None
         self._last_sent_rgb = None
         if self.status != 'error':
             self._set_status('disconnected', None)
@@ -437,6 +471,7 @@ class _DeviceSession:
         self._backoff_until = 0.0
         self._backoff_s = 2.0
         br = max(0.05, min(1.0, float(brightness)))
+        bri_pct = max(1, min(100, int(round(br * 100))))
         self.ensure_worker(asyncio.get_running_loop())
 
         async with self._io_lock:
@@ -448,16 +483,20 @@ class _DeviceSession:
                 u = i / float(max(1, steps - 1))
                 hue = (u * 360.0) % 360.0
                 r, g, b = oklch_to_rgb(0.74, 0.26, hue)
-                env = max(0.25, math.sin(u * math.pi))
-                lvl = br * env
                 await self._write_raw_locked(
-                    build_rgb_packet(r * lvl, g * lvl, b * lvl, order=color_order)
+                    build_rgb_packet(r, g, b, order=color_order)
                 )
+                if i == 0:
+                    # Send hardware brightness right after first RGB packet puts strip
+                    # into static color mode (matching LotusLamp X capture order).
+                    await self._sync_brightness_locked(bri_pct)
                 await asyncio.sleep(step_delay)
             await self._write_raw_locked(build_rgb_packet(0, 0, 0, order=color_order))
-            await asyncio.sleep(0.02)
+            if BLACKOUT_DELAY_S > 0:
+                await asyncio.sleep(BLACKOUT_DELAY_S)
             await self._write_raw_locked(build_power_packet(False))
             self._powered_on = False
+            self._hw_brightness_sent = None
             self._last_sent_rgb = (0, 0, 0)
             self._last_activity_at = time.monotonic()
 
@@ -488,7 +527,7 @@ class _DeviceSession:
                             await self._disconnect_locked(power_off=False)
                 continue
 
-            r, g, b, order = rgb_item
+            r, g, b, order, bri_pct = rgb_item
             now = time.monotonic()
 
             # If disconnected and in reconnect backoff, drop stale frames cleanly.
@@ -505,7 +544,12 @@ class _DeviceSession:
                 continue
 
             # Delta deduplication when already connected & powered on.
-            if not want_blackout and self._powered_on and self._last_sent_rgb is not None:
+            if (
+                not want_blackout
+                and self._powered_on
+                and self._hw_brightness_sent == bri_pct
+                and self._last_sent_rgb is not None
+            ):
                 lr, lg, lb = self._last_sent_rgb
                 delta = max(abs(r - lr), abs(g - lg), abs(b - lb))
                 is_zero_edge = (r == 0 and g == 0 and b == 0) and (lr != 0 or lg != 0 or lb != 0)
@@ -525,15 +569,18 @@ class _DeviceSession:
                     if want_blackout:
                         if self._client is not None and self._client.is_connected:
                             await self._write_raw_locked(build_rgb_packet(0, 0, 0, order=order))
-                            await asyncio.sleep(0.015)
+                            if BLACKOUT_DELAY_S > 0:
+                                await asyncio.sleep(BLACKOUT_DELAY_S)
                             await self._write_raw_locked(build_power_packet(False))
                             self._powered_on = False
+                            self._hw_brightness_sent = None
                             self._last_sent_rgb = (0, 0, 0)
                             self._last_write_at = time.monotonic()
                     else:
                         await self._connect_locked()
                         await self._ensure_powered_on_locked()
                         await self._write_raw_locked(build_rgb_packet(r, g, b, order=order))
+                        await self._sync_brightness_locked(bri_pct)
                         self._last_sent_rgb = (r, g, b)
                         self._last_write_at = time.monotonic()
             except Exception as exc:  # noqa: BLE001
@@ -665,13 +712,13 @@ class ElkBledobTransport:
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(_friendly_ble_error(exc)) from exc
 
-    def submit_rgb(self, address, r, g, b, color_order='rgb'):
+    def submit_rgb(self, address, r, g, b, color_order='rgb', brightness_pct=100):
         """Queue the latest RGB color frame for a strip (non-blocking)."""
         if not BLEAK_AVAILABLE:
             return
         self._ensure_loop()
         sess = self._get_session(address)
-        sess.enqueue_rgb(r, g, b, color_order=color_order)
+        sess.enqueue_rgb(r, g, b, color_order=color_order, brightness_pct=brightness_pct)
 
     def submit_blackout(self, address, power_off=True, color_order='rgb'):
         """Queue blackout / power-off for a strip (non-blocking)."""

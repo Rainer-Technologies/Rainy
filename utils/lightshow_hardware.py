@@ -843,13 +843,20 @@ class HardwareBridgeManager:
         if proto == 'elk_bledob':
             try:
                 from utils.elk_bledob import get_elk_bledob_transport
+                # Drive target Brightness Cap via the strip's hardware brightness
+                # register (7e 04 01 PCT) and keep RGB at full 0..255 dynamic range.
+                bri_cap = float(target.get('brightness') if target.get('brightness') is not None else 0.85)
+                bri_pct = max(1, min(100, int(round(bri_cap * 100.0))))
                 r, g, b = render_solid_rgb(
                     state,
                     zone=target.get('zone', 'all'),
-                    brightness=target.get('brightness', 0.85),
+                    brightness=1.0,
                 )
                 get_elk_bledob_transport().submit_rgb(
-                    host, r, g, b, color_order=target.get('color_order', 'rgb'),
+                    host,
+                    r, g, b,
+                    color_order=target.get('color_order', 'rgb'),
+                    brightness_pct=bri_pct,
                 )
             except Exception:
                 pass

@@ -499,7 +499,12 @@ def test_elk_bledob_routes_and_bridge_dispatch(client, monkeypatch):
     sent_rgb = []
     sent_blackout = []
     transport = elk_bledob.get_elk_bledob_transport()
-    monkeypatch.setattr(transport, 'submit_rgb', lambda addr, r, g, b, color_order='rgb': sent_rgb.append((addr, r, g, b, color_order)))
+    monkeypatch.setattr(
+        transport, 'submit_rgb',
+        lambda addr, r, g, b, color_order='rgb', brightness_pct=100: sent_rgb.append(
+            (addr, r, g, b, color_order, brightness_pct)
+        ),
+    )
     monkeypatch.setattr(transport, 'submit_blackout', lambda addr, power_off=True, color_order='rgb': sent_blackout.append((addr, power_off, color_order)))
     monkeypatch.setattr(transport, 'sync_active_addresses', lambda addrs: None)
 
@@ -508,7 +513,7 @@ def test_elk_bledob_routes_and_bridge_dispatch(client, monkeypatch):
         'kick': 0.8, 'snare': 0.0, 'rms': 0.8, 'flash': 0.0, 'beat': 0.0, 'pan': 0.5, 'dim': 1.0,
     }
     get_bridge()._emit_to_target(target, sample_state, seq=1)
-    assert len(sent_rgb) == 1 and sent_rgb[0][0] == 'BE:32:11:22:33:44' and sent_rgb[0][4] == 'grb'
+    assert len(sent_rgb) == 1 and sent_rgb[0][0] == 'BE:32:11:22:33:44' and sent_rgb[0][4] == 'grb' and sent_rgb[0][5] == 90
     get_bridge()._send_blackout([target])
     assert sent_blackout == [('BE:32:11:22:33:44', True, 'grb')]
 
@@ -555,6 +560,13 @@ def test_elk_bledob_async_session_sequence(monkeypatch):
     monkeypatch.setattr(elk_bledob, 'BLEAK_AVAILABLE', True)
     monkeypatch.setattr(elk_bledob, 'BleakClient', _FakeBleakClient)
     monkeypatch.setattr(elk_bledob, 'MIN_FRAME_INTERVAL_S', 0.0)
+    monkeypatch.setattr(elk_bledob, 'HANDSHAKE_DELAY_S', 0.0)
+    monkeypatch.setattr(elk_bledob, 'BLACKOUT_DELAY_S', 0.0)
+
+    # Linux D-Bus missing socket gives actionable message instead of raw Errno 2
+    monkeypatch.setattr(elk_bledob.sys, 'platform', 'linux')
+    dbus_msg = elk_bledob._friendly_ble_error(FileNotFoundError(2, 'No such file or directory'))
+    assert '/var/run/dbus' in dbus_msg
 
     async def _run():
         transport = elk_bledob.ElkBledobTransport()
@@ -562,13 +574,17 @@ def test_elk_bledob_async_session_sequence(monkeypatch):
         sess = transport._get_session('be:32:aa:bb:cc:dd')
         sess.ensure_worker(transport._loop)
 
-        sess.enqueue_rgb(255, 0, 0, color_order='rgb')
+        sess.enqueue_rgb(255, 0, 0, color_order='rgb', brightness_pct=85)
         await asyncio.sleep(0.1)
-        # Delta < 3 should be deduplicated (no extra write)
+        # Delta < 3 with same brightness should be deduplicated (no extra write)
         before_dup = len(writes)
-        sess.enqueue_rgb(254, 1, 0, color_order='rgb')
+        sess.enqueue_rgb(254, 1, 0, color_order='rgb', brightness_pct=85)
         await asyncio.sleep(0.05)
         assert len(writes) == before_dup
+
+        # Changing brightness cap pushes updated hardware brightness packet
+        sess.enqueue_rgb(254, 1, 0, color_order='rgb', brightness_pct=100)
+        await asyncio.sleep(0.05)
 
         # Blackout sends RGB(0,0,0) + power off
         sess.enqueue_blackout(power_off=True, color_order='rgb')
@@ -581,7 +597,8 @@ def test_elk_bledob_async_session_sequence(monkeypatch):
     assert all(resp is False for _, resp in writes), 'must use Write Without Response'
     assert hex_cmds[0].startswith('7e0683') and hex_cmds[0].endswith('ef')  # time sync
     assert hex_cmds[1] == '7e0704ff00010201ef'  # power on
-    assert hex_cmds[2] == '7e04016401ff0201ef'  # brightness 100%
-    assert hex_cmds[3] == '7e070503ff000010ef'  # red RGB
+    assert hex_cmds[2] == '7e070503ff000010ef'  # red RGB (enters static color mode first)
+    assert hex_cmds[3] == '7e04015501ff0201ef'  # hardware brightness 85% (0x55) after RGB
+    assert hex_cmds[5] == '7e04016401ff0201ef'  # hardware brightness updated to 100% (0x64)
     assert hex_cmds[-2] == '7e07050300000010ef'  # blackout RGB(0,0,0)
     assert hex_cmds[-1] == '7e07040000000201ef'  # power off
