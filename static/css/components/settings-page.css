@@ -1907,6 +1907,16 @@
     color: var(--text-secondary);
 }
 
+.hw-badge.ok {
+    background: color-mix(in srgb, var(--success) 18%, transparent);
+    color: var(--success);
+}
+
+.hw-badge.warn {
+    background: color-mix(in srgb, var(--error) 18%, transparent);
+    color: var(--error);
+}
+
 .hw-item-actions {
     display: flex;
     align-items: center;
@@ -1974,4 +1984,82 @@
     display: flex;
     justify-content: flex-end;
     margin-top: var(--spacing-xs);
+}
+
+.hw-ble-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+}
+
+.hw-ble-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: 34px;
+}
+
+.hw-ble-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.hw-ble-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hw-ble-device {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+    text-align: left;
+}
+
+.hw-ble-device:hover {
+    border-color: var(--accent-primary);
+    background: var(--bg-hover);
+}
+
+.hw-ble-device-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-weight: 600;
+}
+
+.hw-ble-device-meta {
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.hw-ble-note {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.hw-ble-note.error {
+    color: var(--error);
 }

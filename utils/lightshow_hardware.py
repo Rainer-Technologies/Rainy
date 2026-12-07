@@ -1,18 +1,18 @@
 """Physical lighting hardware output bridge with predictive Score lookahead.
 
-Drives real LAN lighting rigs directly from the Rainy server at 40 Hz using
-pure-Python UDP encoders (zero extra dependencies):
+Drives real lighting rigs directly from the Rainy server at 40 Hz:
   - WLED DDP (Distributed Display Protocol, UDP 4048) for addressable RGB strips
   - Art-Net 4 DMX512 (UDP 6454, OpOutput 0x5000) for stage DMX fixtures
   - sACN / ANSI E1.31 (UDP 5568) for networked DMX universes
   - UDP JSON telemetry (UDP 21324 default) for Hue/Home Assistant/OSC bridges
+  - ELK-BLEDOB Bluetooth LE RGB strips via async GATT transport (<= 20 Hz)
 
 Predictive lookahead:
   Because Rainy pre-analyses every song into a Score, each target's
-  ``latency_ms`` (e.g. +45 ms for Wi-Fi LED strips or -120 ms when audio plays
-  over delayed Bluetooth speakers) is evaluated directly on the Score timeline
-  at ``t_eval = t_media + latency_ms / 1000.0`` — landing real-world light
-  impacts dead on the beat.
+  ``latency_ms`` (e.g. +45 ms for Wi-Fi LED strips, +70 ms for BLE strips, or
+  -120 ms when audio plays over delayed Bluetooth speakers) is evaluated
+  directly on the Score timeline at ``t_eval = t_media + latency_ms / 1000.0``
+  — landing real-world light impacts dead on the beat.
 """
 from bisect import bisect_right
 import base64
@@ -640,6 +640,57 @@ def render_dmx_frame(state, target):
     return bytes(dmx[:max(2, end)])
 
 
+def render_solid_rgb(state, zone='all', brightness=0.85):
+    """Render a single uniform (R, G, B) triple for non-addressable RGB strips (e.g. ELK-BLEDOB)."""
+    dim = _clamp(float(state.get('dim', 1.0)) * float(brightness), 0.0, 1.0)
+    if dim <= 1e-4:
+        return (0, 0, 0)
+
+    a = state['a']
+    b = state['b']
+    c = state['c']
+    w = state['w']
+    kick = float(state.get('kick', 0.0))
+    snare = float(state.get('snare', 0.0))
+    rms = float(state.get('rms', 0.4))
+    flash = float(state.get('flash', 0.0))
+    beat = float(state.get('beat', 0.0))
+    pan = float(state.get('pan', 0.5))
+
+    if zone == 'strobe':
+        lvl = _clamp((flash + 0.4 * snare) * dim, 0.0, 1.0)
+        return (
+            int(_clamp(round(w[0] * lvl), 0, 255)),
+            int(_clamp(round(w[1] * lvl), 0, 255)),
+            int(_clamp(round(w[2] * lvl), 0, 255)),
+        )
+
+    if zone == 'wash':
+        col = _mix_rgb(a, b, 0.5 + 0.4 * math.sin(beat * 0.5))
+        lvl = _clamp((0.28 + 0.45 * rms + 0.35 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
+    elif zone == 'left':
+        col = _mix_rgb(a, c, snare * 0.35)
+        lvl = _clamp((0.28 + 0.42 * rms + 0.40 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
+    elif zone == 'right':
+        col = _mix_rgb(b, c, snare * 0.35)
+        lvl = _clamp((0.28 + 0.42 * rms + 0.40 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
+    else:
+        col = _mix_rgb(a, b, 0.5 + 0.45 * math.sin(beat * 0.75))
+        if snare > 0.45:
+            col = _mix_rgb(col, c, snare * 0.5)
+        lvl = _clamp((0.26 + 0.40 * rms + 0.42 * kick) * dim, 0.0, 1.0)
+
+    if flash > 0.05:
+        col = _mix_rgb(col, w, flash * 0.88)
+        lvl = max(lvl, _clamp(flash * dim, 0.0, 1.0))
+
+    return (
+        int(_clamp(round(col[0] * lvl), 0, 255)),
+        int(_clamp(round(col[1] * lvl), 0, 255)),
+        int(_clamp(round(col[2] * lvl), 0, 255)),
+    )
+
+
 # --------------------------------------------------------- Bridge runtime
 
 class HardwareBridgeManager:
@@ -675,6 +726,29 @@ class HardwareBridgeManager:
     def invalidate_targets(self):
         with self._lock:
             self._targets_loaded_at = 0.0
+        self._reconcile_ble_targets()
+
+    def _reconcile_ble_targets(self):
+        try:
+            from models.lightshow_hardware import LightshowHardwareModel
+            from utils.elk_bledob import get_elk_bledob_transport
+            targets = LightshowHardwareModel.list_enabled_targets()
+            ble_addrs = [t['host'] for t in targets if t.get('protocol') == 'elk_bledob']
+            get_elk_bledob_transport().sync_active_addresses(ble_addrs)
+        except Exception:
+            pass
+
+    def get_ble_status(self):
+        from utils.elk_bledob import get_elk_bledob_transport
+        transport = get_elk_bledob_transport()
+        return {
+            'available': transport.is_available(),
+            'devices': transport.get_status(),
+        }
+
+    def scan_ble_devices(self, timeout=5.0, include_all=False):
+        from utils.elk_bledob import get_elk_bledob_transport
+        return get_elk_bledob_transport().scan(timeout=timeout, include_all=include_all)
 
     def invalidate_song(self, song_id=0):
         with self._lock:
@@ -766,6 +840,21 @@ class HardwareBridgeManager:
     def _emit_to_target(self, target, state, seq):
         proto = target['protocol']
         host = target['host']
+        if proto == 'elk_bledob':
+            try:
+                from utils.elk_bledob import get_elk_bledob_transport
+                r, g, b = render_solid_rgb(
+                    state,
+                    zone=target.get('zone', 'all'),
+                    brightness=target.get('brightness', 0.85),
+                )
+                get_elk_bledob_transport().submit_rgb(
+                    host, r, g, b, color_order=target.get('color_order', 'rgb'),
+                )
+            except Exception:
+                pass
+            return
+
         port = int(target['port'])
         sock = self._get_socket()
         try:
@@ -793,10 +882,31 @@ class HardwareBridgeManager:
             'a': (0, 0, 0), 'b': (0, 0, 0), 'c': (0, 0, 0), 'w': (0, 0, 0), 'deep': (0, 0, 0),
         }
         for target in targets:
-            self._emit_to_target(target, black, self._seq)
+            if target.get('protocol') == 'elk_bledob':
+                try:
+                    from utils.elk_bledob import get_elk_bledob_transport
+                    get_elk_bledob_transport().submit_blackout(
+                        target['host'],
+                        power_off=True,
+                        color_order=target.get('color_order', 'rgb'),
+                    )
+                except Exception:
+                    pass
+            else:
+                self._emit_to_target(target, black, self._seq)
 
     def send_test_pulse(self, target):
-        """Run a short 1.0 s non-blocking OKLCH rainbow sweep on one target."""
+        """Run a short OKLCH rainbow sweep on one target (blocking connect for BLE)."""
+        if target.get('protocol') == 'elk_bledob':
+            from utils.elk_bledob import get_elk_bledob_transport
+            get_elk_bledob_transport().run_test_sweep(
+                target['host'],
+                color_order=target.get('color_order', 'rgb'),
+                brightness=target.get('brightness', 0.85),
+                duration=2.0,
+            )
+            return
+
         def _runner():
             steps = 30
             for i in range(steps):

@@ -18,6 +18,7 @@ requests>=2.31.0
 yt-dlp[default]
 faster-whisper
 stable-ts
+bleak>=0.21.0
 
 # --- Optional: GPU-accelerated light show analysis ---
 # Works on CPU without this. With an NVIDIA GPU, install a CUDA build of torch

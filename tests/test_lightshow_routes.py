@@ -357,3 +357,231 @@ def test_hardware_routes_crud_and_sysadmin_guard(client, monkeypatch):
     assert client.post(f'/api/music/lightshow/hardware/targets/{tid}/test').status_code == 200
     assert client.delete(f'/api/music/lightshow/hardware/targets/{tid}').status_code == 200
     assert client.get('/api/music/lightshow/hardware/targets').get_json()['enabled_count'] == 0
+
+
+def test_elk_bledob_protocol_packets_and_validation():
+    from datetime import datetime
+    from models.lightshow_hardware import sanitize_target
+    from utils.elk_bledob import (
+        SERVICE_UUID,
+        build_brightness_packet,
+        build_effect_packet,
+        build_effect_speed_packet,
+        build_power_packet,
+        build_rgb_packet,
+        build_time_sync_packet,
+        is_supported_advertisement,
+        normalize_ble_address,
+    )
+    from utils.lightshow_hardware import render_solid_rgb
+
+    # Exact byte-for-byte parity with 8none1/elk-bledob captures
+    assert build_power_packet(True).hex() == '7e0704ff00010201ef'
+    assert build_power_packet(False).hex() == '7e07040000000201ef'
+    assert build_rgb_packet(255, 0, 0).hex() == '7e070503ff000010ef'
+    assert build_rgb_packet(0, 255, 0).hex() == '7e07050300ff0010ef'
+    assert build_rgb_packet(0, 0, 255).hex() == '7e0705030000ff10ef'
+    assert build_rgb_packet(0xAA, 0xBB, 0xCC, order='grb').hex() == '7e070503bbaacc10ef'
+    assert build_rgb_packet(0xAA, 0xBB, 0xCC, order='bgr').hex() == '7e070503ccbbaa10ef'
+    assert build_brightness_packet(1).hex() == '7e04010101ff0201ef'
+    assert build_brightness_packet(50).hex() == '7e04013201ff0201ef'
+    assert build_brightness_packet(100).hex() == '7e04016401ff0201ef'
+    assert build_time_sync_packet(datetime(2026, 5, 23, 15, 32, 12)).hex() == '7e06830f200c0600ef'
+    assert build_effect_packet('red blue cross fade').hex() == '7e07039303ffff00ef'
+    assert build_effect_packet(0x98).hex() == '7e07039803ffff00ef'
+    assert build_effect_speed_packet(100).hex() == '7e070264ffffff00ef'
+
+    # BLE address normalization (MAC and macOS CoreBluetooth UUID)
+    assert normalize_ble_address('be-32-1a-2b-3c-4d') == 'BE:32:1A:2B:3C:4D'
+    assert normalize_ble_address('12345678-1234-5678-9abc-def012345678') == '12345678-1234-5678-9ABC-DEF012345678'
+    with pytest.raises(ValueError):
+        normalize_ble_address('192.168.1.50')
+
+    # Advertisement detection
+    assert is_supported_advertisement('ELK-BLEDOB')
+    assert is_supported_advertisement('elk-bledob-a1b2')
+    assert is_supported_advertisement('Magic Strip', [SERVICE_UUID])
+    assert not is_supported_advertisement('AirPods Pro', [])
+
+    # Target sanitization for elk_bledob
+    clean = sanitize_target({
+        'name': 'Desk BLE Strip',
+        'protocol': 'elk_bledob',
+        'host': 'be-32-aa-bb-cc-dd',
+        'color_order': 'GRB',
+    })
+    assert clean['protocol'] == 'elk_bledob'
+    assert clean['host'] == 'BE:32:AA:BB:CC:DD'
+    assert clean['port'] == 0
+    assert clean['color_order'] == 'grb'
+    assert clean['latency_ms'] == 70
+
+    with pytest.raises(ValueError):
+        sanitize_target({'name': 'Bad BLE', 'protocol': 'elk_bledob', 'host': '192.168.1.10'})
+
+    # Partial update preserves BLE protocol validation
+    partial = sanitize_target({'host': 'be:32:00:11:22:33'}, partial=True, existing_protocol='elk_bledob')
+    assert partial['host'] == 'BE:32:00:11:22:33'
+
+    # Solid RGB renderer zones & blackout
+    state = {
+        'a': (255, 0, 0), 'b': (0, 0, 255), 'c': (0, 255, 0), 'w': (255, 255, 255),
+        'kick': 0.9, 'snare': 0.1, 'rms': 0.8, 'flash': 0.0, 'beat': 1.0, 'pan': 1.0, 'dim': 1.0,
+    }
+    left_rgb = render_solid_rgb(state, zone='left', brightness=1.0)
+    right_rgb = render_solid_rgb(state, zone='right', brightness=1.0)
+    assert left_rgb[0] > left_rgb[2] and right_rgb[2] > right_rgb[0]
+    assert sum(right_rgb) > sum(left_rgb), 'hard-right pan weights right BLE strip brighter than left'
+    assert render_solid_rgb({**state, 'dim': 0.0}, zone='all', brightness=1.0) == (0, 0, 0)
+    strobe_rgb = render_solid_rgb({**state, 'flash': 1.0}, zone='strobe', brightness=1.0)
+    assert strobe_rgb == (255, 255, 255)
+
+
+def test_elk_bledob_routes_and_bridge_dispatch(client, monkeypatch):
+    from models.lightshow_hardware import LightshowHardwareModel, sanitize_target
+    from utils import elk_bledob
+    from utils.lightshow_hardware import get_bridge
+    from routes import auth as auth_mod
+
+    rows = {}
+    nxt = [1]
+
+    def _create(d):
+        c = sanitize_target(d)
+        tid = nxt[0]
+        nxt[0] += 1
+        row = {'id': tid, **c, 'enabled': bool(c['enabled'])}
+        rows[tid] = row
+        return row
+
+    monkeypatch.setattr(LightshowHardwareModel, 'list_targets', staticmethod(lambda: list(rows.values())))
+    monkeypatch.setattr(LightshowHardwareModel, 'list_enabled_targets', staticmethod(
+        lambda: [r for r in rows.values() if r['enabled']]))
+    monkeypatch.setattr(LightshowHardwareModel, 'get_target', staticmethod(lambda tid: rows.get(tid)))
+    monkeypatch.setattr(LightshowHardwareModel, 'create_target', staticmethod(_create))
+    monkeypatch.setattr(LightshowHardwareModel, 'delete_target', staticmethod(lambda tid: rows.pop(tid, None)))
+
+    # Non-sysadmin cannot scan BLE
+    monkeypatch.setattr(auth_mod, 'is_sysadmin', lambda: False)
+    monkeypatch.setattr(music, 'is_sysadmin', lambda: False)
+    assert client.post('/api/music/lightshow/hardware/ble/scan', json={}).status_code == 403
+    r_non_admin = client.get('/api/music/lightshow/hardware/targets').get_json()
+    assert 'ble_status' not in r_non_admin
+
+    # Sysadmin BLE scan success & error paths
+    monkeypatch.setattr(auth_mod, 'is_sysadmin', lambda: True)
+    monkeypatch.setattr(music, 'is_sysadmin', lambda: True)
+    monkeypatch.setattr(
+        get_bridge(), 'scan_ble_devices',
+        lambda timeout=5.0, include_all=False: [
+            {'address': 'BE:32:11:22:33:44', 'name': 'ELK-BLEDOB', 'rssi': -58, 'supported': True}
+        ],
+    )
+    r_scan = client.post('/api/music/lightshow/hardware/ble/scan', json={'timeout': 4})
+    assert r_scan.status_code == 200
+    assert r_scan.get_json()['devices'][0]['address'] == 'BE:32:11:22:33:44'
+
+    # Create ELK-BLEDOB target via API
+    r_create = client.post('/api/music/lightshow/hardware/targets', json={
+        'name': 'Bed LED Strip',
+        'protocol': 'elk_bledob',
+        'host': 'be:32:11:22:33:44',
+        'color_order': 'grb',
+        'zone': 'wash',
+        'latency_ms': 75,
+        'brightness': 0.9,
+    })
+    assert r_create.status_code == 201
+    target = r_create.get_json()['target']
+    assert target['host'] == 'BE:32:11:22:33:44' and target['port'] == 0 and target['color_order'] == 'grb'
+
+    # Bridge dispatch emits to BLE transport (not UDP socket) and blackouts power off
+    sent_rgb = []
+    sent_blackout = []
+    transport = elk_bledob.get_elk_bledob_transport()
+    monkeypatch.setattr(transport, 'submit_rgb', lambda addr, r, g, b, color_order='rgb': sent_rgb.append((addr, r, g, b, color_order)))
+    monkeypatch.setattr(transport, 'submit_blackout', lambda addr, power_off=True, color_order='rgb': sent_blackout.append((addr, power_off, color_order)))
+    monkeypatch.setattr(transport, 'sync_active_addresses', lambda addrs: None)
+
+    sample_state = {
+        'a': (255, 100, 0), 'b': (255, 100, 0), 'c': (255, 100, 0), 'w': (255, 255, 255),
+        'kick': 0.8, 'snare': 0.0, 'rms': 0.8, 'flash': 0.0, 'beat': 0.0, 'pan': 0.5, 'dim': 1.0,
+    }
+    get_bridge()._emit_to_target(target, sample_state, seq=1)
+    assert len(sent_rgb) == 1 and sent_rgb[0][0] == 'BE:32:11:22:33:44' and sent_rgb[0][4] == 'grb'
+    get_bridge()._send_blackout([target])
+    assert sent_blackout == [('BE:32:11:22:33:44', True, 'grb')]
+
+    # Failed BLE test surfaces 502 with actionable JSON error
+    monkeypatch.setattr(transport, 'run_test_sweep', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('Device not found')))
+    r_test = client.post(f"/api/music/lightshow/hardware/targets/{target['id']}/test")
+    assert r_test.status_code == 502
+    assert 'Device not found' in r_test.get_json()['error']
+
+    # Sysadmin listing includes ble_available and ble_status
+    r_list = client.get('/api/music/lightshow/hardware/targets').get_json()
+    assert 'ble_available' in r_list and isinstance(r_list['ble_status'], dict)
+
+
+def test_elk_bledob_async_session_sequence(monkeypatch):
+    import asyncio
+    from utils import elk_bledob
+
+    writes = []
+
+    class _FakeChar:
+        properties = ['write-without-response']
+
+    class _FakeServices:
+        def get_characteristic(self, uuid):
+            return _FakeChar() if uuid == elk_bledob.WRITE_CHAR_UUID else None
+
+    class _FakeBleakClient:
+        def __init__(self, target, disconnected_callback=None, timeout=8.0):
+            self.target = target
+            self.disconnected_callback = disconnected_callback
+            self.is_connected = False
+            self.services = _FakeServices()
+
+        async def connect(self):
+            self.is_connected = True
+
+        async def disconnect(self):
+            self.is_connected = False
+
+        async def write_gatt_char(self, char, data, response=False):
+            writes.append((bytes(data).hex(), response))
+
+    monkeypatch.setattr(elk_bledob, 'BLEAK_AVAILABLE', True)
+    monkeypatch.setattr(elk_bledob, 'BleakClient', _FakeBleakClient)
+    monkeypatch.setattr(elk_bledob, 'MIN_FRAME_INTERVAL_S', 0.0)
+
+    async def _run():
+        transport = elk_bledob.ElkBledobTransport()
+        transport._loop = asyncio.get_running_loop()
+        sess = transport._get_session('be:32:aa:bb:cc:dd')
+        sess.ensure_worker(transport._loop)
+
+        sess.enqueue_rgb(255, 0, 0, color_order='rgb')
+        await asyncio.sleep(0.1)
+        # Delta < 3 should be deduplicated (no extra write)
+        before_dup = len(writes)
+        sess.enqueue_rgb(254, 1, 0, color_order='rgb')
+        await asyncio.sleep(0.05)
+        assert len(writes) == before_dup
+
+        # Blackout sends RGB(0,0,0) + power off
+        sess.enqueue_blackout(power_off=True, color_order='rgb')
+        await asyncio.sleep(0.1)
+        await sess.close(power_off=False)
+
+    asyncio.run(_run())
+
+    hex_cmds = [w[0] for w in writes]
+    assert all(resp is False for _, resp in writes), 'must use Write Without Response'
+    assert hex_cmds[0].startswith('7e0683') and hex_cmds[0].endswith('ef')  # time sync
+    assert hex_cmds[1] == '7e0704ff00010201ef'  # power on
+    assert hex_cmds[2] == '7e04016401ff0201ef'  # brightness 100%
+    assert hex_cmds[3] == '7e070503ff000010ef'  # red RGB
+    assert hex_cmds[-2] == '7e07050300000010ef'  # blackout RGB(0,0,0)
+    assert hex_cmds[-1] == '7e07040000000201ef'  # power off

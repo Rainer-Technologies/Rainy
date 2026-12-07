@@ -1,5 +1,5 @@
 import { RequestHelper, ResponseError } from "../helper/request.js";
-import { Result } from "../helper/result.js";
+import { Err, Result } from "../helper/result.js";
 import { Service } from "./index.js";
 
 /**
@@ -109,7 +109,22 @@ export class LightshowService extends Service {
         return this.wrap(RequestHelper.request(this.url('/lightshow/jobs')));
     }
 
-    /** Physical LAN lighting targets (WLED DDP / Art-Net DMX / sACN / UDP JSON). */
+    async _wrapWithServerError(requestPromise) {
+        const res = await this.wrap(requestPromise);
+        if (res.error && res.error.response && !res.error.response.bodyUsed) {
+            try {
+                const body = await res.error.response.json();
+                if (body && typeof body.error === 'string') {
+                    return Err(body);
+                }
+            } catch (_) {
+                // Keep generic ResponseError when body is not JSON.
+            }
+        }
+        return res;
+    }
+
+    /** Physical lighting targets (WLED DDP / Art-Net DMX / sACN / UDP JSON / ELK-BLEDOB). */
     hardwareTargets() {
         return this.wrap(RequestHelper.request(this.url('/lightshow/hardware/targets')));
     }
@@ -135,8 +150,15 @@ export class LightshowService extends Service {
     }
 
     testHardwareTarget(id) {
-        return this.wrap(RequestHelper.request(this.url(`/lightshow/hardware/targets/${id}/test`), {
+        return this._wrapWithServerError(RequestHelper.request(this.url(`/lightshow/hardware/targets/${id}/test`), {
             method: 'POST',
+        }));
+    }
+
+    scanBleHardware(options = {}) {
+        return this._wrapWithServerError(RequestHelper.request(this.url('/lightshow/hardware/ble/scan'), {
+            method: 'POST',
+            body: options,
         }));
     }
 

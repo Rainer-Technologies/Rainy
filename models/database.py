@@ -1071,19 +1071,21 @@ class Database:
             )
         """)
 
-        # Physical LAN lighting outputs (WLED DDP, Art-Net DMX512, sACN E1.31, UDP JSON)
-        # driven with predictive Score lookahead (t + latency_ms).
+        # Physical lighting outputs (LAN WLED DDP, Art-Net DMX512, sACN E1.31,
+        # UDP JSON, and Bluetooth LE ELK-BLEDOB strips) driven with predictive
+        # Score lookahead (t + latency_ms).
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS lightshow_hardware_targets (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 name VARCHAR(80) NOT NULL,
-                protocol ENUM('wled_ddp', 'artnet', 'sacn', 'udp_json') NOT NULL DEFAULT 'wled_ddp',
+                protocol ENUM('wled_ddp', 'artnet', 'sacn', 'udp_json', 'elk_bledob') NOT NULL DEFAULT 'wled_ddp',
                 host VARCHAR(128) NOT NULL,
                 port INT NOT NULL DEFAULT 4048,
                 universe INT NOT NULL DEFAULT 0,
                 led_count INT NOT NULL DEFAULT 60,
                 dmx_start INT NOT NULL DEFAULT 1,
                 dmx_mode VARCHAR(24) NOT NULL DEFAULT 'rgb',
+                color_order VARCHAR(8) NOT NULL DEFAULT 'rgb',
                 zone VARCHAR(24) NOT NULL DEFAULT 'all',
                 latency_ms INT NOT NULL DEFAULT 40,
                 brightness FLOAT NOT NULL DEFAULT 0.85,
@@ -1092,6 +1094,13 @@ class Database:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             )
         """)
+        hw_proto_type = cls._column_type(cursor, 'lightshow_hardware_targets', 'protocol')
+        if hw_proto_type is not None and 'elk_bledob' not in hw_proto_type:
+            cursor.execute(
+                "ALTER TABLE lightshow_hardware_targets MODIFY COLUMN protocol "
+                "ENUM('wled_ddp', 'artnet', 'sacn', 'udp_json', 'elk_bledob') NOT NULL DEFAULT 'wled_ddp'"
+            )
+        cls._add_column(cursor, 'lightshow_hardware_targets', 'color_order', "VARCHAR(8) NOT NULL DEFAULT 'rgb'")
 
         # Installed UI theme packages (see utils/themes.py), kept the same way.
         cursor.execute("""

@@ -2445,16 +2445,24 @@ def lightshow_jobs():
 @music_bp.route('/lightshow/hardware/targets', methods=['GET'])
 @require_auth
 def list_lightshow_hardware_targets():
-    """List LAN lighting hardware outputs (full list for sysadmins, enabled count for clients)."""
+    """List physical lighting hardware outputs (full list for sysadmins, enabled count for clients)."""
     try:
         from models.lightshow_hardware import LightshowHardwareModel
+        from utils.lightshow_hardware import get_bridge
+
         targets = LightshowHardwareModel.list_targets()
         enabled_count = sum(1 for t in targets if t['enabled'])
-        return jsonify({
+        admin = is_sysadmin()
+        payload = {
             'success': True,
             'enabled_count': enabled_count,
-            'targets': targets if is_sysadmin() else [],
-        })
+            'targets': targets if admin else [],
+        }
+        if admin:
+            ble_info = get_bridge().get_ble_status()
+            payload['ble_available'] = ble_info['available']
+            payload['ble_status'] = ble_info['devices']
+        return jsonify(payload)
     except Exception:
         return server_error()
 
@@ -2519,7 +2527,7 @@ def delete_lightshow_hardware_target(target_id):
 @require_auth
 @require_sysadmin
 def test_lightshow_hardware_target(target_id):
-    """Send a 1-second OKLCH test sweep to one LAN lighting target."""
+    """Send a short OKLCH rainbow test sweep to one lighting target."""
     try:
         from models.lightshow_hardware import LightshowHardwareModel
         from utils.lightshow_hardware import get_bridge
@@ -2529,6 +2537,40 @@ def test_lightshow_hardware_target(target_id):
             return jsonify({'error': 'Target not found'}), 404
         get_bridge().send_test_pulse(target)
         return jsonify({'success': True})
+    except RuntimeError as exc:
+        return jsonify({'error': str(exc)}), 502
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/ble/scan', methods=['POST'])
+@require_auth
+@require_sysadmin
+def scan_lightshow_ble_devices():
+    """Scan nearby Bluetooth LE advertisements for ELK-BLEDOB light strips."""
+    try:
+        from utils.lightshow_hardware import get_bridge
+
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Invalid scan payload'}), 400
+        try:
+            timeout = float(body.get('timeout', 5.0) or 5.0)
+        except (TypeError, ValueError):
+            timeout = 5.0
+        include_all = bool(body.get('include_all', False))
+        devices = get_bridge().scan_ble_devices(timeout=timeout, include_all=include_all)
+        return jsonify({
+            'success': True,
+            'ble_available': True,
+            'devices': devices,
+        })
+    except RuntimeError as exc:
+        from utils.lightshow_hardware import get_bridge
+        return jsonify({
+            'error': str(exc),
+            'ble_available': get_bridge().get_ble_status()['available'],
+        }), 503
     except Exception:
         return server_error()
 
