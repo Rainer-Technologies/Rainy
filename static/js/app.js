@@ -5,7 +5,7 @@ import { ResponseError } from './helper/request.js';
 import { Result } from './helper/result.js';
 import { Router, View } from './helper/router.js';
 import { setIcon } from './helper/icons.js';
-import { Library } from './modules/library.js';
+import { Library, downloadedBadgeHtml } from './modules/library.js';
 import { LibraryStage, wireHorizontalShelf } from './modules/libraryStage.js';
 import { LibraryWatcher } from './modules/libraryWatcher.js';
 import { Playlists, playlistDisplayName } from './modules/playlists.js';
@@ -19,6 +19,7 @@ import { useImportJobsService } from "./services/importJobs.js";
 import { useLightshowService } from "./services/lightshow.js";
 import { useLyricsService } from "./services/lyrics.js";
 import { useMusicService } from "./services/music.js";
+import { formatBytes, isNetworkError, OFFLINE_LAST_USER_KEY, quotaStatus, useOfflineDownloads } from "./services/offline.js";
 import { usePlaylistService } from './services/playlist.js';
 import { useScanService } from './services/scan.js';
 import { useServerService } from "./services/server.js";
@@ -95,6 +96,13 @@ export class RainyApp {
         this._libraryScrollTop = 0;
         this._routingStarted = false;
         this._settingsReturnPath = null;
+        // Offline downloads (IndexedDB, per device): true once the app
+        // booted without a server and is showing only downloaded songs.
+        this._offlineMode = false;
+        this._offlineUserId = null;
+        this.downloadedSongs = [];
+        this._downloadedIds = new Set();
+        this._downloadedCoverUrls = new Map();
         // Picks up songs/playlists added elsewhere (other tabs, devices,
         // users, background imports) without a reload.
         this.libraryWatcher = new LibraryWatcher(this);
@@ -145,7 +153,13 @@ export class RainyApp {
         document.getElementById('app-view').classList.add('hidden');
 
         let data = await useSetupService().status();
-        if (data.error) return Logger.error(data.error);
+        if (data.error) {
+            // The server cannot be reached at all (no network, or the home
+            // server is down): fall back to downloaded songs if this
+            // browser has any, instead of a dead splash screen.
+            if (isNetworkError(data.error) && (await this.enterOfflineMode())) return;
+            return Logger.error(data.error);
+        }
 
         const setup = data.value;
         if (!setup) return Logger.error('unreachable');
@@ -155,6 +169,7 @@ export class RainyApp {
         data = await useAuthService().me();
         if (data.error) {
             if ('authenticated' in data.error) return Router.navigate(new View('login'), this);
+            if (isNetworkError(data.error) && (await this.enterOfflineMode())) return;
             return Logger.error(data.error);
         }
 
@@ -170,6 +185,16 @@ export class RainyApp {
         }
 
         this.user = user;
+        // Remember who last signed in here (id + name only, never a
+        // credential): offline boot is only offered to that account's
+        // downloads, and only if this browser has any.
+        try {
+            localStorage.setItem(OFFLINE_LAST_USER_KEY, JSON.stringify({ id: user.id, username: user.username }));
+        } catch (e) { /* storage unavailable */ }
+        useOfflineDownloads().ensureIndex().then(() => {
+            this._refreshDownloadedIndex();
+            this._refreshOfflineBadge();
+        });
         // A theme's words changed (another theme put on): redraw what the app drew with the old ones.
         // (A change of language reloads the page instead.)
         onThemeWordsChange(() => this.refreshThemeWords());
@@ -185,10 +210,211 @@ export class RainyApp {
         Router.navigate(new View('app', user), this);
     }
 
+    /**
+     * Boot without a server: if this browser previously signed in and has
+     * downloaded songs for that account, show the app with only those
+     * songs (read-only). Nothing here weakens auth — the stub user only
+     * unlocks the local cache, and the full app returns on the next
+     * successful sign-in (a reload when the connection comes back).
+     * @returns {Promise<boolean>} true when offline mode started
+     */
+    async enterOfflineMode() {
+        let lastUser = null;
+        try {
+            lastUser = JSON.parse(localStorage.getItem(OFFLINE_LAST_USER_KEY) || 'null');
+        } catch (e) { /* storage unavailable */ }
+        if (!lastUser?.id) return false;
+
+        let records = [];
+        try {
+            records = await useOfflineDownloads().listSongs(lastUser.id);
+        } catch (e) {
+            Logger.error('Offline boot failed:', e);
+            return false;
+        }
+        if (!records.length) return false;
+
+        this._offlineMode = true;
+        this._offlineUserId = Number(lastUser.id);
+        this.user = {
+            id: Number(lastUser.id),
+            username: lastUser.username || 'User',
+            role: 'user',
+            language: getLanguage(),
+        };
+        this.playlists = this.playlists || [];
+        this.librarySongs = this.librarySongs || [];
+        this.librarySections = this.librarySections || [];
+        useContext().set('current-view-type', 'downloaded');
+
+        document.getElementById('setup-view')?.classList.add('hidden');
+        document.getElementById('login-view')?.classList.add('hidden');
+        document.getElementById('app-view')?.classList.remove('hidden');
+        document.getElementById('user-name').textContent = this.user.username;
+        document.getElementById('user-avatar').textContent = this.user.username.charAt(0).toUpperCase();
+        document.getElementById('menu-server-settings')?.classList.add('hidden');
+
+        // Land on /downloaded so a reload or a back-button press keeps the
+        // offline view instead of bouncing to the (unreachable) library.
+        window.history.replaceState({}, '', '/downloaded');
+        this._updateOfflineState();
+        await this.switchToDownloadedView({ updateUrl: false });
+        this.startRouting();
+        return true;
+    }
+
+    /** Reflect the connection state in the page: banner + html attribute. */
+    _updateOfflineState() {
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        document.documentElement.toggleAttribute('data-offline', offline);
+        document.getElementById('offline-banner')?.classList.toggle('hidden', !offline);
+        this._refreshOfflineBadge();
+        if (offline) return;
+        if (this._offlineMode) {
+            // The server may be reachable again: verify, then reload into
+            // the full app rather than staying in the read-only stub.
+            this._tryRejoinOnline();
+            return;
+        }
+        if (this.user) this.loadLibrary({ silent: true });
+    }
+
+    async _tryRejoinOnline() {
+        if (!this._offlineMode) return;
+        try {
+            const data = await useSetupService().status();
+            if (data.error) return; // still unreachable — stay offline
+            window.location.reload();
+        } catch (e) { /* stay offline */ }
+    }
+
+    /** A download was added/removed/cleared: refresh badges, and re-render the Downloaded view if it is open. */
+    async _onOfflineChanged() {
+        await this._refreshDownloadedIndex();
+        this._refreshOfflineBadge();
+        this._refreshOfflineSettings();
+        if (useContext().get('current-view-type') === 'downloaded') {
+            await this.switchToDownloadedView({ updateUrl: false });
+        }
+    }
+
+    async _refreshDownloadedIndex() {
+        try {
+            const records = await useOfflineDownloads().listSongs(this.user?.id ?? this._offlineUserId ?? null);
+            this._downloadedIds = new Set(records.map((r) => Number(r.songId)));
+        } catch (e) {
+            Logger.warn('Could not refresh downloaded index:', e);
+        }
+    }
+
+    _refreshOfflineBadge() {
+        const badge = document.getElementById('downloaded-badge');
+        if (!badge) return;
+        const count = this._downloadedIds?.size || 0;
+        badge.textContent = String(count);
+        badge.classList.toggle('hidden', count === 0);
+    }
+
+    /** Storage summary in Settings → Player (usage, cap, auto-evict toggle). */
+    async _refreshOfflineSettings() {
+        const usageEl = document.getElementById('offline-settings-usage');
+        const autoEvict = document.getElementById('settings-offline-auto-evict');
+        if (autoEvict) autoEvict.checked = useOfflineDownloads().autoEvictEnabled();
+        if (!usageEl) return;
+        try {
+            const { usedBytes, count } = await useOfflineDownloads().usage(this.user?.id ?? null);
+            const status = quotaStatus(usedBytes);
+            usageEl.textContent = count === 0
+                ? t('No downloads yet')
+                : t('{count} songs • {size} of {cap}', { count, size: formatBytes(usedBytes), cap: formatBytes(status.capBytes) });
+        } catch (e) {
+            usageEl.textContent = t('No downloads yet');
+        }
+    }
+
+    /**
+     * Patch the downloaded badge on every visible card/row for a song
+     * without rebuilding the whole view (keeps scroll position).
+     */
+    _setSongDownloadedBadge(songId, downloaded) {
+        const id = Number(songId);
+        if (downloaded) this._downloadedIds.add(id);
+        else this._downloadedIds.delete(id);
+        this._refreshOfflineBadge();
+        this._refreshOfflineSettings();
+        document.querySelectorAll(`[data-id="${id}"]`).forEach((el) => {
+            el.classList.toggle('downloaded', downloaded);
+            const badge = el.querySelector('.song-downloaded-badge');
+            if (downloaded && !badge) {
+                const host = el.querySelector('.song-artwork');
+                const html = downloadedBadgeHtml(Utils.escapeHtml);
+                if (host) host.insertAdjacentHTML('beforeend', html);
+                else el.querySelector('.song-menu-btn')?.insertAdjacentHTML('beforebegin', html);
+            } else if (!downloaded && badge) {
+                badge.remove();
+            }
+        });
+    }
+
+    /**
+     * Drop downloads whose song left this account's library (or belonged
+     * to another account). Runs after each successful online library
+     * sync, so stale access never persists offline.
+     */
+    async _pruneOfflineDownloads(librarySongs) {
+        if (this._offlineMode || !this.user) return;
+        try {
+            const removed = await useOfflineDownloads().pruneStale(librarySongs, this.user.id);
+            if (removed.length) {
+                await this._refreshDownloadedIndex();
+                this._refreshOfflineBadge();
+                this.showToast(t('Removed {count} downloads no longer in your library', { count: removed.length }), 'info');
+            }
+        } catch (e) {
+            Logger.warn('Offline prune failed:', e);
+        }
+    }
+
+    /** Download every song of the open playlist onto this device. */
+    async downloadCurrentPlaylistOffline() {
+        document.getElementById('playlist-settings-dropdown')?.classList.add('hidden');
+        if (!this.currentPlaylistId || !this.songs?.length) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            this.showToast(t('You are offline — connect to download songs'), 'error');
+            return;
+        }
+        const playlist = (this.playlists || []).find((p) => Number(p.id) === Number(this.currentPlaylistId));
+        const name = playlist ? playlistDisplayName(playlist.name) : t('playlist');
+        this.showToast(t('Downloading "{name}" for offline…', { name }), 'info');
+        try {
+            const result = await useOfflineDownloads().downloadPlaylist(
+                { id: this.currentPlaylistId, name: playlist?.name || '' },
+                this.songs,
+                {
+                    userId: this.user?.id,
+                    excludeIds: new Set((window.player?.playlist || []).map((s) => Number(s.id))),
+                });
+            await this._refreshDownloadedIndex();
+            this._refreshOfflineBadge();
+            this.showToast(
+                result.failed.length
+                    ? t('Downloaded {done} of {total} songs from "{name}"', { done: result.downloaded, total: result.total, name })
+                    : t('Downloaded "{name}" for offline ({count} songs)', { name, count: result.downloaded }),
+                'success');
+        } catch (e) {
+            Logger.error(e);
+            this.showToast(e?.message || t('Download failed'), 'error');
+        }
+    }
+
     bindEvents() {
         // Play the open playlist from its first song
         document.getElementById('playlist-play-btn')?.addEventListener('click', () => {
-            if (this.songs?.length) window.player.playSong(0, this.songs, { type: 'playlist', id: this.currentPlaylistId });
+            if (!this.songs?.length) return;
+            const context = useContext().get('current-view-type') === 'downloaded'
+                ? { type: 'downloaded', id: null }
+                : { type: 'playlist', id: this.currentPlaylistId };
+            window.player.playSong(0, this.songs, context);
         });
 
         // Discord-style Settings Page
@@ -303,6 +529,12 @@ export class RainyApp {
         document.getElementById('sidebar-backdrop')?.addEventListener('click', () => {
             this.closeMobileSidebar();
         });
+
+        // Connection changes: show the offline banner, and offer the
+        // downloaded library when the server goes away.
+        window.addEventListener('online', () => this._updateOfflineState());
+        window.addEventListener('offline', () => this._updateOfflineState());
+        window.addEventListener('rainy:offline-changed', () => this._onOfflineChanged());
 
         document.getElementById('nav-more-toggle')?.addEventListener('click', (e) => {
             e.preventDefault();
@@ -424,6 +656,26 @@ export class RainyApp {
                 else localStorage.removeItem('rainy-ls-lowpower');
             } catch (err) { /* ignore */ }
             document.dispatchEvent(new CustomEvent('rainy:low-power', { detail: { enabled: !!e.target.checked } }));
+        });
+
+        // Offline Downloads (Settings → Player)
+        document.getElementById('offline-settings-manage')?.addEventListener('click', () => {
+            this.closeSettings();
+            this.switchToDownloadedView();
+        });
+        document.getElementById('offline-settings-clear-all')?.addEventListener('click', async () => {
+            if (!confirm(t('Remove all downloaded songs from this device?'))) return;
+            await useOfflineDownloads().clearAll(this.user?.id ?? null);
+            this.showToast(t('All downloads removed'), 'success');
+            await this._refreshDownloadedIndex();
+            this._refreshOfflineBadge();
+            this._refreshOfflineSettings();
+            if (useContext().get('current-view-type') === 'downloaded') {
+                await this.switchToDownloadedView({ updateUrl: false });
+            }
+        });
+        document.getElementById('settings-offline-auto-evict')?.addEventListener('change', (e) => {
+            useOfflineDownloads().setAutoEvictEnabled(e.target.checked);
         });
 
         const lightshowOffset = document.getElementById('settings-lightshow-offset');
@@ -752,6 +1004,12 @@ export class RainyApp {
             this.switchToLibraryView();
         });
 
+        document.getElementById('nav-downloaded')?.addEventListener('click', (e) => {
+            if (!this.shouldHandleInternalClick(e)) return;
+            e.preventDefault();
+            this.switchToDownloadedView();
+        });
+
         document.getElementById('nav-friends')?.addEventListener('click', (e) => {
             if (!this.shouldHandleInternalClick(e)) return;
             e.preventDefault();
@@ -782,6 +1040,11 @@ export class RainyApp {
             if (this.currentPlaylistId) {
                 window.location.href = `/api/playlists/${this.currentPlaylistId}/download`;
             }
+        });
+
+        // Playlist Settings action: download for offline (IndexedDB)
+        document.getElementById('action-download-playlist-offline')?.addEventListener('click', () => {
+            this.downloadCurrentPlaylistOffline();
         });
 
         // Playlist export as M3U
@@ -938,6 +1201,8 @@ export class RainyApp {
         switch (route) {
             case 'library':
                 return this.switchToLibraryView({ updateUrl: false });
+            case 'downloaded':
+                return this.switchToDownloadedView({ updateUrl: false });
             case 'albums':
                 await window.newViews.switchToAlbums({ updateUrl: false });
                 if (segments[1]) {
@@ -1982,6 +2247,8 @@ export class RainyApp {
         if (!library) throw new Error('unreachable');
         this.libraryWatcher.noteSongsVersion(library.version);
         this.libraryWatcher.notePlaylistsVersion?.(library.playlists_version);
+        // A song that left this account's library must not keep playing offline.
+        await this._pruneOfflineDownloads?.(library.all_songs || []);
         if (silent) {
             this.applyLibraryUpdate(library);
             return true;
@@ -2182,11 +2449,14 @@ export class RainyApp {
 
                 const isSearchSection = Boolean(card.closest('[data-section-id="filtered-songs"]'));
                 const list = isSearchSection ? this.filteredSongs : this.songs;
+                const viewType = useContext().get('current-view-type');
                 const context = isSearchSection
                     ? { type: 'search', id: null }
-                    : useContext().get('current-view-type') === 'playlist'
+                    : viewType === 'playlist'
                         ? { type: 'playlist', id: this.currentPlaylistId }
-                        : { type: 'library', id: null };
+                        : viewType === 'downloaded'
+                            ? { type: 'downloaded', id: null }
+                            : { type: 'library', id: null };
 
                 let index = parseInt(card.dataset.index, 10);
                 const cardId = card.dataset.id;
@@ -2247,9 +2517,11 @@ export class RainyApp {
                 const currentViewType = useContext().get('current-view-type');
                 const context = currentViewType === 'playlist'
                     ? { type: 'playlist', id: this.currentPlaylistId }
-                    : currentViewType === 'library'
-                        ? { type: 'library', id: null }
-                        : { type: 'search', id: null };
+                    : currentViewType === 'downloaded'
+                        ? { type: 'downloaded', id: null }
+                        : currentViewType === 'library'
+                            ? { type: 'library', id: null }
+                            : { type: 'search', id: null };
                 window.player.playSong(index, this.filteredSongs, context);
             });
 
@@ -2316,6 +2588,8 @@ export class RainyApp {
             {
                 progressive,
                 getPlayingId: () => this._playingSongId,
+                downloadedIds: this._downloadedIds,
+                coverUrls: useContext().get('current-view-type') === 'downloaded' ? this._downloadedCoverUrls : null,
             }
         );
 
@@ -2393,6 +2667,8 @@ export class RainyApp {
             {
                 progressive: true,
                 getPlayingId: () => this._playingSongId,
+                downloadedIds: this._downloadedIds,
+                coverUrls: useContext().get('current-view-type') === 'downloaded' ? this._downloadedCoverUrls : null,
             }
         );
     }
@@ -2420,6 +2696,8 @@ export class RainyApp {
                 // Editable playlists use full-DOM drag-and-drop reordering.
                 progressive: !isEditablePlaylist,
                 getPlayingId: () => this._playingSongId,
+                downloadedIds: this._downloadedIds,
+                coverUrls: useContext().get('current-view-type') === 'downloaded' ? this._downloadedCoverUrls : null,
             }
         );
 
@@ -3281,6 +3559,91 @@ export class RainyApp {
             }
         }
         this.libraryStage?.refresh({ soft: true });
+    }
+
+    /**
+     * The Downloaded view: songs stored on this device, playable with no
+     * connection. Reuses the library grid/list rendering; covers come from
+     * IndexedDB blob URLs and playback from the stored audio blob.
+     */
+    async switchToDownloadedView({ updateUrl = true } = {}) {
+        if (updateUrl) {
+            return this.navigateTo('/downloaded');
+        }
+
+        useContext().set('current-view-type', 'downloaded');
+        this.currentPlaylistId = null;
+
+        // Hide other views and reset
+        document.getElementById('discover-view')?.classList.add('hidden');
+        document.getElementById('artists-view')?.classList.add('hidden');
+        document.getElementById('friends-view')?.classList.add('hidden');
+        window.newViews?.hideNewViews();
+        document.querySelector('.view-toggle')?.classList.remove('hidden');
+
+        // Show section header
+        document.querySelector('.section-header')?.classList.remove('hidden');
+        document.getElementById('library-stage')?.classList.add('hidden');
+
+        // Update Sidebar UI
+        document.querySelectorAll('.app-sidebar .nav-item').forEach(el => el.classList.remove('active'));
+        document.getElementById('nav-downloaded')?.classList.add('active');
+        this.renderSidebarPlaylists();
+
+        // Update Header
+        document.querySelector('.section-title').textContent = t('Downloaded');
+        document.getElementById('playlist-menu-container').classList.add('hidden');
+        document.getElementById('playlist-actions')?.classList.add('hidden');
+        document.getElementById('playlist-cover-art')?.classList.add('hidden');
+        document.getElementById('library-stats').classList.add('hidden');
+
+        // Clear search
+        document.getElementById('search-input').value = '';
+        if (this.libraryStage) {
+            this.libraryStage.activeFilter = 'all';
+            this.libraryStage.setSearchActive(false);
+        }
+
+        const userId = this.user?.id ?? this._offlineUserId ?? null;
+        let records = [];
+        try {
+            records = await useOfflineDownloads().listSongs(userId);
+        } catch (e) {
+            Logger.error('Could not load downloads:', e);
+        }
+        this.downloadedSongs = records.map((r) => r.song);
+        this._downloadedIds = new Set(records.map((r) => Number(r.songId)));
+        this._downloadedCoverUrls = new Map();
+        for (const record of records) {
+            const url = await useOfflineDownloads().getCoverUrl(record.songId);
+            if (url) this._downloadedCoverUrls.set(Number(record.songId), url);
+        }
+        this.songs = [...this.downloadedSongs];
+        this.filteredSongs = [...this.downloadedSongs];
+        this.sections = [{ id: 'downloaded', title: t('Downloaded'), type: 'grid', songs: this.songs }];
+
+        const { usedBytes } = await useOfflineDownloads().usage(userId).catch(() => ({ usedBytes: 0 }));
+        document.getElementById('library-subtitle').textContent = this.songs.length
+            ? t('{count} songs • {size} on this device', { count: this.songs.length, size: formatBytes(usedBytes) })
+            : t('Songs you download while online play here with no connection');
+
+        const emptyState = document.getElementById('empty-state');
+        const loadingState = document.getElementById('loading-state');
+        loadingState?.classList.add('hidden');
+        if (!this.songs.length) {
+            document.getElementById('songs-grid').innerHTML = '';
+            const listContent = document.getElementById('songs-list-content');
+            if (listContent) listContent.innerHTML = '';
+            const heading = emptyState?.querySelector('h3');
+            const body = emptyState?.querySelector('p');
+            if (heading) heading.textContent = t('No downloads yet');
+            if (body) body.textContent = t('Download songs while you are online and they will show up here for offline listening.');
+            emptyState?.classList.remove('hidden');
+            return;
+        }
+        emptyState?.classList.add('hidden');
+        this.renderSections();
+        this._refreshOfflineBadge();
     }
 
     switchToDiscoverView(query = null, { updateUrl = true } = {}) {
@@ -4697,6 +5060,11 @@ export class RainyApp {
         // Load Chromecast setup info when switching to chromecast section
         if (sectionName === 'chromecast') {
             this._loadChromecastInfo();
+        }
+
+        // Offline Downloads live in Settings → Player: refresh the usage summary.
+        if (sectionName === 'player') {
+            this._refreshOfflineSettings();
         }
 
         if (sectionName === 'about') {

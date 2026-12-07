@@ -2,6 +2,7 @@ import { Modal } from "../components/modal.js";
 import { useContext } from "../helper/context.js";
 import { Logger } from "../helper/logger.js";
 import { useMusicService } from "../services/music.js";
+import { useOfflineDownloads } from "../services/offline.js";
 import { useFriendsService } from "../services/friends.js";
 import { usePlaylistService } from "../services/playlist.js";
 import { ContextMenu, ContextMenuItem, ContextSubMenu } from "./contextMenu.js";
@@ -38,6 +39,10 @@ export class SongContextMenu extends Component {
         this._saveToLibraryItem = useRef(null);
         /** @type {Ref<HTMLDivElement>} */
         this._sendToFriendItem = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._offlineDownloadItem = useRef(null);
+        /** @type {Ref<HTMLSpanElement>} */
+        this._offlineDownloadLabel = useRef(null);
         /** @type {Ref<HTMLDivElement>} */
         this._friendList = useRef(null);
 
@@ -414,6 +419,60 @@ export class SongContextMenu extends Component {
         window.location.href = `/api/music/download/${song.id}`;
     }
 
+    /** The "Download for Offline" / "Remove Download" label follows the song's stored state. */
+    _updateOfflineDownloadItem() {
+        if (!this._offlineDownloadItem.value) return;
+        const song = this.get('current-song');
+        const downloaded = song?.id != null && useOfflineDownloads().isDownloadedSync(song.id);
+        if (this._offlineDownloadLabel.value) {
+            this._offlineDownloadLabel.value.textContent =
+                downloaded ? t('Remove Download') : t('Download for Offline');
+        }
+    }
+
+    /** Download this song onto the device, or remove its download. */
+    async toggleCurrentSongOffline() {
+        this.hide();
+
+        /** @type {SongModel?} */
+        const song = this.get('current-song');
+        if(!song) return;
+
+        /** @type {import('../app.js').RainyApp} */
+        const app = useContext().get('app');
+        const offline = useOfflineDownloads();
+
+        if (offline.isDownloadedSync(song.id)) {
+            await offline.removeSong(song.id);
+            app?.showToast?.(t('Removed download'), 'success');
+            app?._setSongDownloadedBadge?.(song.id, false);
+            return;
+        }
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            app?.showToast?.(t('You are offline — connect to download songs'), 'error');
+            return;
+        }
+
+        // Prefer the full song object (cover, duration, album) over the menu's slim copy.
+        const full = app?.songs?.find(s => String(s.id) === String(song.id)) || song;
+        app?.showToast?.(t('Downloading "{title}" for offline…', { title: full.title }), 'info');
+        try {
+            await offline.downloadSong(full, {
+                userId: app?.user?.id,
+                excludeIds: new Set((window.player?.playlist || []).map(s => Number(s.id))),
+            });
+            app?.showToast?.(t('Downloaded "{title}" for offline', { title: full.title }), 'success');
+            app?._setSongDownloadedBadge?.(song.id, true);
+        } catch (e) {
+            Logger.error(e);
+            const message = e?.message === 'Offline storage is full'
+                ? t('Offline storage is full — remove some downloads first')
+                : (e?.message || t('Download failed'));
+            app?.showToast?.(message, 'error');
+        }
+    }
+
     // --------------------------------------------------------- Song settings
 
     openSongSettings() {
@@ -475,6 +534,9 @@ export class SongContextMenu extends Component {
             const isAdmin = app?.user?.role === 'sysadmin';
             this._findMetadataItem.value.style.display = isAdmin ? 'block' : 'none';
         }
+        // "Download for Offline" flips to "Remove Download" once stored.
+        this._updateOfflineDownloadItem();
+        useOfflineDownloads().ensureIndex().then(() => this._updateOfflineDownloadItem());
         this.root.show(pos);
     }
 
@@ -542,6 +604,10 @@ export class SongContextMenu extends Component {
                     H.of(ContextMenuItem, on.click(() => this.downloadCurrentSong()),
                         I.Download(),
                         h.span(t('Download Song')),
+                    ),
+                    H.of(ContextMenuItem, this._offlineDownloadItem, on.click(() => this.toggleCurrentSongOffline()),
+                        I.Download(),
+                        h.span(this._offlineDownloadLabel, t('Download for Offline')),
                     ),
                 )
             ),

@@ -14,6 +14,7 @@ import {
     normalizeRepeat, useConnectService
 } from './services/connect.js';
 import { useMusicService } from './services/music.js';
+import { useOfflineDownloads } from './services/offline.js';
 import { useContext } from './helper/context.js';
 import { Utils } from './modules/utils.js';
 import { pickBpmAwareShuffleIndex } from './modules/bpmShuffle.js';
@@ -95,6 +96,10 @@ export class AudioPlayer {
         this._crossfadeTimer = null;
         this._crossfadeSession = null;
         this._crossfadeTriggered = false; // one attempt per song
+
+        // Offline downloads: <audio> element -> the blob URL it currently
+        // holds for a downloaded song, so it can be revoked on track change.
+        this._offlineAudioUrls = new Map();
 
         // Rainy Connect (cross-device control)
         this._connectDeviceId = null; // persistent id, generated in _initConnect()
@@ -603,8 +608,30 @@ export class AudioPlayer {
         // Clear any A-B section loop from the previous song
         this.clearAbRepeat();
 
-        const streamUrl = this._streamUrl(song);
-        this.audio.src = streamUrl;
+        // A downloaded song plays from its stored blob (works with no
+        // connection); everything else streams from the server as before.
+        // Resolution is synchronous in the common case, so playback starts
+        // immediately; it only defers when a download from an earlier
+        // session still needs one IndexedDB read to mint its blob URL.
+        const resolved = this._resolveStreamUrl(song);
+        const playToken = (this._playToken = (this._playToken || 0) + 1);
+        const wasPlaying = this.isPlaying;
+        if (resolved instanceof Promise) {
+            resolved.then((r) => {
+                // The user may have picked another song (or paused) while
+                // the blob URL was resolving; a stale resolution must not
+                // hijack the newer choice.
+                if (playToken !== this._playToken || this.currentSong !== song) return;
+                this._setAudioSrc(this.audio, r);
+                if (r.offline) this._touchOfflinePlayed(song.id);
+                if (this.isPlaying || !wasPlaying) {
+                    this.audio.play().catch(err => Logger.error('Playback error:', err));
+                }
+            });
+        } else {
+            this._setAudioSrc(this.audio, resolved);
+            if (resolved.offline) this._touchOfflinePlayed(song.id);
+        }
 
         // Picking a song is always a fresh listen, even the one already playing
         this._listenTracker.end();
@@ -620,10 +647,12 @@ export class AudioPlayer {
         // Save playback state immediately on song change
         this.savePlaybackState();
 
-        // Play
-        this.audio.play().catch(err => {
-            Logger.error('Playback error:', err);
-        });
+        // Play (a deferred offline resolution plays once it lands instead)
+        if (!(resolved instanceof Promise)) {
+            this.audio.play().catch(err => {
+                Logger.error('Playback error:', err);
+            });
+        }
     }
 
     /**
@@ -637,6 +666,72 @@ export class AudioPlayer {
             : `/api/music/stream/${song.id}`;
     }
 
+    /**
+     * Resolve a song's audio URL, preferring a stored offline download.
+     * Synchronous in the common case (blob URL already minted, or no
+     * download at all — the stream URL is returned with no lookup); a
+     * Promise only when a download from an earlier session still needs
+     * one IndexedDB read to mint its blob URL, or when the app is offline
+     * and a stream URL would be useless anyway. The offline service is
+     * referenced defensively: the player test harness strips imports.
+     * @returns {{ url: string, offline: boolean, songId: number | null } | Promise<{ url: string, offline: boolean, songId: number | null }>}
+     */
+    _resolveStreamUrl(song) {
+        const stream = { url: this._streamUrl(song), offline: false, songId: null };
+        if (song?.id == null || song.videoId || typeof useOfflineDownloads !== 'function') return stream;
+        let offline;
+        try {
+            offline = useOfflineDownloads();
+            const cached = offline.getAudioUrlSync(song.id);
+            if (cached) return { url: cached, offline: true, songId: Number(song.id) };
+            const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+            if (!offline.isDownloadedSync(song.id) && !offlineNow) return stream;
+        } catch (e) {
+            return stream;
+        }
+        return offline.getAudioUrl(song.id).then((url) => {
+            if (url) {
+                // Warm the cover blob URL too, so updateNowPlaying can
+                // show it without another IndexedDB round-trip.
+                offline.getCoverUrl(song.id).catch(() => null);
+                return { url, offline: true, songId: Number(song.id) };
+            }
+            return stream;
+        }).catch((e) => {
+            Logger.warn?.('Offline audio lookup failed, streaming instead:', e);
+            return stream;
+        });
+    }
+
+    /** Best-effort "recently played" stamp for LRU eviction. */
+    _touchOfflinePlayed(songId) {
+        if (typeof useOfflineDownloads !== 'function') return;
+        try {
+            useOfflineDownloads().touchPlayed(songId).catch(() => { /* best effort */ });
+        } catch (e) { /* best effort */ }
+    }
+
+    /**
+     * Assign a resolved URL to an <audio> element, revoking any offline
+     * blob URL that element previously held.
+     */
+    _setAudioSrc(audioEl, resolved) {
+        this._revokeElementOfflineUrl(audioEl);
+        audioEl.src = resolved.url;
+        if (resolved.offline) (this._offlineAudioUrls ||= new Map()).set(audioEl, resolved);
+    }
+
+    /** Revoke the offline blob URL an <audio> element currently holds, if any. */
+    _revokeElementOfflineUrl(audioEl) {
+        const prev = this._offlineAudioUrls?.get(audioEl);
+        if (!prev) return;
+        this._offlineAudioUrls.delete(audioEl);
+        if (typeof useOfflineDownloads !== 'function') return;
+        try {
+            useOfflineDownloads().revokeAudioUrl(prev.songId);
+        } catch (e) { /* best effort */ }
+    }
+
     updateNowPlaying(song) {
         this.currentSong = song;
         // Track changes belong to the player, not a physical crossfade deck.
@@ -647,8 +742,12 @@ export class AudioPlayer {
         // (library songs only — preview tracks clear any previous score/lyrics)
         if (this.lightShow) {
             this.lightShow.setTrack(this._lightShowTrack(song));
-            if (song.id != null && !song.videoId) this.lightShow.loadScript(song.id);
-            else this.lightShow.clearScript();
+            if (song.id != null && !song.videoId) {
+                // Offline the score lives on the server: play with the live
+                // fallback instead of queuing a request that cannot succeed.
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) this.lightShow.clearScript();
+                else this.lightShow.loadScript(song.id);
+            } else this.lightShow.clearScript();
         }
 
         // Render clickable artist links in player bar (deduplicated)
@@ -659,7 +758,16 @@ export class AudioPlayer {
 
         // Update cover art if available
         if (song.cover_path) {
-            this.nowPlayingArtwork.innerHTML = `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}?t=${Date.now()}" alt="Cover" loading="lazy">`;
+            // A downloaded song's cover comes from IndexedDB, so it renders
+            // with no connection; otherwise stream the server thumbnail.
+            const offlineCover = typeof useOfflineDownloads === 'function'
+                ? useOfflineDownloads().getCoverUrlSync(song.id)
+                : null;
+            if (offlineCover) {
+                this.nowPlayingArtwork.innerHTML = `<img src="${offlineCover}" alt="Cover" loading="lazy">`;
+            } else {
+                this.nowPlayingArtwork.innerHTML = `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}?t=${Date.now()}" alt="Cover" loading="lazy">`;
+            }
         } else if (song.cover_url) {
             // Preview/discover tracks carry a remote cover URL
             this.nowPlayingArtwork.innerHTML = `<img src="${song.cover_url}" alt="Cover" loading="lazy" referrerpolicy="no-referrer">`;
@@ -3716,23 +3824,44 @@ export class AudioPlayer {
         cf.volume = 0;
         cf.muted = outgoing.muted;
         cf.playbackRate = outgoing.playbackRate || 1;
-        cf.src = this._streamUrl(nextSong);
-        peekAudioGraph(cf)?.resume();
-        cf.play().then(() => {
-            if (this._crossfadeSession !== session) return;
-            if (outgoing.paused && !outgoing.ended) { this._cancelCrossfade(); return; }
-            session.started = true;
-            session.startPosition = outgoing.currentTime;
-            // Loading can consume part of the tail. Fade over what remains,
-            // not a new full window that outlives the outgoing track.
-            session.span = Math.max(0.01, outgoing.duration - outgoing.currentTime);
-            // Unlike rAF, a timer still runs in background tabs. Progress comes
-            // from the media clock so throttling/rate changes don't freeze it.
-            this._crossfadeTimer = setInterval(() => this._advanceCrossfade(session), 25);
-            this._advanceCrossfade(session);
-        }).catch(() => {
-            if (this._crossfadeSession === session) this._cancelCrossfade();
-        });
+        // A downloaded next track crossfades from its stored blob, like a
+        // normal pick. Resolution is synchronous in the common case, so the
+        // incoming deck starts immediately; the session guard drops a
+        // deferred result if the user skipped again while it resolved.
+        const resolved = this._resolveStreamUrl(nextSong);
+        const begin = (resolved) => {
+            if (this._crossfadeSession !== session || this._crossfading === false) {
+                if (resolved.offline) this._revokeOfflineUrl(resolved.songId);
+                return;
+            }
+            this._setAudioSrc(cf, resolved);
+            peekAudioGraph(cf)?.resume();
+            cf.play().then(() => {
+                if (this._crossfadeSession !== session) return;
+                if (outgoing.paused && !outgoing.ended) { this._cancelCrossfade(); return; }
+                session.started = true;
+                session.startPosition = outgoing.currentTime;
+                // Loading can consume part of the tail. Fade over what remains,
+                // not a new full window that outlives the outgoing track.
+                session.span = Math.max(0.01, outgoing.duration - outgoing.currentTime);
+                // Unlike rAF, a timer still runs in background tabs. Progress comes
+                // from the media clock so throttling/rate changes don't freeze it.
+                this._crossfadeTimer = setInterval(() => this._advanceCrossfade(session), 25);
+                this._advanceCrossfade(session);
+            }).catch(() => {
+                if (this._crossfadeSession === session) this._cancelCrossfade();
+            });
+        };
+        if (resolved instanceof Promise) resolved.then(begin);
+        else begin(resolved);
+    }
+
+    /** Revoke a blob URL that was resolved but never assigned to an element. */
+    _revokeOfflineUrl(songId) {
+        if (typeof useOfflineDownloads !== 'function') return;
+        try {
+            useOfflineDownloads().revokeAudioUrl(songId);
+        } catch (e) { /* best effort */ }
     }
 
     _advanceCrossfade(session = this._crossfadeSession) {
@@ -3783,6 +3912,7 @@ export class AudioPlayer {
         outgoing.pause();
         outgoing.removeAttribute('src');
         outgoing.load();
+        this._revokeElementOfflineUrl(outgoing);
 
         this.currentIndex = nextIndex;
         if (this.isShuffle) this._markShufflePlayed(nextIndex);
@@ -3806,6 +3936,7 @@ export class AudioPlayer {
         this.crossfadeAudio.pause();
         this.crossfadeAudio.removeAttribute('src');
         this.crossfadeAudio.load();
+        this._revokeElementOfflineUrl(this.crossfadeAudio);
         this.audio.volume = session.volume;
         if (session.lightshowSwapped && this.lightShow) {
             this.lightShow.setAudioElement(this.audio);
@@ -5034,9 +5165,12 @@ export class AudioPlayer {
         this.currentIndex = songIndex;
         const song = this.playlist[this.currentIndex];
 
-        // Set up audio source
-        const streamUrl = `/api/music/stream/${song.id}`;
-        this.audio.src = streamUrl;
+        // Set up audio source (a stored download resumes from its blob;
+        // a deferred resolution lands before metadata loads, so the
+        // position restore below still fires)
+        const resolved = this._resolveStreamUrl(song);
+        if (resolved instanceof Promise) resolved.then((r) => this._setAudioSrc(this.audio, r));
+        else this._setAudioSrc(this.audio, resolved);
 
         // Restore position when metadata is loaded
         const savedTime = state.currentTime || 0;

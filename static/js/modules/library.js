@@ -18,6 +18,19 @@ const EAGER_GRID_CARDS = 12;
 const ICON_NOTE = '<svg data-icon="music-note" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>';
 const ICON_MORE = '<svg data-icon="more-vert" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>';
 const ICON_PLAY = '<svg data-icon="play" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_DOWNLOAD = '<svg data-icon="cloud-download" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>';
+
+/** A downloaded song's cover may come from IndexedDB as a blob URL. */
+function coverUrlFor(coverUrls, songId) {
+    if (!coverUrls) return null;
+    if (typeof coverUrls.get === 'function') return coverUrls.get(Number(songId)) || coverUrls.get(String(songId)) || null;
+    return coverUrls[songId] || coverUrls[String(songId)] || null;
+}
+
+export function downloadedBadgeHtml(escapeHtml) {
+    const label = escapeHtml(t('Downloaded'));
+    return `<span class="song-downloaded-badge" title="${label}" aria-label="${label}">${ICON_DOWNLOAD}</span>`;
+}
 
 // Track active progressive-render controllers per container so re-renders
 // immediately tear down stale IntersectionObservers.
@@ -65,30 +78,37 @@ function renderArtistLinks(rawArtist, escapeHtml) {
         .join(', ');
 }
 
-function renderCoverImg(overridePath, version, { width, displaySize, eager = false }) {
+function renderCoverImg(overridePath, version, { width, displaySize, eager = false, coverUrl = null }) {
+    if (coverUrl) {
+        const loading = eager ? 'eager' : 'lazy';
+        return `<img src="${coverUrl}" alt="" width="${displaySize}" height="${displaySize}" loading="${loading}" decoding="async">`;
+    }
     if (!overridePath) return ICON_NOTE;
     const src = buildCoverThumbUrl(overridePath, version, width);
     const loading = eager ? 'eager' : 'lazy';
     return `<img src="${src}" alt="" width="${displaySize}" height="${displaySize}" loading="${loading}" decoding="async" onerror="window.Utils.handleCoverError(this)">`;
 }
 
-function renderHorizontalCardHtml(song, globalIndex, escapeHtml, coverOverrides, coverVersions, { eager = false, playingId = null } = {}) {
+function renderHorizontalCardHtml(song, globalIndex, escapeHtml, coverOverrides, coverVersions, { eager = false, playingId = null, downloadedIds = null, coverUrls = null } = {}) {
     const overridePath = coverOverrides[song.id] || song.cover_path;
     const coverHtml = renderCoverImg(overridePath, coverVersions[song.id], {
         width: 360,
         displaySize: 172,
         eager,
+        coverUrl: coverUrlFor(coverUrls, song.id),
     });
     const artistLinksHtml = renderArtistLinks(song.artist, escapeHtml);
     const isPlaying = playingId != null && String(song.id) === String(playingId);
+    const isDownloaded = downloadedIds?.has(Number(song.id)) || downloadedIds?.has(String(song.id));
 
     return `
-        <div class="song-card-horizontal${isPlaying ? ' playing' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${globalIndex}" data-id="${song.id}">
+        <div class="song-card-horizontal${isPlaying ? ' playing' : ''}${isDownloaded ? ' downloaded' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${globalIndex}" data-id="${song.id}">
             <button class="song-menu-btn" type="button" aria-label="${escapeHtml(t('More actions for {title}', { title: song.title }))}" data-song-id="${song.id}" data-song-title="${escapeHtml(song.title)}" data-song-artist="${escapeHtml(song.artist)}">
                 ${ICON_MORE}
             </button>
             <div class="song-artwork">
                 ${coverHtml}
+                ${isDownloaded ? downloadedBadgeHtml(escapeHtml) : ''}
                 <div class="song-artwork-overlay">
                     <div class="play-btn-overlay">${ICON_PLAY}</div>
                 </div>
@@ -100,23 +120,26 @@ function renderHorizontalCardHtml(song, globalIndex, escapeHtml, coverOverrides,
         </div>`;
 }
 
-function renderGridCardHtml(song, index, escapeHtml, formatDuration, coverOverrides, coverVersions, { eager = false, playingId = null } = {}) {
+function renderGridCardHtml(song, index, escapeHtml, formatDuration, coverOverrides, coverVersions, { eager = false, playingId = null, downloadedIds = null, coverUrls = null } = {}) {
     const overridePath = coverOverrides[song.id] || song.cover_path;
     const coverHtml = renderCoverImg(overridePath, coverVersions[song.id], {
         width: 360,
         displaySize: 172,
         eager,
+        coverUrl: coverUrlFor(coverUrls, song.id),
     });
     const artistLinksHtml = renderArtistLinks(song.artist, escapeHtml);
     const isPlaying = playingId != null && String(song.id) === String(playingId);
+    const isDownloaded = downloadedIds?.has(Number(song.id)) || downloadedIds?.has(String(song.id));
 
     return `
-        <div class="song-card${isPlaying ? ' playing' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${index}" data-id="${song.id}">
+        <div class="song-card${isPlaying ? ' playing' : ''}${isDownloaded ? ' downloaded' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${index}" data-id="${song.id}">
             <button class="song-menu-btn" type="button" aria-label="${escapeHtml(t('More actions for {title}', { title: song.title }))}" data-song-id="${song.id}" data-song-title="${escapeHtml(song.title)}" data-song-artist="${escapeHtml(song.artist)}">
                 ${ICON_MORE}
             </button>
             <div class="song-artwork">
                 ${coverHtml}
+                ${isDownloaded ? downloadedBadgeHtml(escapeHtml) : ''}
                 <div class="song-artwork-overlay">
                     <div class="play-btn-overlay">${ICON_PLAY}</div>
                 </div>
@@ -129,18 +152,20 @@ function renderGridCardHtml(song, index, escapeHtml, formatDuration, coverOverri
         </div>`;
 }
 
-function renderListRowHtml(song, index, escapeHtml, formatDuration, coverOverrides, coverVersions, { eager = false, playingId = null } = {}) {
+function renderListRowHtml(song, index, escapeHtml, formatDuration, coverOverrides, coverVersions, { eager = false, playingId = null, downloadedIds = null, coverUrls = null } = {}) {
     const overridePath = coverOverrides[song.id] || song.cover_path;
     const coverHtml = renderCoverImg(overridePath, coverVersions[song.id], {
         width: 128,
         displaySize: 48,
         eager,
+        coverUrl: coverUrlFor(coverUrls, song.id),
     });
     const artistLinksHtml = renderArtistLinks(song.artist, escapeHtml);
     const isPlaying = playingId != null && String(song.id) === String(playingId);
+    const isDownloaded = downloadedIds?.has(Number(song.id)) || downloadedIds?.has(String(song.id));
 
     return `
-        <div class="song-row${isPlaying ? ' playing' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${index}" data-id="${song.id}">
+        <div class="song-row${isPlaying ? ' playing' : ''}${isDownloaded ? ' downloaded' : ''}" role="button" tabindex="0" aria-label="${escapeHtml(t('Play {title} by {artist}', { title: song.title, artist: song.artist }))}" data-index="${index}" data-id="${song.id}">
             <span class="song-row-number">${index + 1}</span>
             <div class="song-row-main">
                 <div class="song-row-artwork">${coverHtml}</div>
@@ -151,6 +176,7 @@ function renderListRowHtml(song, index, escapeHtml, formatDuration, coverOverrid
             </div>
             <span class="song-row-album">${escapeHtml(song.album || '')}</span>
             <span class="song-row-duration">${formatDuration(song.duration)}</span>
+            ${isDownloaded ? downloadedBadgeHtml(escapeHtml) : ''}
             <button class="song-menu-btn" type="button" aria-label="${escapeHtml(t('More actions for {title}', { title: song.title }))}" data-song-id="${song.id}" data-song-title="${escapeHtml(song.title)}" data-song-artist="${escapeHtml(song.artist)}">
                 ${ICON_MORE}
             </button>
@@ -322,7 +348,7 @@ export const Library = {
                     escapeHtml,
                     coverOverrides,
                     coverVersions,
-                    { indexById, playingId }
+                    { indexById, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 );
             } else {
                 const limit = progressive && section.songs.length > INITIAL_GRID_BATCH
@@ -335,7 +361,7 @@ export const Library = {
                     currentSort,
                     coverOverrides,
                     coverVersions,
-                    { limit, playingId }
+                    { limit, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 );
                 if (limit < section.songs.length) {
                     pendingStreams.push({ section, startIndex: limit });
@@ -365,7 +391,7 @@ export const Library = {
                     formatDuration,
                     coverOverrides,
                     coverVersions,
-                    { eager: false, playingId: getPlayingId() }
+                    { eager: false, playingId: getPlayingId(), downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 ),
             });
         }
@@ -408,7 +434,7 @@ export const Library = {
                 formatDuration,
                 coverOverrides,
                 coverVersions,
-                { eager: i < EAGER_GRID_CARDS, playingId }
+                { eager: i < EAGER_GRID_CARDS, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
             );
         }
         gridEl.innerHTML = html;
@@ -428,7 +454,7 @@ export const Library = {
                     formatDuration,
                     coverOverrides,
                     coverVersions,
-                    { eager: false, playingId: getPlayingId() }
+                    { eager: false, playingId: getPlayingId(), downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 ),
             });
         }
@@ -464,7 +490,7 @@ export const Library = {
                     escapeHtml,
                     coverOverrides,
                     coverVersions,
-                    { eager: idx < EAGER_HORIZONTAL_CARDS, playingId }
+                    { eager: idx < EAGER_HORIZONTAL_CARDS, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 );
             })
             .join('');
@@ -508,7 +534,7 @@ export const Library = {
                     formatDuration,
                     coverOverrides,
                     coverVersions,
-                    { eager: index < EAGER_GRID_CARDS, playingId }
+                    { eager: index < EAGER_GRID_CARDS, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 )
             );
         }
@@ -604,7 +630,7 @@ export const Library = {
                     formatDuration,
                     coverOverrides,
                     coverVersions,
-                    { eager: index < 15, playingId }
+                    { eager: index < 15, playingId, downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 )
             );
         }
@@ -626,7 +652,7 @@ export const Library = {
                     formatDuration,
                     coverOverrides,
                     coverVersions,
-                    { eager: false, playingId: getPlayingId() }
+                    { eager: false, playingId: getPlayingId(), downloadedIds: options.downloadedIds ?? null, coverUrls: options.coverUrls ?? null }
                 ),
             });
         }

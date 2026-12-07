@@ -1,7 +1,7 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v77';
+const CACHE_NAME = 'rainy-v78';
 const THEME_CACHE = 'rainy-themes-v1';
 const SHELL_ASSETS = [
   '/',
@@ -121,6 +121,7 @@ const SHELL_ASSETS = [
   '/js/services/lyrics.js',
   '/js/services/metadata.js',
   '/js/services/music.js',
+  '/js/services/offline.js',
   '/js/services/playback.js',
   '/js/services/playlist.js',
   '/js/services/rating.js',
@@ -181,6 +182,8 @@ function pruneThemeRevisions(cache, pathname) {
 // in their own cache (dev-* themes bypass the SW completely); CODE assets
 // (js/css) are NETWORK-FIRST; images/icons keep cache-first with network
 // fallback. Non-navigation requests never fall back to index.html.
+// Downloaded audio never goes through this cache: it lives in IndexedDB
+// (see static/js/services/offline.js) and the player serves it as a blob URL.
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 

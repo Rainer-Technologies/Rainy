@@ -363,6 +363,14 @@
                             </svg>
                             <span data-i18n>Library</span>
                         </a>
+                        <a href="/downloaded" class="nav-item" id="nav-downloaded">
+                            <svg data-icon="cloud-download" viewBox="0 0 24 24" fill="currentColor">
+                                <path
+                                    d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z" />
+                            </svg>
+                            <span data-i18n>Downloaded</span>
+                            <span class="nav-badge hidden" id="downloaded-badge">0</span>
+                        </a>
                         <button class="nav-more-toggle" id="nav-more-toggle" type="button" aria-expanded="false"
                             aria-controls="nav-secondary-items">
                             <span data-i18n>More</span>
@@ -447,6 +455,10 @@
             <button data-part="sidebar-backdrop" class="sidebar-backdrop hidden" id="sidebar-backdrop" type="button"
                 aria-label="Close navigation" aria-hidden="true" data-i18n-attr="aria-label"></button>
             <main data-part="main" class="app-main" id="app-main">
+                <!-- Offline banner: shown while the server cannot be reached. -->
+                <div id="offline-banner" class="offline-banner hidden" role="status">
+                    <span data-i18n>You're offline — showing downloaded songs</span>
+                </div>
                 <!-- Library Stage: Compact rotating spotlight + Live Friend Activity -->
                 <section data-part="library-stage" class="library-stage hidden" id="library-stage" aria-label="Library highlights" data-i18n-attr="aria-label">
                     <div class="library-spotlight" id="library-spotlight">
@@ -529,6 +541,12 @@
                                             <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z" />
                                         </svg>
                                         <span data-i18n>Download Playlist</span>
+                                    </div>
+                                    <div class="dropdown-item" id="action-download-playlist-offline">
+                                        <svg data-icon="cloud-download" viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z" />
+                                        </svg>
+                                        <span data-i18n>Download for Offline</span>
                                     </div>
                                     <div class="dropdown-item" id="action-export-m3u">
                                         <svg data-icon="description" viewBox="0 0 24 24" fill="currentColor">
@@ -1559,6 +1577,47 @@
                                         <input type="checkbox" id="settings-fullscreen-swap">
                                         <span class="toggle-slider"></span>
                                     </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-group">
+                        <div class="settings-group-title" data-i18n>Offline Downloads</div>
+                        <div class="settings-group-description" data-i18n>Downloaded songs live on this device only, so the
+                            app can still play them with no connection — like YouTube's offline videos. The light show and
+                            lyrics need a connection and are paused offline.</div>
+
+                        <div class="settings-card">
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <div class="settings-row-label" data-i18n>Storage used</div>
+                                    <div class="settings-row-hint" id="offline-settings-usage" data-i18n>No downloads yet</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <button type="button" class="btn btn-secondary" id="offline-settings-manage" data-i18n>Manage downloads</button>
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <div class="settings-row-label" data-i18n>Remove least-played automatically</div>
+                                    <div class="settings-row-hint" data-i18n>When storage is full, remove the downloads you
+                                        played least recently to make room</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="settings-offline-auto-evict">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <div class="settings-row-label" data-i18n>Clear all downloads</div>
+                                    <div class="settings-row-hint" data-i18n>Remove every downloaded song from this device</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <button type="button" class="btn btn-secondary" id="offline-settings-clear-all" data-i18n>Clear all downloads</button>
                                 </div>
                             </div>
                         </div>

@@ -1845,3 +1845,54 @@ body.sidebar-resizing .library-shelf-art > img {
         transform: none;
     }
 }
+
+/* Offline downloads: the "you're offline" banner and the badge that marks
+   a card or row as stored on this device. */
+.offline-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+    border-radius: var(--radius-sm);
+    background: var(--accent-bg-subtle);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+}
+
+.song-card .song-artwork,
+.song-card-horizontal .song-artwork {
+    position: relative;
+}
+
+.song-downloaded-badge {
+    position: absolute;
+    right: var(--spacing-xs);
+    bottom: var(--spacing-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    box-shadow: var(--shadow-sm);
+    pointer-events: none;
+}
+
+.song-downloaded-badge svg {
+    width: 14px;
+    height: 14px;
+}
+
+.song-row .song-downloaded-badge {
+    position: static;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    color: var(--text-secondary);
+    box-shadow: none;
+}
