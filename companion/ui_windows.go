@@ -1,3 +1,5 @@
+//go:build windows
+
 package main
 
 import (
@@ -17,23 +19,75 @@ import (
 var trayIconData []byte
 
 const (
-	hintServer  = "Examples: 192.168.1.10:5000 · rainy.example.com"
+	hintServer  = "Examples: 192.168.1.10:6969 · rainy.example.com"
 	hintAccount = "The password is not saved; the session is encrypted with your Windows account."
 )
 
-// createWindow crea la ventana principal oculta: walk necesita una para su bucle de mensajes.
-// Sin Layout, walk se cae al cerrar un diálogo con ella de dueña (puntero nulo al reajustar).
-func (a *app) createWindow() error {
+type windowsUI struct {
+	mw           *walk.MainWindow
+	notify       *walk.NotifyIcon
+	statusAction *walk.Action
+	bridgeAction *walk.Action
+	pauseAction  *walk.Action
+	setupOpen    bool
+}
+
+func (a *app) winUI() *windowsUI {
+	return a.platformUI.(*windowsUI)
+}
+
+func (a *app) runPlatform(forceSetup bool) error {
+	ui := &windowsUI{}
+	a.platformUI = ui
+
+	if err := a.createWindow(ui); err != nil {
+		return err
+	}
+	if err := a.setupTray(ui); err != nil {
+		return err
+	}
+
+	a.uiMu.Lock()
+	a.onStatus = func(text string) {
+		ui.mw.Synchronize(func() {
+			if ui.statusAction != nil {
+				_ = ui.statusAction.SetText(text)
+			}
+			if ui.notify != nil {
+				_ = ui.notify.SetToolTip(appName + " Companion — " + text)
+			}
+		})
+	}
+	a.onBridgeStatus = func(text string) {
+		ui.mw.Synchronize(func() {
+			if ui.bridgeAction != nil {
+				_ = ui.bridgeAction.SetText("BLE Bridge: " + text)
+			}
+		})
+	}
+	a.uiMu.Unlock()
+
+	if forceSetup || a.currentClient() == nil {
+		ui.mw.Synchronize(a.openSetup)
+	}
+
+	ui.mw.Run()
+	if ui.notify != nil {
+		_ = ui.notify.Dispose()
+	}
+	return nil
+}
+
+func (a *app) createWindow(ui *windowsUI) error {
 	return MainWindow{
-		AssignTo: &a.mw,
-		Title:    appName + " Presence",
+		AssignTo: &ui.mw,
+		Title:    appName + " Companion",
 		Visible:  false,
 		Layout:   VBox{},
 	}.Create()
 }
 
-// setupTray pone el icono en la bandeja con su menú.
-func (a *app) setupTray() error {
+func (a *app) setupTray(ui *windowsUI) error {
 	iconPath := filepath.Join(configDir(), "tray.ico")
 	if err := os.MkdirAll(configDir(), 0o700); err != nil {
 		return err
@@ -45,30 +99,38 @@ func (a *app) setupTray() error {
 	if err != nil {
 		return err
 	}
-	ni, err := walk.NewNotifyIcon(a.mw)
+	ni, err := walk.NewNotifyIcon(ui.mw)
 	if err != nil {
 		return err
 	}
-	a.notify = ni
+	ui.notify = ni
 	if err := ni.SetIcon(icon); err != nil {
 		return err
 	}
-	if err := ni.SetToolTip(appName + " Presence"); err != nil {
+	if err := ni.SetToolTip(appName + " Companion"); err != nil {
 		return err
 	}
 
 	menu := ni.ContextMenu().Actions()
 
-	a.statusAction = walk.NewAction()
-	_ = a.statusAction.SetText("Not configured")
-	_ = a.statusAction.SetEnabled(false)
-	_ = menu.Add(a.statusAction)
+	ui.statusAction = walk.NewAction()
+	_ = ui.statusAction.SetText("Not configured")
+	_ = ui.statusAction.SetEnabled(false)
+	_ = menu.Add(ui.statusAction)
+
+	if a.enableBLE {
+		ui.bridgeAction = walk.NewAction()
+		_ = ui.bridgeAction.SetText("BLE Bridge: Waiting…")
+		_ = ui.bridgeAction.SetEnabled(false)
+		_ = menu.Add(ui.bridgeAction)
+	}
+
 	_ = menu.Add(walk.NewSeparatorAction())
 
-	a.pauseAction = walk.NewAction()
-	_ = a.pauseAction.SetText("Pause publishing")
-	a.pauseAction.Triggered().Attach(a.togglePause)
-	_ = menu.Add(a.pauseAction)
+	ui.pauseAction = walk.NewAction()
+	_ = ui.pauseAction.SetText("Pause publishing")
+	ui.pauseAction.Triggered().Attach(a.togglePause)
+	_ = menu.Add(ui.pauseAction)
 
 	configure := walk.NewAction()
 	_ = configure.SetText("Settings…")
@@ -78,33 +140,32 @@ func (a *app) setupTray() error {
 	_ = menu.Add(walk.NewSeparatorAction())
 	quit := walk.NewAction()
 	_ = quit.SetText("Quit")
-	quit.Triggered().Attach(func() { a.mw.Close() })
+	quit.Triggered().Attach(func() { ui.mw.Close() })
 	_ = menu.Add(quit)
 
 	return ni.SetVisible(true)
 }
 
 func (a *app) togglePause() {
+	ui := a.winUI()
 	paused := !a.paused.Load()
 	a.paused.Store(paused)
 	if paused {
-		_ = a.pauseAction.SetText("Resume publishing")
+		_ = ui.pauseAction.SetText("Resume publishing")
 	} else {
-		_ = a.pauseAction.SetText("Pause publishing")
+		_ = ui.pauseAction.SetText("Pause publishing")
 	}
 }
 
-// openSetup abre una única ventana de configuración con dos páginas: 1) servidor, 2) cuenta.
-// Pasar de una a otra cambia el contenido de la misma ventana; no se cierra ni se reabre.
 func (a *app) openSetup() {
-	if a.setupOpen {
+	ui := a.winUI()
+	if ui.setupOpen {
 		return
 	}
-	a.setupOpen = true
-	// walk vuelve a mostrar la ventana principal oculta al cerrar un diálogo; la ocultamos de nuevo.
+	ui.setupOpen = true
 	defer func() {
-		a.setupOpen = false
-		a.mw.SetVisible(false)
+		ui.setupOpen = false
+		ui.mw.SetVisible(false)
 	}()
 
 	a.cfgMu.Lock()
@@ -121,13 +182,12 @@ func (a *app) openSetup() {
 
 	decl := Dialog{
 		AssignTo:      &dlg,
-		Title:         appName + " Presence — settings",
+		Title:         appName + " Companion — settings",
 		MinSize:       Size{Width: 460, Height: 230},
 		Layout:        VBox{},
 		DefaultButton: &nextBtn,
 		CancelButton:  &cancelBtn,
 		Children: []Widget{
-			// Página 1: servidor.
 			Composite{
 				AssignTo: &serverPage,
 				Layout:   VBox{},
@@ -152,7 +212,7 @@ func (a *app) openSetup() {
 									_ = msg.SetText("Checking the server…")
 									go func() {
 										err := NewConnectClient(srv, "").CheckServer()
-										a.mw.Synchronize(func() {
+										ui.mw.Synchronize(func() {
 											nextBtn.SetEnabled(true)
 											if err != nil {
 												_ = msg.SetText(err.Error())
@@ -173,7 +233,6 @@ func (a *app) openSetup() {
 					},
 				},
 			},
-			// Página 2: cuenta. Oculta hasta validar el servidor.
 			Composite{
 				AssignTo: &accountPage,
 				Visible:  false,
@@ -211,7 +270,7 @@ func (a *app) openSetup() {
 									}
 									loginBtn.SetEnabled(false)
 									backBtn.SetEnabled(false)
-									go a.login(chosen, email, password, msg, func(ok bool) {
+									go a.login(ui, chosen, email, password, msg, func(ok bool) {
 										loginBtn.SetEnabled(true)
 										backBtn.SetEnabled(true)
 										if ok {
@@ -239,20 +298,15 @@ func (a *app) openSetup() {
 		},
 	}
 
-	// Creamos la ventana sin dueño (si tuviera dueño, walk la centra respecto a la
-	// ventana oculta y la muestra detrás), y la colocamos en el centro de la pantalla.
 	if err := decl.Create(nil); err != nil {
 		log.Printf("could not open settings: %v", err)
 		return
 	}
-	// Show dimensiona la ventana según su contenido y conserva la posición; por eso
-	// se centra después de mostrarla y antes del bucle de mensajes de Run.
 	dlg.Show()
 	centerWindow(dlg)
 	dlg.Run()
 }
 
-// centerWindow coloca la ventana en el centro de la pantalla principal.
 func centerWindow(w walk.Window) {
 	b := w.BoundsPixels()
 	sw := int(win.GetSystemMetrics(win.SM_CXSCREEN))
@@ -265,14 +319,12 @@ func centerWindow(w walk.Window) {
 	})
 }
 
-// login hace el login y valida la sesión. Corre fuera del hilo de la UI;
-// done se llama en el hilo de la UI con el resultado.
-func (a *app) login(srv, email, password string, msg *walk.TextLabel, done func(ok bool)) {
+func (a *app) login(ui *windowsUI, srv, email, password string, msg *walk.TextLabel, done func(ok bool)) {
 	say := func(text string) {
-		a.mw.Synchronize(func() { _ = msg.SetText(text) })
+		ui.mw.Synchronize(func() { _ = msg.SetText(text) })
 	}
 	fail := func(err error) {
-		a.mw.Synchronize(func() {
+		ui.mw.Synchronize(func() {
 			_ = msg.SetText(err.Error())
 			done(false)
 		})
@@ -293,7 +345,7 @@ func (a *app) login(srv, email, password string, msg *walk.TextLabel, done func(
 		return
 	}
 
-	a.mw.Synchronize(func() {
+	ui.mw.Synchronize(func() {
 		if err := a.adopt(client, token, srv); err != nil {
 			_ = msg.SetText("Could not save the session: " + err.Error())
 			done(false)
@@ -302,20 +354,4 @@ func (a *app) login(srv, email, password string, msg *walk.TextLabel, done func(
 		a.setStatus("Connected as " + username)
 		done(true)
 	})
-}
-
-// adopt guarda la sesión y empieza a usarla. Se llama desde la UI tras un login correcto.
-func (a *app) adopt(client *ConnectClient, token, server string) error {
-	a.cfgMu.Lock()
-	defer a.cfgMu.Unlock()
-	a.cfg.Server = server
-	if err := a.cfg.setSessionToken(token); err != nil {
-		return err
-	}
-	if err := saveConfig(a.cfg); err != nil {
-		return err
-	}
-	client.cookie = token
-	a.client = client
-	return nil
 }

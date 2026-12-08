@@ -52,6 +52,8 @@ const ENV_LOAD_MS = 10000;   // an environment that has not loaded and mounted b
 const ENV_MAX_ERRORS = 3;    // frames in a row an environment may throw before it is taken off stage
 const ENV_LIST_WAIT = 2;     // seconds the show waits for the list of installed environments before starting without it
 const STYLE_VARS_EVERY = 0.1; // seconds between updates of the palette's CSS variables
+const HW_BG_INTERVAL_MS = 100; // headless hardware sync cadence when player/tab is minimized
+const HW_RAF_STALL_S = 0.35;   // hand off to background timer if rAF stops ticking
 const PALETTE_KEYS = ['a', 'b', 'c', 'w', 'deep'];
 const MIC_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/></svg>';
 const ENV_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.5 7v10l8.5 4.5 8.5-4.5V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>';
@@ -77,6 +79,9 @@ export class LightShowEngine {
 
         this.active = false;
         this._raf = null;
+        this._hwBgTimer = null;
+        this._visBound = false;
+        this._lastVisualFrameAt = 0;
         this._lastTs = 0;
         this.audioEl = null;
 
@@ -130,6 +135,11 @@ export class LightShowEngine {
         // switched on they stay on for the songs that follow in that queue.
         this.stageLyrics = false;
         this._onLoadStart = () => this._onTrackChange();
+        this._onVisibilityChange = () => {
+            if (typeof document !== 'undefined' && document.hidden) {
+                this._tickHardwareBackground();
+            }
+        };
         // A package that was updated or reinstalled gets another chance on this device.
         onEnvironmentsChange((ids) => {
             for (const id of ids) this._envFailed.delete(id);
@@ -169,6 +179,7 @@ export class LightShowEngine {
         this._getPrefs(true);
         this.clock.reset();
         this._lastTs = 0;
+        this._lastVisualFrameAt = 0;
         this._startedAt = performance.now() / 1000;
         this.container.classList.add('lightshow-on');
         this._ensureHud();
@@ -177,6 +188,7 @@ export class LightShowEngine {
         // An unanswered low-power offer comes back with the show.
         if (this._lpPending && this._lpPrompt) this._lpPrompt.classList.add('show');
         this._startLoop();
+        this._startHwBgLoop();
     }
 
     stop() {
@@ -184,6 +196,8 @@ export class LightShowEngine {
         this.closeEnvMenu();
         if (this._raf) cancelAnimationFrame(this._raf);
         this._raf = null;
+        this._stopHwBgLoop();
+        this._lastVisualFrameAt = 0;
         this._clearPoll();
         this.hardware.stop();
         this._dropEnvironment();
@@ -209,6 +223,7 @@ export class LightShowEngine {
         if (this.live && this.live.graph) this.live.graph.resume();
         this._renderHud(true);
         this._startLoop();
+        this._startHwBgLoop();
     }
 
     /**
@@ -569,6 +584,70 @@ export class LightShowEngine {
         this._raf = requestAnimationFrame(loop);
     }
 
+    _isVisualHidden() {
+        return (typeof document !== 'undefined' && !!document.hidden)
+            || !this.container
+            || this.container.classList.contains('hidden');
+    }
+
+    _startHwBgLoop() {
+        if (!this._hwBgTimer) {
+            this._hwBgTimer = setInterval(() => this._tickHardwareBackground(), HW_BG_INTERVAL_MS);
+        }
+        if (typeof document !== 'undefined' && !this._visBound) {
+            this._visBound = true;
+            document.addEventListener('visibilitychange', this._onVisibilityChange);
+        }
+    }
+
+    _stopHwBgLoop() {
+        if (this._hwBgTimer) {
+            clearInterval(this._hwBgTimer);
+            this._hwBgTimer = null;
+        }
+        if (typeof document !== 'undefined' && this._visBound) {
+            this._visBound = false;
+            document.removeEventListener('visibilitychange', this._onVisibilityChange);
+        }
+    }
+
+    _stepMusic(now, dt, prefs) {
+        const tPrev = this.clock.t;
+        const t = this.clock.update(this.audioEl, now, prefs.offset);
+        const running = this.clock.running;
+        const scripted = this._scoreActive();
+        let F;
+        if (scripted) {
+            F = this.scoreSrc.frame(t, tPrev, this.clock.jumped);
+        } else {
+            const live = this._liveSource();
+            if (live.graph && running) live.graph.resume();
+            F = live.frame(now, dt, running && this.isPlaying());
+        }
+        F.jumped = this.clock.jumped;
+        F.running = running;
+
+        this.conductor.songId = this.songId;
+        return this.conductor.update(F, prefs, t, now, dt);
+    }
+
+    /** Keep driving physical lighting rigs while the fullscreen player or tab is minimized. */
+    _tickHardwareBackground() {
+        if (!this.active || !this.audioEl || !this.hardware.enabledCount) return;
+        const now = performance.now() / 1000;
+        const rafStalled = !this._lastVisualFrameAt || (now - this._lastVisualFrameAt) >= HW_RAF_STALL_S;
+        if (!this._isVisualHidden() && !rafStalled) return;
+
+        if (!this._lastTs) this._lastTs = now;
+        const dt = clamp(now - this._lastTs, 0.001, 1.0);
+        this._lastTs = now;
+
+        const prefs = this._getPrefs();
+        const S = this._stepMusic(now, dt, prefs);
+        this.hardware.tick(S, this.audioEl, prefs);
+        this.conductor.settle(dt);
+    }
+
     _resize(dt, lowPower) {
         const cssW = (this.container && this.container.clientWidth) || window.innerWidth;
         const cssH = (this.container && this.container.clientHeight) || window.innerHeight;
@@ -627,25 +706,8 @@ export class LightShowEngine {
         this._alignHud(now);
         if (this.env !== env) return;
 
-        // ---- Musical state ----
-        const tPrev = this.clock.t;
-        const t = this.clock.update(this.audioEl, now, prefs.offset);
-        const running = this.clock.running;
-        const scripted = this._scoreActive();
-        let F;
-        if (scripted) {
-            F = this.scoreSrc.frame(t, tPrev, this.clock.jumped);
-        } else {
-            const live = this._liveSource();
-            if (live.graph && running) live.graph.resume();
-            F = live.frame(now, dt, running && this.isPlaying());
-        }
-        F.jumped = this.clock.jumped;
-        F.running = running;
-
-        // ---- Direction ----
-        this.conductor.songId = this.songId;
-        const S = this.conductor.update(F, prefs, t, now, dt);
+        // ---- Musical state & direction ----
+        const S = this._stepMusic(now, dt, prefs);
 
         // ---- Lyrics on stage ----
         const lyrics = this.lyrics;
@@ -660,6 +722,7 @@ export class LightShowEngine {
         try {
             env.update(S);
             this.hardware.tick(S, this.audioEl, prefs);
+            this._lastVisualFrameAt = performance.now() / 1000;
             this.conductor.settle(dt);
             env.render(S);
             this._envErrors = 0;

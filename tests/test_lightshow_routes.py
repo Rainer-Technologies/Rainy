@@ -423,14 +423,18 @@ def test_elk_bledob_protocol_packets_and_validation():
     partial = sanitize_target({'host': 'be:32:00:11:22:33'}, partial=True, existing_protocol='elk_bledob')
     assert partial['host'] == 'BE:32:00:11:22:33'
 
-    # Solid RGB renderer zones & blackout
+    # Solid RGB renderer zones & blackout: all/wash/left/right stay anchored to primary `a`
+    # instead of swinging into opposite-hue `b` (e.g. blue when on-screen stage is red).
     state = {
-        'a': (255, 0, 0), 'b': (0, 0, 255), 'c': (0, 255, 0), 'w': (255, 255, 255),
+        'a': (255, 0, 0), 'b': (0, 0, 255), 'c': (255, 80, 0), 'w': (255, 255, 255),
         'kick': 0.9, 'snare': 0.1, 'rms': 0.8, 'flash': 0.0, 'beat': 1.0, 'pan': 1.0, 'dim': 1.0,
     }
+    all_rgb = render_solid_rgb(state, zone='all', brightness=1.0)
+    wash_rgb = render_solid_rgb(state, zone='wash', brightness=1.0)
     left_rgb = render_solid_rgb(state, zone='left', brightness=1.0)
     right_rgb = render_solid_rgb(state, zone='right', brightness=1.0)
-    assert left_rgb[0] > left_rgb[2] and right_rgb[2] > right_rgb[0]
+    for rgb in (all_rgb, wash_rgb, left_rgb, right_rgb):
+        assert rgb[0] > 100 and rgb[0] > rgb[2] * 3, f'expected red-dominant primary colour, got {rgb}'
     assert sum(right_rgb) > sum(left_rgb), 'hard-right pan weights right BLE strip brighter than left'
     assert render_solid_rgb({**state, 'dim': 0.0}, zone='all', brightness=1.0) == (0, 0, 0)
     strobe_rgb = render_solid_rgb({**state, 'flash': 1.0}, zone='strobe', brightness=1.0)
@@ -473,7 +477,7 @@ def test_elk_bledob_routes_and_bridge_dispatch(client, monkeypatch):
     monkeypatch.setattr(music, 'is_sysadmin', lambda: True)
     monkeypatch.setattr(
         get_bridge(), 'scan_ble_devices',
-        lambda timeout=5.0, include_all=False: [
+        lambda timeout=5.0, include_all=False, protocol='', bridge_id='': [
             {'address': 'BE:32:11:22:33:44', 'name': 'ELK-BLEDOB', 'rssi': -58, 'supported': True}
         ],
     )
@@ -501,11 +505,16 @@ def test_elk_bledob_routes_and_bridge_dispatch(client, monkeypatch):
     transport = elk_bledob.get_elk_bledob_transport()
     monkeypatch.setattr(
         transport, 'submit_rgb',
-        lambda addr, r, g, b, color_order='rgb', brightness_pct=100: sent_rgb.append(
+        lambda addr, r, g, b, color_order='rgb', brightness_pct=100, protocol='elk_bledob': sent_rgb.append(
             (addr, r, g, b, color_order, brightness_pct)
         ),
     )
-    monkeypatch.setattr(transport, 'submit_blackout', lambda addr, power_off=True, color_order='rgb': sent_blackout.append((addr, power_off, color_order)))
+    monkeypatch.setattr(
+        transport, 'submit_blackout',
+        lambda addr, power_off=True, color_order='rgb', protocol='elk_bledob': sent_blackout.append(
+            (addr, power_off, color_order)
+        ),
+    )
     monkeypatch.setattr(transport, 'sync_active_addresses', lambda addrs: None)
 
     sample_state = {
@@ -557,14 +566,14 @@ def test_elk_bledob_async_session_sequence(monkeypatch):
         async def write_gatt_char(self, char, data, response=False):
             writes.append((bytes(data).hex(), response))
 
-    monkeypatch.setattr(elk_bledob, 'BLEAK_AVAILABLE', True)
-    monkeypatch.setattr(elk_bledob, 'BleakClient', _FakeBleakClient)
-    monkeypatch.setattr(elk_bledob, 'MIN_FRAME_INTERVAL_S', 0.0)
-    monkeypatch.setattr(elk_bledob, 'HANDSHAKE_DELAY_S', 0.0)
-    monkeypatch.setattr(elk_bledob, 'BLACKOUT_DELAY_S', 0.0)
+    monkeypatch.setattr(elk_bledob._ble_lights, 'BLEAK_AVAILABLE', True)
+    monkeypatch.setattr(elk_bledob._ble_lights, 'BleakClient', _FakeBleakClient)
+    monkeypatch.setattr(elk_bledob._ble_lights, 'MIN_FRAME_INTERVAL_S', 0.0)
+    monkeypatch.setattr(elk_bledob._ble_lights, 'HANDSHAKE_DELAY_S', 0.0)
+    monkeypatch.setattr(elk_bledob._ble_lights, 'BLACKOUT_DELAY_S', 0.0)
 
     # Linux D-Bus missing socket gives actionable message instead of raw Errno 2
-    monkeypatch.setattr(elk_bledob.sys, 'platform', 'linux')
+    monkeypatch.setattr(elk_bledob._ble_lights.sys, 'platform', 'linux')
     dbus_msg = elk_bledob._friendly_ble_error(FileNotFoundError(2, 'No such file or directory'))
     assert '/var/run/dbus' in dbus_msg
 
@@ -602,3 +611,224 @@ def test_elk_bledob_async_session_sequence(monkeypatch):
     assert hex_cmds[5] == '7e04016401ff0201ef'  # hardware brightness updated to 100% (0x64)
     assert hex_cmds[-2] == '7e07050300000010ef'  # blackout RGB(0,0,0)
     assert hex_cmds[-1] == '7e07040000000201ef'  # power off
+
+
+def test_happylighting_protocol_and_async_session(monkeypatch):
+    import asyncio
+    from models.lightshow_hardware import sanitize_target
+    from utils import ble_lights
+
+    # Exact byte parity with MikeCoder96/HappyLighting-py
+    assert ble_lights.build_happylighting_power_packet(True).hex() == 'cc2333'
+    assert ble_lights.build_happylighting_power_packet(False).hex() == 'cc2433'
+    assert ble_lights.build_happylighting_rgb_packet(255, 16, 128).hex() == '56ff108000f0aa'
+    assert ble_lights.build_happylighting_rgb_packet(255, 16, 128, order='grb').hex() == '5610ff8000f0aa'
+    assert ble_lights.build_happylighting_mode_packet(37, 5).hex() == 'bb250544'
+    assert not ble_lights.protocol_uses_hw_brightness('happylighting')
+
+    # Advertisement detection for QHM / Triones / 0xffd5
+    assert ble_lights.detect_ble_protocol('QHM-8A12') == ('happylighting', True)
+    assert ble_lights.detect_ble_protocol('Triones-AB12') == ('happylighting', True)
+    assert ble_lights.detect_ble_protocol('Strip', [ble_lights.HAPPY_SERVICE_UUIDS[0]]) == ('happylighting', True)
+
+    # Sanitization accepts happylighting + companion bridge_id
+    clean = sanitize_target({
+        'name': 'Desk QHM',
+        'protocol': 'happylighting',
+        'host': '12345678-1234-5678-9abc-def012345678',
+        'bridge_id': 'macbook-a1b2c3d4',
+        'color_order': 'bgr',
+        'brightness': 0.5,
+    })
+    assert clean['protocol'] == 'happylighting'
+    assert clean['port'] == 0
+    assert clean['bridge_id'] == 'macbook-a1b2c3d4'
+    assert clean['color_order'] == 'bgr'
+    assert clean['latency_ms'] == 70
+
+    # Async session resolves vendor char fallback (HappyLighting-py style) & writes cc2333 -> 56... -> cc2433
+    writes = []
+
+    class _FakeChar:
+        uuid = '0000ffd9-0000-1000-8000-00805f9b34fb'
+        properties = ['write-without-response', 'write']
+
+    class _FakeServices:
+        def get_characteristic(self, uuid):
+            return _FakeChar() if uuid == _FakeChar.uuid else None
+
+        def __iter__(self):
+            return iter(())
+
+    class _FakeClient:
+        def __init__(self, target, disconnected_callback=None, timeout=8.0):
+            self.is_connected = False
+            self.services = _FakeServices()
+
+        async def connect(self):
+            self.is_connected = True
+
+        async def disconnect(self):
+            self.is_connected = False
+
+        async def write_gatt_char(self, char, data, response=False):
+            writes.append((bytes(data).hex(), response))
+
+    monkeypatch.setattr(ble_lights, 'BLEAK_AVAILABLE', True)
+    monkeypatch.setattr(ble_lights, 'BleakClient', _FakeClient)
+    monkeypatch.setattr(ble_lights, 'MIN_FRAME_INTERVAL_S', 0.0)
+    monkeypatch.setattr(ble_lights, 'HANDSHAKE_DELAY_S', 0.0)
+    monkeypatch.setattr(ble_lights, 'BLACKOUT_DELAY_S', 0.0)
+
+    async def _run():
+        transport = ble_lights.BleLightTransport()
+        transport._loop = asyncio.get_running_loop()
+        sess = transport._get_session('AA:BB:CC:DD:EE:FF', protocol='happylighting')
+        sess.ensure_worker(transport._loop)
+        sess.enqueue_rgb(200, 40, 10, color_order='rgb', protocol='happylighting')
+        await asyncio.sleep(0.08)
+        sess.enqueue_blackout(power_off=True, color_order='rgb', protocol='happylighting')
+        await asyncio.sleep(0.08)
+        await sess.close(power_off=False)
+
+    asyncio.run(_run())
+    cmds = [w[0] for w in writes]
+    assert cmds == ['cc2333', '56c8280a00f0aa', '5600000000f0aa', 'cc2433']
+
+
+def test_companion_bridge_hub_and_routes(client, monkeypatch):
+    import threading
+    from models.lightshow_hardware import LightshowHardwareModel, sanitize_target
+    from routes import auth as auth_mod
+    from utils.companion_bridge import get_companion_bridge_hub
+    from utils.lightshow_hardware import get_bridge
+
+    monkeypatch.setattr(auth_mod, 'is_sysadmin', lambda: True)
+    monkeypatch.setattr(music, 'is_sysadmin', lambda: True)
+
+    hub = get_companion_bridge_hub()
+    conn = hub.open_connection('mac-test-1', name='Ferran Mac', os_name='darwin')
+    try:
+        # Companion reports discovered HappyLighting strip
+        r_rep = client.post('/api/music/lightshow/hardware/bridge/report', json={
+            'bridge_id': 'mac-test-1',
+            'name': 'Ferran Mac',
+            'os': 'darwin',
+            'ble_ready': True,
+            'devices': [{
+                'address': '11111111-2222-3333-4444-555555555555',
+                'name': 'QHM-9911',
+                'rssi': -54,
+                'supported': True,
+                'suggested_protocol': 'happylighting',
+            }],
+        })
+        assert r_rep.status_code == 200
+
+        monkeypatch.setattr(LightshowHardwareModel, 'list_targets', staticmethod(lambda: []))
+        r_list = client.get('/api/music/lightshow/hardware/targets').get_json()
+        assert len(r_list['bridges']) == 1
+        assert r_list['bridges'][0]['bridge_id'] == 'mac-test-1'
+        assert r_list['bridges'][0]['devices'][0]['suggested_protocol'] == 'happylighting'
+
+        # Remote scan RPC through companion bridge
+        def _answer_scan():
+            for _ in range(40):
+                with conn.cond:
+                    if conn.pending_events:
+                        ev_name, ev_data = conn.pending_events.popleft()
+                        assert ev_name == 'scan'
+                        hub.handle_report({
+                            'bridge_id': 'mac-test-1',
+                            'req_id': ev_data['req_id'],
+                            'devices': [{
+                                'address': '11111111-2222-3333-4444-555555555555',
+                                'name': 'QHM-9911',
+                                'rssi': -50,
+                                'supported': True,
+                                'suggested_protocol': 'happylighting',
+                            }],
+                        })
+                        return
+                import time
+                time.sleep(0.02)
+
+        t = threading.Thread(target=_answer_scan, daemon=True)
+        t.start()
+        r_scan = client.post('/api/music/lightshow/hardware/ble/scan', json={
+            'bridge_id': 'mac-test-1', 'protocol': 'happylighting', 'timeout': 2,
+        })
+        t.join(timeout=2)
+        assert r_scan.status_code == 200
+        assert r_scan.get_json()['devices'][0]['name'] == 'QHM-9911'
+
+        # HardwareBridgeManager routes remote HappyLighting target to companion hub (scaling brightness into RGB)
+        target = sanitize_target({
+            'name': 'Desk QHM',
+            'protocol': 'happylighting',
+            'host': '11111111-2222-3333-4444-555555555555',
+            'bridge_id': 'mac-test-1',
+            'brightness': 0.5,
+        })
+        sample_state = {
+            'a': (255, 0, 0), 'b': (255, 0, 0), 'c': (255, 0, 0), 'w': (255, 255, 255),
+            'kick': 1.0, 'snare': 0.0, 'rms': 1.0, 'flash': 0.0, 'beat': 0.0, 'pan': 0.5, 'dim': 1.0,
+        }
+        get_bridge()._emit_to_target(target, sample_state, seq=1)
+        assert '11111111-2222-3333-4444-555555555555' in conn.pending_rgb
+        frame = conn.pending_rgb['11111111-2222-3333-4444-555555555555']
+        assert frame['p'] == 'happylighting' and 100 <= frame['r'] <= 150  # 50% brightness scaled into RGB
+        get_bridge()._send_blackout([target])
+        assert any(ev[0] == 'blackout' for ev in conn.pending_events)
+    finally:
+        hub.close_connection(conn)
+
+
+def test_hardware_bridge_mirrors_screen_palette_and_hue_shift():
+    from utils.lightshow_hardware import HardwareBridgeManager, ScoreSampler
+
+    score = {
+        'duration': 30.0,
+        'fps': 50.0,
+        'tempo': 120.0,
+        'meter': 4,
+        'beats': [i * 0.5 for i in range(60)],
+        'downbeats': [i * 2.0 for i in range(15)],
+        'sections': [
+            {'t0': 0.0, 't1': 10.0, 'label': 'verse', 'key': 'C', 'mode': 'major'},
+            {'t0': 10.0, 't1': 30.0, 'label': 'drop', 'key': 'A', 'mode': 'minor'},
+        ],
+        'profile': {'genre': 'edm', 'intensity': 0.9},
+    }
+    sampler = ScoreSampler(score)
+
+    # hue_shift shifts sampled palette consistently with Conductor Visual DNA
+    s0 = sampler.sample(2.0, hue_shift=0.0)
+    s90 = sampler.sample(2.0, hue_shift=90.0)
+    assert s0['sectionIdx'] == 0
+    assert s0['a'] != s90['a']
+    assert sampler.sample(12.0)['sectionIdx'] == 1
+
+    # sync_state captures exact screen palette, sectionIdx, and hueShift
+    mgr = HardwareBridgeManager()
+    mgr._targets = [{'id': 1, 'protocol': 'udp_json', 'host': '127.0.0.1', 'port': 21324, 'enabled': True}]
+    mgr._targets_loaded_at = 1e18
+    mgr._send_blackout = lambda _targets: None
+    ok = mgr.sync_state({
+        'songId': 42,
+        'playing': False,
+        't': 2.0,
+        'hueShift': 37.5,
+        'sectionIdx': 0,
+        'palette': {
+            'a': [240, 20, 30],
+            'b': [20, 120, 240],
+            'c': [250, 90, 40],
+            'w': [255, 250, 250],
+            'deep': [30, 5, 8],
+        },
+    })
+    assert ok is True
+    assert mgr._hue_shift == 37.5
+    assert mgr._screen_section_idx == 0
+    assert mgr._screen_palette['a'] == (240.0, 20.0, 30.0)

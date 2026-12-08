@@ -1,62 +1,122 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
 
-// version la fija el build de release con -ldflags "-X main.version=...".
+// version is stamped by release builds with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
-	serverFlag := flag.String("server", "", "Rainy server URL, e.g. 192.168.1.10:5000 or your-domain.com")
+	serverFlag := flag.String("server", "", "Rainy server URL, e.g. 192.168.1.10:6969 or your-domain.com")
+	nameFlag := flag.String("name", "", "Friendly name for this Bluetooth bridge in Rainy Settings")
+	setupFlag := flag.Bool("setup", false, "Re-run server and account setup before starting")
+	noDiscordFlag := flag.Bool("no-discord", false, "Disable Discord Rich Presence")
+	noBLEFlag := flag.Bool("no-ble", false, "Disable Bluetooth LE lighting bridge")
+	scanOnlyFlag := flag.Bool("scan", false, "Scan nearby Bluetooth LE light strips and exit")
+	scanAllFlag := flag.Bool("scan-all", false, "With -scan, show all named Bluetooth LE devices")
 	flag.Parse()
 
 	closeLog := setupLog()
 	defer closeLog()
-	log.Printf("Rainy Presence %s", version)
+	log.Printf("Rainy Companion %s (%s/%s)", version, runtime.GOOS, runtime.GOARCH)
 
-	a := &app{cfg: loadConfig(), covers: newCoverCache()}
-	if *serverFlag != "" {
-		a.cfg.Server = normalizeServer(*serverFlag)
+	if *scanOnlyFlag {
+		runScanCLI(*scanAllFlag)
+		return
 	}
+
+	cfg := loadConfig()
+	changed := cfg.ensureBridgeIdentity()
+	if *serverFlag != "" {
+		cfg.Server = normalizeServer(*serverFlag)
+		changed = true
+	}
+	if strings.TrimSpace(*nameFlag) != "" {
+		cfg.BridgeName = strings.TrimSpace(*nameFlag)
+		changed = true
+	}
+	if changed {
+		_ = saveConfig(cfg)
+	}
+
+	a := &app{
+		cfg:           cfg,
+		covers:        newCoverCache(),
+		enableDiscord: !*noDiscordFlag,
+		enableBLE:     !*noBLEFlag,
+	}
+
 	if token, err := a.cfg.sessionToken(); err != nil {
-		log.Printf("the saved session cannot be decrypted (%v): sign in again", err)
+		log.Printf("saved session could not be loaded (%v): sign in again", err)
 	} else if token != "" && a.cfg.Server != "" {
 		a.client = NewConnectClient(a.cfg.Server, token)
 	}
 	warnIfPlainHTTP(a.cfg.Server)
 
-	if err := a.createWindow(); err != nil {
-		log.Fatal(err)
-	}
-	if err := a.setupTray(); err != nil {
-		log.Fatal(err)
-	}
-	// Primer arranque sin sesión: enseña la configuración en seguida.
-	if a.client == nil {
-		a.mw.Synchronize(a.openSetup)
-	}
-
-	go func() {
-		for range time.Tick(pollEvery) {
-			a.tick()
+	if a.enableBLE {
+		a.ble = NewBLEManager()
+		if err := a.ble.Enable(); err != nil {
+			log.Printf("BLE adapter unavailable: %v", err)
+		} else {
+			log.Printf("BLE adapter ready (ELK-BLEDOB & HappyLighting supported)")
 		}
-	}()
+		a.bridge = NewLightshowBridge(a, a.ble)
+		a.bridge.Start()
+	}
 
-	// El bucle de mensajes corre hasta "Quit".
-	a.mw.Run()
+	if a.enableDiscord {
+		go func() {
+			for range time.Tick(pollEvery) {
+				a.tick()
+			}
+		}()
+	}
+
+	if err := a.runPlatform(*setupFlag); err != nil {
+		log.Fatal(err)
+	}
 	a.onExit()
 }
 
-// setupLog escribe en %APPDATA%\RainyPresence\presence.log (y en consola si hay).
+func runScanCLI(includeAll bool) {
+	mgr := NewBLEManager()
+	if err := mgr.Enable(); err != nil {
+		fmt.Fprintf(os.Stderr, "Bluetooth unavailable: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Scanning nearby Bluetooth LE lights for 6 seconds…")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	devs, err := mgr.Scan(ctx, 6*time.Second, includeAll, "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Scan failed: %v\n", err)
+		os.Exit(1)
+	}
+	if len(devs) == 0 {
+		fmt.Println("No supported LED strips found. Make sure your strip is powered on and disconnected from the phone app, or retry with -scan -scan-all.")
+		return
+	}
+	for _, d := range devs {
+		tag := "other"
+		if d.Supported {
+			tag = d.SuggestedProtocol
+		}
+		fmt.Printf("  %-24s  %-38s  %4d dBm  [%s]\n", d.Name, d.Address, d.RSSI, tag)
+	}
+}
+
 func setupLog() func() {
 	if err := os.MkdirAll(configDir(), 0o700); err != nil {
 		return func() {}
@@ -69,7 +129,7 @@ func setupLog() func() {
 	return func() { f.Close() }
 }
 
-// normalizeServer: "192.168.1.10:5000" → http://…; "tu-dominio.com" → https://…
+// normalizeServer: "192.168.1.10:6969" → http://…; "tu-dominio.com" → https://…
 func normalizeServer(raw string) string {
 	s := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if s == "" || strings.Contains(s, "://") {
@@ -85,7 +145,6 @@ func normalizeServer(raw string) string {
 	return "https://" + s
 }
 
-// warnIfPlainHTTP avisa cuando la contraseña iría en claro por la red.
 func warnIfPlainHTTP(base string) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "http" {

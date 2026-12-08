@@ -1929,6 +1929,14 @@
     font-size: var(--font-size-xs);
 }
 
+.hw-inline-select {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+    width: auto;
+    min-width: 64px;
+}
+
 .hw-btn.danger {
     color: var(--error);
     border-color: color-mix(in srgb, var(--error) 30%, transparent);
@@ -2062,4 +2070,37 @@
 
 .hw-ble-note.error {
     color: var(--error);
+}
+
+.hw-bridges {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.hw-bridge-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 28%, var(--border-subtle));
+    background: var(--bg-secondary);
+}
+
+.hw-bridge-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.hw-bridge-devs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hw-ble-device.added {
+    opacity: 0.75;
 }

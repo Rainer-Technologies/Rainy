@@ -159,7 +159,7 @@ def _wheel_to_oklch_hue(h):
 
 
 def palette_for(accent_hue=350.0, key=None, mode=None, label='verse', genre='pop',
-                swap=False, palette_mode='key', cover_palette=None, pin_hue=None):
+                swap=False, palette_mode='key', cover_palette=None, pin_hue=None, hue_shift=0.0):
     pull, strength, sat, off = _GENRE_TONE.get(genre, _GENRE_TONE['pop'])
     off_mul, sat_mul, ok_l = _LABEL_TONE.get(label, _LABEL_TONE['verse'])
     s = sat * sat_mul
@@ -176,7 +176,7 @@ def palette_for(accent_hue=350.0, key=None, mode=None, label='verse', genre='pop
             h = _mix_hue(h, _FIFTHS[key] * 30.0, 0.5)
         h = _mix_hue(h, 235.0, 0.18) if mode == 'minor' else _mix_hue(h, 30.0, 0.1)
         h = _mix_hue(h, pull, strength)
-        music_ok = _wheel_to_oklch_hue(h)
+        music_ok = _wheel_to_oklch_hue(h) + float(hue_shift or 0.0)
         if palette_mode == 'cover' and has_cover:
             ok_h = float(cover_palette['primaryHue']) + (-8.0 if mode == 'minor' else 6.0)
             sec_h = cover_palette.get('secondaryHue')
@@ -431,7 +431,8 @@ class ScoreSampler:
             idx -= 1
         return None
 
-    def sample(self, t, accent_hue=350.0, palette_mode='key', cover_palette=None, reduce_flashing=False):
+    def sample(self, t, accent_hue=350.0, palette_mode='key', cover_palette=None,
+               reduce_flashing=False, hue_shift=0.0):
         t = _clamp(t, 0.0, self.duration) if self.duration > 0 else max(0.0, t)
         sec_idx = max(0, bisect_right(self._sec_t0, t) - 1)
         sec = self.sections[min(sec_idx, len(self.sections) - 1)]
@@ -452,6 +453,7 @@ class ScoreSampler:
             palette_mode=eff_mode,
             cover_palette=cover_palette,
             pin_hue=pin,
+            hue_shift=hue_shift,
         )
 
         kick = self.hit_pulse('k', t, 0.13)
@@ -478,6 +480,7 @@ class ScoreSampler:
         return {
             't': t,
             'section': sec.get('label', 'verse'),
+            'sectionIdx': min(sec_idx, len(self.sections) - 1),
             'beat': beat,
             'bar': bar,
             'beatPhase': beat - math.floor(beat),
@@ -666,18 +669,21 @@ def render_solid_rgb(state, zone='all', brightness=0.85):
         )
 
     if zone == 'wash':
-        col = _mix_rgb(a, b, 0.5 + 0.4 * math.sin(beat * 0.5))
+        # Stay anchored to the on-screen primary colour `a` with subtle shimmer toward `c`.
+        col = _mix_rgb(a, c, 0.10 + 0.10 * math.sin(beat * 0.5))
         lvl = _clamp((0.28 + 0.45 * rms + 0.35 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
     elif zone == 'left':
-        col = _mix_rgb(a, c, snare * 0.35)
+        col = _mix_rgb(a, c, snare * 0.25)
         lvl = _clamp((0.28 + 0.42 * rms + 0.40 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
     elif zone == 'right':
-        col = _mix_rgb(b, c, snare * 0.35)
+        # Keep right stereo cohesive with the primary stage colour `a` (gentle accent toward `c`, not opposite-hue `b`).
+        col = _mix_rgb(a, c, 0.22 + snare * 0.25)
         lvl = _clamp((0.28 + 0.42 * rms + 0.40 * kick) * dim * _zone_gain(zone, pan), 0.0, 1.0)
     else:
-        col = _mix_rgb(a, b, 0.5 + 0.45 * math.sin(beat * 0.75))
+        # Match the hero stage colour `a` with subtle musical modulation toward `c`.
+        col = _mix_rgb(a, c, 0.08 + 0.12 * (0.5 + 0.5 * math.sin(beat * 0.75)))
         if snare > 0.45:
-            col = _mix_rgb(col, c, snare * 0.5)
+            col = _mix_rgb(col, c, snare * 0.30)
         lvl = _clamp((0.26 + 0.40 * rms + 0.42 * kick) * dim, 0.0, 1.0)
 
     if flash > 0.05:
@@ -715,6 +721,9 @@ class HardwareBridgeManager:
         self._accent_hue = 350.0
         self._palette_mode = 'key'
         self._cover_palette = None
+        self._hue_shift = 0.0
+        self._screen_palette = None
+        self._screen_section_idx = -1
         self._reduce_flashing = False
         self._live_state = None
         self._last_beacon = 0.0
@@ -731,24 +740,41 @@ class HardwareBridgeManager:
     def _reconcile_ble_targets(self):
         try:
             from models.lightshow_hardware import LightshowHardwareModel
-            from utils.elk_bledob import get_elk_bledob_transport
+            from utils.ble_lights import BLE_PROTOCOLS, get_ble_transport
+            from utils.companion_bridge import get_companion_bridge_hub
+
             targets = LightshowHardwareModel.list_enabled_targets()
-            ble_addrs = [t['host'] for t in targets if t.get('protocol') == 'elk_bledob']
-            get_elk_bledob_transport().sync_active_addresses(ble_addrs)
+            local_ble = [
+                t['host'] for t in targets
+                if t.get('protocol') in BLE_PROTOCOLS and not (t.get('bridge_id') or '').strip()
+            ]
+            get_ble_transport().sync_active_addresses(local_ble)
+            get_companion_bridge_hub().sync_active_targets([
+                t for t in targets if t.get('protocol') in BLE_PROTOCOLS
+            ])
         except Exception:
             pass
 
     def get_ble_status(self):
-        from utils.elk_bledob import get_elk_bledob_transport
-        transport = get_elk_bledob_transport()
+        from utils.ble_lights import get_ble_transport
+        from utils.companion_bridge import get_companion_bridge_hub
+
+        transport = get_ble_transport()
         return {
             'available': transport.is_available(),
             'devices': transport.get_status(),
+            'bridges': get_companion_bridge_hub().list_bridges(),
         }
 
-    def scan_ble_devices(self, timeout=5.0, include_all=False):
-        from utils.elk_bledob import get_elk_bledob_transport
-        return get_elk_bledob_transport().scan(timeout=timeout, include_all=include_all)
+    def scan_ble_devices(self, timeout=5.0, include_all=False, protocol='', bridge_id=''):
+        bid = (bridge_id or '').strip()
+        if bid:
+            from utils.companion_bridge import get_companion_bridge_hub
+            return get_companion_bridge_hub().request_scan(
+                bid, timeout=timeout, include_all=include_all, protocol=protocol,
+            )
+        from utils.ble_lights import get_ble_transport
+        return get_ble_transport().scan(timeout=timeout, include_all=include_all, protocol=protocol)
 
     def invalidate_song(self, song_id=0):
         with self._lock:
@@ -820,6 +846,20 @@ class HardwareBridgeManager:
             self._palette_mode = str(payload.get('paletteMode') or 'key')
             cp = payload.get('coverPalette')
             self._cover_palette = cp if isinstance(cp, dict) else None
+            self._hue_shift = float(payload.get('hueShift') or 0.0)
+            sp = payload.get('palette')
+            if isinstance(sp, dict) and all(isinstance(sp.get(k), (list, tuple)) and len(sp[k]) >= 3 for k in ('a', 'b', 'c', 'w')):
+                self._screen_palette = {
+                    'a': tuple(float(v) for v in sp['a'][:3]),
+                    'b': tuple(float(v) for v in sp['b'][:3]),
+                    'c': tuple(float(v) for v in sp['c'][:3]),
+                    'w': tuple(float(v) for v in sp['w'][:3]),
+                    'deep': tuple(float(v) for v in (sp.get('deep') or (10, 10, 10))[:3]),
+                }
+            else:
+                self._screen_palette = None
+            sec_idx_raw = payload.get('sectionIdx')
+            self._screen_section_idx = int(sec_idx_raw) if isinstance(sec_idx_raw, (int, float)) else -1
             self._reduce_flashing = bool(payload.get('reduceFlashing'))
             live = payload.get('live')
             self._live_state = live if isinstance(live, dict) else None
@@ -838,26 +878,35 @@ class HardwareBridgeManager:
         return True
 
     def _emit_to_target(self, target, state, seq):
+        from utils.ble_lights import BLE_PROTOCOLS, get_ble_transport, protocol_uses_hw_brightness
+
         proto = target['protocol']
         host = target['host']
-        if proto == 'elk_bledob':
+        if proto in BLE_PROTOCOLS:
             try:
-                from utils.elk_bledob import get_elk_bledob_transport
-                # Drive target Brightness Cap via the strip's hardware brightness
-                # register (7e 04 01 PCT) and keep RGB at full 0..255 dynamic range.
                 bri_cap = float(target.get('brightness') if target.get('brightness') is not None else 0.85)
                 bri_pct = max(1, min(100, int(round(bri_cap * 100.0))))
+                uses_hw_br = protocol_uses_hw_brightness(proto)
                 r, g, b = render_solid_rgb(
                     state,
                     zone=target.get('zone', 'all'),
-                    brightness=1.0,
+                    brightness=1.0 if uses_hw_br else bri_cap,
                 )
-                get_elk_bledob_transport().submit_rgb(
-                    host,
-                    r, g, b,
-                    color_order=target.get('color_order', 'rgb'),
-                    brightness_pct=bri_pct,
-                )
+                bid = (target.get('bridge_id') or '').strip()
+                if bid:
+                    from utils.companion_bridge import get_companion_bridge_hub
+                    get_companion_bridge_hub().submit_rgb(
+                        bid, host, proto, r, g, b,
+                        color_order=target.get('color_order', 'rgb'),
+                        brightness_pct=bri_pct,
+                    )
+                else:
+                    get_ble_transport().submit_rgb(
+                        host, r, g, b,
+                        color_order=target.get('color_order', 'rgb'),
+                        brightness_pct=bri_pct,
+                        protocol=proto,
+                    )
             except Exception:
                 pass
             return
@@ -888,15 +937,28 @@ class HardwareBridgeManager:
             'dim': 0.0, 'flash': 0.0,
             'a': (0, 0, 0), 'b': (0, 0, 0), 'c': (0, 0, 0), 'w': (0, 0, 0), 'deep': (0, 0, 0),
         }
+        from utils.ble_lights import BLE_PROTOCOLS, get_ble_transport
         for target in targets:
-            if target.get('protocol') == 'elk_bledob':
+            proto = target.get('protocol')
+            if proto in BLE_PROTOCOLS:
                 try:
-                    from utils.elk_bledob import get_elk_bledob_transport
-                    get_elk_bledob_transport().submit_blackout(
-                        target['host'],
-                        power_off=True,
-                        color_order=target.get('color_order', 'rgb'),
-                    )
+                    bid = (target.get('bridge_id') or '').strip()
+                    if bid:
+                        from utils.companion_bridge import get_companion_bridge_hub
+                        get_companion_bridge_hub().submit_blackout(
+                            bid,
+                            target['host'],
+                            proto,
+                            color_order=target.get('color_order', 'rgb'),
+                            power_off=True,
+                        )
+                    else:
+                        get_ble_transport().submit_blackout(
+                            target['host'],
+                            power_off=True,
+                            color_order=target.get('color_order', 'rgb'),
+                            protocol=proto,
+                        )
                 except Exception:
                     pass
             else:
@@ -904,14 +966,29 @@ class HardwareBridgeManager:
 
     def send_test_pulse(self, target):
         """Run a short OKLCH rainbow sweep on one target (blocking connect for BLE)."""
-        if target.get('protocol') == 'elk_bledob':
-            from utils.elk_bledob import get_elk_bledob_transport
-            get_elk_bledob_transport().run_test_sweep(
-                target['host'],
-                color_order=target.get('color_order', 'rgb'),
-                brightness=target.get('brightness', 0.85),
-                duration=2.0,
-            )
+        from utils.ble_lights import BLE_PROTOCOLS, get_ble_transport
+
+        proto = target.get('protocol')
+        if proto in BLE_PROTOCOLS:
+            bid = (target.get('bridge_id') or '').strip()
+            if bid:
+                from utils.companion_bridge import get_companion_bridge_hub
+                get_companion_bridge_hub().request_test(
+                    bid,
+                    target['host'],
+                    proto,
+                    color_order=target.get('color_order', 'rgb'),
+                    brightness=target.get('brightness', 0.85),
+                    duration=2.0,
+                )
+            else:
+                get_ble_transport().run_test_sweep(
+                    target['host'],
+                    protocol=proto,
+                    color_order=target.get('color_order', 'rgb'),
+                    brightness=target.get('brightness', 0.85),
+                    duration=2.0,
+                )
             return
 
         def _runner():
@@ -953,6 +1030,9 @@ class HardwareBridgeManager:
                 accent = self._accent_hue
                 pal_mode = self._palette_mode
                 cover = self._cover_palette
+                hue_shift = self._hue_shift
+                screen_pal = self._screen_palette
+                screen_sec = self._screen_section_idx
                 reduce_fl = self._reduce_flashing
                 live = self._live_state
 
@@ -983,7 +1063,17 @@ class HardwareBridgeManager:
                         palette_mode=pal_mode,
                         cover_palette=cover,
                         reduce_flashing=reduce_fl,
+                        hue_shift=hue_shift,
                     )
+                    # Mirror the browser's exact blended on-screen palette whenever
+                    # lookahead stays inside the same section (preserves exact match
+                    # with Conductor crossfades, phrase-swap guard, and Visual DNA).
+                    if screen_pal is not None and (screen_sec < 0 or state.get('sectionIdx') == screen_sec):
+                        state['a'] = screen_pal['a']
+                        state['b'] = screen_pal['b']
+                        state['c'] = screen_pal['c']
+                        state['w'] = screen_pal['w']
+                        state['deep'] = screen_pal['deep']
                 elif live:
                     state = {
                         't': t_media + lat_sec,

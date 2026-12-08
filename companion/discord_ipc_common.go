@@ -1,5 +1,3 @@
-//go:build windows
-
 package main
 
 import (
@@ -17,31 +15,17 @@ import (
 // el probe de scratchpad: Discord acepta la actividad con este id.
 const discordClientID = "1558497086922690691"
 
-// discordIPC habla con la app de escritorio de Discord por su named pipe.
+// discordIPC habla con la app de escritorio de Discord por named pipe (Windows)
+// o Unix domain socket (macOS / Linux).
 // Trama: opcode (uint32 LE) + longitud (uint32 LE) + JSON.
 type discordIPC struct {
-	f *os.File
-}
-
-// openDiscord busca el pipe discord-ipc-0..9 y hace el handshake.
-func openDiscord() (*discordIPC, error) {
-	for i := 0; i < 10; i++ {
-		f, err := os.OpenFile(fmt.Sprintf(`\\.\pipe\discord-ipc-%d`, i), os.O_RDWR, 0)
-		if err != nil {
-			continue
-		}
-		d := &discordIPC{f: f}
-		if err := d.handshake(); err != nil {
-			f.Close()
-			return nil, err
-		}
-		return d, nil
-	}
-	return nil, errors.New("Discord desktop is not running")
+	rw io.ReadWriteCloser
 }
 
 func (d *discordIPC) Close() {
-	d.f.Close()
+	if d != nil && d.rw != nil {
+		_ = d.rw.Close()
+	}
 }
 
 func (d *discordIPC) handshake() error {
@@ -91,17 +75,17 @@ func (d *discordIPC) send(op uint32, payload any) error {
 	binary.LittleEndian.PutUint32(buf[0:4], op)
 	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(data)))
 	copy(buf[8:], data)
-	_, err = d.f.Write(buf)
+	_, err = d.rw.Write(buf)
 	return err
 }
 
 func (d *discordIPC) recv() (map[string]any, error) {
 	var header [8]byte
-	if _, err := io.ReadFull(d.f, header[:]); err != nil {
+	if _, err := io.ReadFull(d.rw, header[:]); err != nil {
 		return nil, err
 	}
 	body := make([]byte, binary.LittleEndian.Uint32(header[4:8]))
-	if _, err := io.ReadFull(d.f, body); err != nil {
+	if _, err := io.ReadFull(d.rw, body); err != nil {
 		return nil, err
 	}
 	var msg map[string]any
@@ -121,7 +105,6 @@ type discordActivity struct {
 	Buttons    []button    `json:"buttons,omitempty"`
 }
 
-// Los timestamps van en segundos: el probe los vio devueltos como ms (×1000).
 type timestamps struct {
 	Start int64 `json:"start"`
 	End   int64 `json:"end,omitempty"`

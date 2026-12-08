@@ -22,7 +22,7 @@ export class HardwareBridgeClient {
         this._lastSentAt = -1;
         this._lastSongId = -1;
         this._lastPlaying = false;
-        this._lastPalSig = '';
+        this._lastPalKey = '';
         this._inFlight = false;
         this._active = false;
     }
@@ -44,10 +44,12 @@ export class HardwareBridgeClient {
         const F = S.F;
         const scripted = !!F.scripted;
         const interval = scripted ? SCRIPTED_BEACON_S : LIVE_BEACON_S;
+        const P = S.palette;
+        const palKey = S.paletteKey || S.paletteSig || '';
         const changed = F.jumped
             || playing !== this._lastPlaying
             || (S.songId || 0) !== this._lastSongId
-            || (S.paletteSig || '') !== this._lastPalSig;
+            || palKey !== this._lastPalKey;
 
         if (!changed && !playing) return;
         if (!changed && now - this._lastSentAt < interval) return;
@@ -56,7 +58,7 @@ export class HardwareBridgeClient {
         this._lastSentAt = now;
         this._lastPlaying = playing;
         this._lastSongId = S.songId || 0;
-        this._lastPalSig = S.paletteSig || '';
+        this._lastPalKey = palKey;
         this._active = playing;
 
         const payload = {
@@ -68,10 +70,20 @@ export class HardwareBridgeClient {
             accentHue: S.accentHue,
             paletteMode: S.paletteMode || 'key',
             coverPalette: S.coverPalette || null,
+            hueShift: (S.dna && Number.isFinite(S.dna.hueShift)) ? S.dna.hueShift : 0,
+            sectionIdx: (F.section && Number.isFinite(F.section.idx)) ? F.section.idx : -1,
             reduceFlashing: !!(prefs && prefs.reduceFlashing),
         };
+        if (P) {
+            payload.palette = {
+                a: P.a.map(Math.round),
+                b: P.b.map(Math.round),
+                c: P.c.map(Math.round),
+                w: P.w.map(Math.round),
+                deep: P.deep.map(Math.round),
+            };
+        }
         if (!scripted) {
-            const P = S.palette;
             payload.live = {
                 section: (F.section && F.section.label) || 'verse',
                 beat: F.beat || 0,

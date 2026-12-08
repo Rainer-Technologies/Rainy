@@ -6,8 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/lxn/walk"
 )
 
 const (
@@ -15,30 +13,38 @@ const (
 	appName   = "Rainy"
 )
 
-// app junta la ventana, la bandeja y el bucle que publica en Discord.
+// app coordinates Discord Presence, the remote BLE lighting bridge, and platform UI.
 type app struct {
-	mw     *walk.MainWindow
-	notify *walk.NotifyIcon
 	covers *coverCache
 
-	// Lo toca la UI y el bucle; por eso va protegido.
+	// Shared config & authenticated client (protected by cfgMu).
 	cfgMu  sync.Mutex
 	cfg    config
-	client *ConnectClient // nil hasta que hay sesión
+	client *ConnectClient // nil until signed in
+
+	// Feature toggles
+	enableDiscord bool
+	enableBLE     bool
 
 	paused atomic.Bool
-	// coverBroken: Discord rechazó una portada; desde entonces se publica solo con el logo.
+	// coverBroken: Discord rejected a cover URL; fall back to logo asset.
 	coverBroken bool
 
-	// Solo se tocan desde el hilo de la UI (mw.Synchronize).
-	statusAction *walk.Action
-	pauseAction  *walk.Action
-	setupOpen    bool
+	// Platform UI callbacks (set by ui_windows.go or ui_unix.go).
+	uiMu           sync.Mutex
+	onStatus       func(string)
+	onBridgeStatus func(string)
+	platformUI     any
 
-	// discord y snd los usan el bucle y la salida; mu los protege.
-	mu      sync.Mutex
-	discord *discordIPC
-	snd     sender
+	// Discord IPC state (protected by mu).
+	mu         sync.Mutex
+	discord    *discordIPC
+	snd        sender
+	lastStatus string
+
+	// Cross-platform BLE lighting bridge.
+	ble    *BLEManager
+	bridge *LightshowBridge
 }
 
 func (a *app) currentClient() *ConnectClient {
@@ -47,8 +53,40 @@ func (a *app) currentClient() *ConnectClient {
 	return a.client
 }
 
-// tick: una vuelta del bucle. Lee Connect, decide qué mostrar y lo publica si toca.
+func (a *app) currentBridgeIdentity() (id, name string) {
+	a.cfgMu.Lock()
+	defer a.cfgMu.Unlock()
+	return a.cfg.BridgeID, a.cfg.BridgeName
+}
+
+// adopt persists the session cookie and starts/restarts the lighting bridge.
+func (a *app) adopt(client *ConnectClient, token, server string) error {
+	a.cfgMu.Lock()
+	a.cfg.Server = server
+	a.cfg.ensureBridgeIdentity()
+	if err := a.cfg.setSessionToken(token); err != nil {
+		a.cfgMu.Unlock()
+		return err
+	}
+	if err := saveConfig(a.cfg); err != nil {
+		a.cfgMu.Unlock()
+		return err
+	}
+	client.cookie = token
+	a.client = client
+	a.cfgMu.Unlock()
+
+	if a.bridge != nil {
+		a.bridge.NotifyCredentialsChanged()
+	}
+	return nil
+}
+
+// tick reads Rainy Connect and publishes Discord Rich Presence when enabled.
 func (a *app) tick() {
+	if !a.enableDiscord {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -59,7 +97,7 @@ func (a *app) tick() {
 	}
 	devs, err := client.Devices()
 	if errors.Is(err, ErrUnauthorized) {
-		a.setStatus("Session expired: open Settings…")
+		a.setStatus("Session expired: sign in again")
 		return
 	}
 	if err != nil {
@@ -92,7 +130,6 @@ func (a *app) tick() {
 
 	err = a.discord.SetActivity(activityFor(want))
 	if err != nil && want != nil && want.Cover != "" {
-		// Por si Discord no acepta la URL de la portada: se reintenta con el logo.
 		log.Printf("Discord rejected the cover (%v): publishing with the logo", err)
 		a.coverBroken = true
 		want.Cover = ""
@@ -111,36 +148,49 @@ func (a *app) tick() {
 	a.setStatus(describe(want))
 }
 
-// onExit quita la actividad al cerrar, para no dejar "Escuchando" colgado.
+// onExit cleans up Discord Rich Presence and powers off/disconnects BLE strips.
 func (a *app) onExit() {
+	if a.bridge != nil {
+		a.bridge.Stop()
+	}
+	if a.ble != nil {
+		a.ble.CloseAll()
+	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.discord != nil {
 		_ = a.discord.SetActivity(nil)
 		a.discord.Close()
 		a.discord = nil
 	}
-	if a.notify != nil {
-		_ = a.notify.Dispose()
-	}
+	a.mu.Unlock()
 }
 
-// setStatus actualiza el texto de la bandeja desde cualquier hilo.
 func (a *app) setStatus(text string) {
 	if a.paused.Load() {
 		text = "Paused"
 	}
-	a.mw.Synchronize(func() {
-		if a.statusAction != nil {
-			_ = a.statusAction.SetText(text)
-		}
-		if a.notify != nil {
-			_ = a.notify.SetToolTip(appName + " Presence — " + text)
-		}
-	})
+	a.uiMu.Lock()
+	if text == a.lastStatus {
+		a.uiMu.Unlock()
+		return
+	}
+	a.lastStatus = text
+	cb := a.onStatus
+	a.uiMu.Unlock()
+	if cb != nil {
+		cb(text)
+	}
 }
 
-// describe: texto corto para la bandeja y el log.
+func (a *app) setBridgeStatus(text string) {
+	a.uiMu.Lock()
+	cb := a.onBridgeStatus
+	a.uiMu.Unlock()
+	if cb != nil {
+		cb(text)
+	}
+}
+
 func describe(p *Presence) string {
 	if p == nil {
 		return "Nothing playing"
@@ -148,7 +198,6 @@ func describe(p *Presence) string {
 	return p.Title + " — " + p.Artist
 }
 
-// activityFor: nil (limpiar) o el payload de Discord para la presencia.
 func activityFor(p *Presence) *discordActivity {
 	if p == nil {
 		return nil
@@ -156,15 +205,13 @@ func activityFor(p *Presence) *discordActivity {
 	return toActivity(p)
 }
 
-// toActivity traduce la presencia al payload de Discord. Con portada, la grande
-// es la carátula y el logo queda en la esquina, como en móvil.
 func toActivity(p *Presence) *discordActivity {
 	title := fit(p.Title)
 	if title == "" {
 		title = "Unknown title"
 	}
 	act := &discordActivity{
-		Type:    2, // Listening, como en móvil
+		Type:    2, // Listening
 		Details: title,
 		State:   fit(p.Artist),
 		Buttons: []button{{Label: siteLabel, URL: siteURL}},

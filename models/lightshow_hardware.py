@@ -10,7 +10,8 @@ import ipaddress
 import re
 
 from models.database import Database
-from utils.elk_bledob import VALID_COLOR_ORDERS, normalize_ble_address
+from utils.ble_lights import BLE_PROTOCOLS, VALID_COLOR_ORDERS, normalize_ble_address
+from utils.companion_bridge import normalize_bridge_id
 
 PROTOCOL_DEFAULT_PORTS = {
     'wled_ddp': 4048,
@@ -18,8 +19,8 @@ PROTOCOL_DEFAULT_PORTS = {
     'sacn': 5568,
     'udp_json': 21324,
     'elk_bledob': 0,
+    'happylighting': 0,
 }
-BLE_PROTOCOLS = ('elk_bledob',)
 VALID_PROTOCOLS = tuple(PROTOCOL_DEFAULT_PORTS.keys())
 VALID_DMX_MODES = ('rgb', 'rgbw', 'dim_rgb_strobe', 'wash_4zone')
 VALID_ZONES = ('all', 'left', 'right', 'wash', 'pixels', 'strobe')
@@ -122,6 +123,9 @@ def sanitize_target(data, partial=False, existing_protocol=None):
         order = str(data.get('color_order') or 'rgb').strip().lower()
         out['color_order'] = order if order in VALID_COLOR_ORDERS else 'rgb'
 
+    if not partial or 'bridge_id' in data:
+        out['bridge_id'] = normalize_bridge_id(data.get('bridge_id')) if is_ble else ''
+
     if not partial or 'zone' in data:
         zone = str(data.get('zone') or 'all').strip().lower()
         out['zone'] = zone if zone in VALID_ZONES else 'all'
@@ -161,6 +165,7 @@ def serialize_target(row):
         'dmx_start': int(row.get('dmx_start') or 1),
         'dmx_mode': row.get('dmx_mode') or 'rgb',
         'color_order': (row.get('color_order') or 'rgb').lower(),
+        'bridge_id': (row.get('bridge_id') or '').strip(),
         'zone': row.get('zone') or 'all',
         'latency_ms': int(row.get('latency_ms') or 0),
         'brightness': float(row.get('brightness') if row.get('brightness') is not None else 0.85),
@@ -199,13 +204,13 @@ class LightshowHardwareModel:
         target_id = Database.execute_query(
             """
             INSERT INTO lightshow_hardware_targets
-                (name, protocol, host, port, universe, led_count, dmx_start, dmx_mode, color_order, zone, latency_ms, brightness, enabled)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (name, protocol, host, port, universe, led_count, dmx_start, dmx_mode, color_order, bridge_id, zone, latency_ms, brightness, enabled)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 c['name'], c['protocol'], c['host'], c['port'], c['universe'],
                 c['led_count'], c['dmx_start'], c['dmx_mode'], c['color_order'],
-                c['zone'], c['latency_ms'], c['brightness'], c['enabled'],
+                c['bridge_id'], c['zone'], c['latency_ms'], c['brightness'], c['enabled'],
             ),
         )
         return LightshowHardwareModel.get_target(target_id)

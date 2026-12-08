@@ -2462,6 +2462,7 @@ def list_lightshow_hardware_targets():
             ble_info = get_bridge().get_ble_status()
             payload['ble_available'] = ble_info['available']
             payload['ble_status'] = ble_info['devices']
+            payload['bridges'] = ble_info['bridges']
         return jsonify(payload)
     except Exception:
         return server_error()
@@ -2547,7 +2548,7 @@ def test_lightshow_hardware_target(target_id):
 @require_auth
 @require_sysadmin
 def scan_lightshow_ble_devices():
-    """Scan nearby Bluetooth LE advertisements for ELK-BLEDOB light strips."""
+    """Scan nearby Bluetooth LE advertisements (server-side or via a Companion bridge)."""
     try:
         from utils.lightshow_hardware import get_bridge
 
@@ -2559,10 +2560,18 @@ def scan_lightshow_ble_devices():
         except (TypeError, ValueError):
             timeout = 5.0
         include_all = bool(body.get('include_all', False))
-        devices = get_bridge().scan_ble_devices(timeout=timeout, include_all=include_all)
+        protocol = str(body.get('protocol') or '').strip().lower()
+        bridge_id = str(body.get('bridge_id') or '').strip()
+        devices = get_bridge().scan_ble_devices(
+            timeout=timeout,
+            include_all=include_all,
+            protocol=protocol,
+            bridge_id=bridge_id,
+        )
         return jsonify({
             'success': True,
             'ble_available': True,
+            'bridge_id': bridge_id,
             'devices': devices,
         })
     except RuntimeError as exc:
@@ -2571,6 +2580,65 @@ def scan_lightshow_ble_devices():
             'error': str(exc),
             'ble_available': get_bridge().get_ble_status()['available'],
         }), 503
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/bridge/stream', methods=['GET'])
+@require_auth
+@require_sysadmin
+def stream_lightshow_companion_bridge():
+    """SSE stream connecting a Rainy Companion desktop client as a remote BLE bridge."""
+    try:
+        from flask import Response
+        from models.lightshow_hardware import LightshowHardwareModel
+        from utils.ble_lights import BLE_PROTOCOLS
+        from utils.companion_bridge import get_companion_bridge_hub
+
+        bridge_id = (request.args.get('bridge_id') or '').strip()
+        name = (request.args.get('name') or '').strip()
+        os_name = (request.args.get('os') or '').strip()
+        hub = get_companion_bridge_hub()
+        conn = hub.open_connection(bridge_id, name=name, os_name=os_name)
+        try:
+            enabled = [
+                t for t in LightshowHardwareModel.list_enabled_targets()
+                if t.get('protocol') in BLE_PROTOCOLS
+            ]
+            hub.sync_active_targets(enabled)
+        except Exception:
+            pass
+        response = Response(
+            hub.stream_events(conn),
+            mimetype='text/event-stream',
+            headers={
+                'Cache-Control': 'no-cache',
+                'X-Accel-Buffering': 'no',
+            },
+        )
+        response.call_on_close(lambda: hub.close_connection(conn))
+        return response
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/lightshow/hardware/bridge/report', methods=['POST'])
+@require_auth
+@require_sysadmin
+def report_lightshow_companion_bridge():
+    """Accept BLE device discovery, live status, and scan/test replies from a Companion."""
+    try:
+        from utils.companion_bridge import get_companion_bridge_hub
+
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Invalid bridge report payload'}), 400
+        get_companion_bridge_hub().handle_report(body)
+        return jsonify({'success': True})
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
     except Exception:
         return server_error()
 

@@ -11,6 +11,7 @@ import { Score } from '../../static/js/lightshow/score.js';
 import { ScoreSource, LiveSource } from '../../static/js/lightshow/sources.js';
 import { extractCoverPaletteFromPixels } from '../../static/js/lightshow/coverPalette.js';
 import { Renderer } from '../../static/js/lightshow/environments/classic/fixtures.js';
+import { HardwareBridgeClient } from '../../static/js/lightshow/hardwareBridge.js';
 import { LyricsTimeline, buildLines, pickTransition, tokenize, LEAD, REST_AFTER } from '../../static/js/lightshow/lyricsTimeline.js';
 import {
     ENVIRONMENTS, DEFAULT_ENVIRONMENT, environmentIds, environmentText, environmentsLoaded, normalizeEnvironment,
@@ -543,4 +544,45 @@ test('classic renderer uses lighter beams with screen halo and normalises gain a
     assert.ok(g144 < 0.6 && g144 > 0.4, `144 Hz frameGain scales down (${g144.toFixed(3)})`);
     // Steady-state equilibrium = frameGain / alpha must match across 60 Hz and 144 Hz.
     assert.ok(Math.abs((g60 / a60) - (g144 / a144)) < 0.02);
+});
+
+test('hardware bridge client forwards screen palette, hueShift, and triggers immediately on paletteKey or pause', () => {
+    const hb = new HardwareBridgeClient();
+    hb.enabledCount = 1;
+    const sent = [];
+    hb._send = (payload) => sent.push(payload);
+
+    const c = new Conductor();
+    c.songId = 12;
+    const audioEl = { playbackRate: 1 };
+    const f1 = frame({ scripted: true, section: { label: 'verse', idx: 0, key: 'C', mode: 'major' } });
+    c.update(f1, PREFS, 1.0, 10.0, 0.016);
+    hb.tick(c, audioEl, PREFS);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].songId, 12);
+    assert.equal(sent[0].sectionIdx, 0);
+    assert.equal(sent[0].hueShift, c.dna.hueShift);
+    assert.deepEqual(sent[0].palette.a, c.palette.a.map(Math.round));
+
+    // Within throttle window, same paletteKey does not spam
+    c.update(f1, PREFS, 1.1, 10.1, 0.016);
+    hb.tick(c, audioEl, PREFS);
+    assert.equal(sent.length, 1);
+
+    // Section / paletteKey change fires immediately even within throttle window
+    const f2 = frame({ scripted: true, section: { label: 'drop', idx: 1, key: 'A', mode: 'minor' } });
+    c.update(f2, PREFS, 1.15, 10.15, 0.016);
+    hb.tick(c, audioEl, PREFS);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].sectionIdx, 1);
+
+    // Pausing fires playing: false immediately, then goes quiet
+    const f3 = frame({ scripted: true, running: false, section: { label: 'drop', idx: 1, key: 'A', mode: 'minor' } });
+    c.update(f3, PREFS, 1.2, 10.2, 0.016);
+    hb.tick(c, audioEl, PREFS);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[2].playing, false);
+    c.update(f3, PREFS, 1.2, 12.0, 0.016);
+    hb.tick(c, audioEl, PREFS);
+    assert.equal(sent.length, 3);
 });

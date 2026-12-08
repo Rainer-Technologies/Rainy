@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -14,6 +16,9 @@ const userAgent = "RainyPresence/0.1"
 
 // ErrUnauthorized: la sesión caducó o se revocó en el servidor; hay que volver a entrar.
 var ErrUnauthorized = errors.New("session expired")
+
+// ErrForbidden: the account lacks sysadmin privileges for the lighting bridge.
+var ErrForbidden = errors.New("sysadmin role required")
 
 // ErrNotRainy: el servidor responde, pero no como Rainy.
 var ErrNotRainy = errors.New("that server does not look like Rainy")
@@ -32,9 +37,10 @@ type Device struct {
 }
 
 type ConnectClient struct {
-	base   string
-	cookie string
-	http   *http.Client
+	base       string
+	cookie     string
+	http       *http.Client
+	streamHTTP *http.Client
 }
 
 func NewConnectClient(base, cookie string) *ConnectClient {
@@ -42,6 +48,12 @@ func NewConnectClient(base, cookie string) *ConnectClient {
 		base:   base,
 		cookie: cookie,
 		http:   &http.Client{Timeout: 10 * time.Second},
+		streamHTTP: &http.Client{
+			// SSE stream stays open up to ~5 min; no overall client timeout.
+			Transport: &http.Transport{
+				ResponseHeaderTimeout: 15 * time.Second,
+			},
+		},
 	}
 }
 
@@ -189,4 +201,80 @@ func (c *ConnectClient) Devices() ([]Device, error) {
 		return nil, err
 	}
 	return out.Devices, nil
+}
+
+// BridgeReport is POSTed to /api/music/lightshow/hardware/bridge/report.
+type BridgeReport struct {
+	BridgeID  string                     `json:"bridge_id"`
+	Name      string                     `json:"name,omitempty"`
+	OS        string                     `json:"os,omitempty"`
+	BLEReady  *bool                      `json:"ble_ready,omitempty"`
+	BLEError  *string                    `json:"ble_error,omitempty"`
+	Devices   []DiscoveredBLEDevice      `json:"devices,omitempty"`
+	BLEStatus map[string]BLEDeviceStatus `json:"ble_status,omitempty"`
+	ReqID     string                     `json:"req_id,omitempty"`
+	OK        *bool                      `json:"ok,omitempty"`
+	Error     string                     `json:"error,omitempty"`
+}
+
+// OpenBridgeStream opens the Server-Sent Events channel for remote BLE lighting control.
+func (c *ConnectClient) OpenBridgeStream(ctx context.Context, bridgeID, name, osName string) (*http.Response, error) {
+	q := url.Values{}
+	q.Set("bridge_id", bridgeID)
+	q.Set("name", name)
+	q.Set("os", osName)
+	path := "/api/music/lightshow/hardware/bridge/stream?" + q.Encode()
+
+	req, err := c.newRequest(http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := c.streamHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		resp.Body.Close()
+		return nil, ErrForbidden
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("bridge stream: HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+
+// ReportBridge posts BLE inventory, connection status, or scan/test replies back to Rainy.
+func (c *ConnectClient) ReportBridge(ctx context.Context, rep BridgeReport) error {
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return err
+	}
+	req, err := c.newRequest(http.MethodPost, "/api/music/lightshow/hardware/bridge/report", body)
+	if err != nil {
+		return err
+	}
+	req = req.WithContext(ctx)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return ErrUnauthorized
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return ErrForbidden
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("bridge report: HTTP %d", resp.StatusCode)
+	}
+	return nil
 }

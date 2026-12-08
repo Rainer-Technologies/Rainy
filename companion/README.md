@@ -1,76 +1,58 @@
-# Rainy Presence
+# Rainy Companion (Presence & Bluetooth Lighting Bridge)
 
-Windows companion app that shows what is playing in your Rainy account on your Discord profile. It reads the playback state from Rainy Connect (the same data used for cross-device control) and publishes it as an activity in the Discord desktop app running on this PC.
+Cross-platform desktop companion (**macOS, Linux, and Windows**) for Rainy that:
 
-**Windows only for now.** macOS and Linux are not supported yet.
+1. **Publishes Discord Rich Presence** from Rainy Connect (what is playing on your web or mobile devices).
+2. **Bridges local Bluetooth LE LED strips to Rainy Light Show** — connects directly to nearby **ELK-BLEDOB** (*LotusLamp X*) and **HappyLighting / QHM / Triones** strips from your Mac, Linux PC, or Windows PC and exposes them inside **Rainy → Settings → Light Show → Physical Lighting Bridge**. Useful whenever your Rainy server has no Bluetooth radio or lives in another room/Docker container.
 
 ## Requirements
 
-- Windows 10 or 11, with the Discord desktop app open.
-- Go 1.26+ to build from source.
+- **macOS 12+**, **Linux** (with BlueZ / `bluetoothd` running for BLE), or **Windows 10/11**.
+- **Go 1.26+** to build or run from source.
+- For Bluetooth lighting bridge: sign in with a Rainy **sysadmin** account (and make sure your phone LED app like *HappyLighting* or *LotusLamp X* is closed so the strip is free to connect).
 
-## Status: stage 2 (publishing to Discord)
+## Quick Start (macOS & Linux)
 
-Every 3 seconds the companion checks which device in your account is playing (Rainy Connect) and publishes it to Discord. For something to show up you need:
-
-- The Discord desktop app open on this PC.
-- A track playing in Rainy on one of your devices (web or mobile).
-
-Pausing or stopping playback removes the activity. If Discord rejects the cover URL, the activity is published with the Rainy logo instead.
-
-## First run
-
-If there is no server or session saved, the setup window opens in two steps:
-
-1. **Server**: enter the address and click **Next**. The app checks that it is a Rainy server before continuing.
-2. **Account**: enter your email and password, then click **Sign in**. **Back** returns to step 1.
-
-Sign-in uses your email, because that is what the Rainy login endpoint expects.
-
-- The password is not saved. The session is stored encrypted with DPAPI (your Windows account) in `%APPDATA%\RainyPresence\config.json`.
-- Local server: `192.168.1.10:5000` (uses `http://`; the app logs a warning).
-- Server with a domain: `your-domain.com` (uses `https://`).
-
-You can preselect a server with `-server`, for example `go run . -server 192.168.1.10:5000`.
-
-## Daily use
-
-Build without a console window:
+Run directly from the `companion/` directory:
 
 ```bash
-go build -ldflags "-H windowsgui" -o rainy-presence.exe .
+go run .
 ```
 
-The tray icon shows the current status. Its menu has:
+Or build a native binary:
 
-- Current status (what is playing, or why nothing is published).
-- **Pause / resume publishing**.
-- **Settings…**: change server or account.
-- **Quit**: removes the Discord activity before closing.
+```bash
+go build -o rainy-companion .
+./rainy-companion
+```
 
-The log is written to `%APPDATA%\RainyPresence\presence.log`.
+On first run, it walks you through a 2-step terminal setup (Rainy server URL → email & password with masked input). Once connected:
+
+1. It automatically scans nearby Bluetooth LE strips and registers this machine as an online **Companion** in Rainy.
+2. Open Rainy in your browser → **Settings → Light Show → Physical Lighting Bridge**.
+3. Your computer and any nearby **HappyLighting / QHM** or **ELK-BLEDOB** strips appear automatically—click a strip to prefill it, add it, and press **Test**!
+
+### Useful Flags
+
+- `-scan` (and optionally `-scan-all`): scan nearby BLE light strips and print their addresses/protocols, then exit.
+- `-server <host>`: prefill or override the Rainy server address (e.g. `-server 192.168.1.10:6969`).
+- `-name <label>`: friendly name shown in Rainy Settings (defaults to your computer's hostname).
+- `-setup`: re-run server & login setup.
+- `-no-discord`: run only the Bluetooth LE lighting bridge.
+- `-no-ble`: run only Discord Rich Presence.
+
+> **macOS note:** The first time you scan or connect over Bluetooth, macOS will ask for Bluetooth permission for Terminal (or your built binary). Make sure Bluetooth is turned on in System Settings.
+
+## Building on Windows
+
+Build without a console window (runs in the system tray with GUI settings):
+
+```bash
+go build -ldflags "-H windowsgui" -o rainy-companion.exe .
+```
 
 ## Tests
 
 ```bash
 go test ./...
-RAINY_LIVE=1 go test -run TestLiveITunesCover ./...   # live iTunes lookup
 ```
-
-## Layout
-
-- `main.go`: startup, logging and server URL normalization.
-- `ui.go`: tray icon, menu and setup window (walk).
-- `app.go`: loop that reads Connect and publishes to Discord.
-- `connect_client.go`: login and device listing.
-- `discord_ipc.go`: Discord named pipe (Windows only).
-- `presence.go`: which device is playing, rate limiting and seek tolerance.
-- `cover.go`: public cover lookup via iTunes.
-- `config.go`, `secret_windows.go`: configuration and DPAPI encryption.
-- `app.manifest`, `rsrc_windows_amd64.syso`: Windows manifest and `.exe` icon, required by the UI. Regenerate with `rsrc -manifest app.manifest -ico assets/icon.ico -o rsrc_windows_amd64.syso`.
-
-## Known limitations
-
-- Windows only (IPC over a named pipe).
-- If the session expires, open **Settings…** from the tray menu to sign in again.
-- Publishes the device that started playing most recently, web or mobile.
