@@ -7,6 +7,7 @@
 Same lifecycle as the light show worker: one daemon thread per process,
 started lazily from the first request; start_worker() is idempotent.
 """
+import gc
 import json
 import os
 import threading
@@ -14,13 +15,20 @@ import time
 
 from models.database import Database
 from models.lyrics_job import LyricsJobModel
+from utils import lyrics_align
 from utils.lyrics_align import ALIGN_VERSION
 
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 2.0
+IDLE_UNLOAD_SECONDS = float(os.environ.get('RAINY_LYRICS_IDLE_UNLOAD', '300'))
 MAX_REPORTED_FAILURES = 5
+
+
+def _release_memory():
+    gc.collect()
+    lyrics_align._clear_cuda_cache()
 
 
 def notify():
@@ -158,6 +166,7 @@ def _process_backfill_job(job, music_path):
             if len(result['failures']) < MAX_REPORTED_FAILURES:
                 result['failures'].append({'song': label, 'error': str(e)[:200]})
             print(f"[lyrics-worker] backfill song {song['id']} failed: {e}")
+        _release_memory()
         # Let single-song jobs (someone opened a song's lyrics) jump in.
         while True:
             urgent = Database.execute_query(
@@ -169,7 +178,17 @@ def _process_backfill_job(job, music_path):
             nxt = LyricsJobModel.claim_next()
             if not nxt:
                 break
-            _process_job(nxt, music_path)
+            if nxt.get('scope') != 'song':
+                # Another worker claimed the urgent song job before us; put the
+                # backfill job back on the queue instead of recursing while
+                # holding the outer `songs` list on the stack.
+                Database.execute_query(
+                    "UPDATE lyrics_jobs SET status = 'queued', claim_token = NULL, started_at = NULL WHERE id = %s",
+                    (nxt['id'],),
+                )
+                break
+            _process_song_job(nxt, music_path)
+            _release_memory()
 
     LyricsJobModel.complete(job_id, result)
 
@@ -186,6 +205,8 @@ def _worker_loop():
 
     print("[lyrics-worker] started")
     last_recover = 0.0
+    last_work = time.monotonic()
+    model_unloaded = True
     while True:
         try:
             if time.time() - last_recover > 60:
@@ -194,6 +215,9 @@ def _worker_loop():
             music_path = SettingsModel.get_music_path()
             job = LyricsJobModel.claim_next() if music_path else None
             if job is None:
+                if not model_unloaded and (time.monotonic() - last_work) >= IDLE_UNLOAD_SECONDS:
+                    lyrics_align.unload_model()
+                    model_unloaded = True
                 _wakeup.wait(POLL_INTERVAL)
                 _wakeup.clear()
                 continue
@@ -203,6 +227,10 @@ def _worker_loop():
             except Exception as e:  # noqa: BLE001
                 print(f"[lyrics-worker] job {job['id']} crashed: {e}")
                 LyricsJobModel.fail(job['id'], str(e))
+            finally:
+                last_work = time.monotonic()
+                model_unloaded = False
+                _release_memory()
         except Exception as e:  # noqa: BLE001
             print(f"[lyrics-worker] loop error: {e}")
             time.sleep(POLL_INTERVAL)

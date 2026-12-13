@@ -6,10 +6,12 @@ fresh manual deploys), compiles the story + staged audio/cover assets, invokes
 `node wrapped-video/render.mjs`, streams live render progress into the database,
 and stores the finished MP4 under Config.WRAPPED_VIDEOS_DIR/<user_id>/.
 """
+from collections import deque
 import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -28,6 +30,23 @@ _worker_lock = threading.Lock()
 _bootstrap_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 2.5
+RENDER_TIMEOUT = 600
+
+
+def _kill_proc_group(proc):
+    """Best-effort kill of a subprocess and its entire process group."""
+    if proc.poll() is not None:
+        return
+    if os.name == 'posix':
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 def notify():
@@ -201,7 +220,34 @@ def render_wrapped_job(job, on_progress=None):
             text=True,
             encoding='utf-8',
             errors='replace',
+            start_new_session=(os.name == 'posix'),
         )
+
+        stderr_lines = deque(maxlen=200)
+
+        def _drain_stderr():
+            if proc.stderr is None:
+                return
+            try:
+                for err_line in proc.stderr:
+                    stderr_lines.append(err_line)
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(
+            target=_drain_stderr, name=f'wrapped-stderr-{job_id}', daemon=True
+        )
+        stderr_thread.start()
+
+        timed_out = threading.Event()
+
+        def _on_timeout():
+            timed_out.set()
+            _kill_proc_group(proc)
+
+        watchdog = threading.Timer(RENDER_TIMEOUT, _on_timeout)
+        watchdog.daemon = True
+        watchdog.start()
 
         duration_sec = None
         stage_labels = {
@@ -211,28 +257,54 @@ def render_wrapped_job(job, on_progress=None):
             'rendering': 'Rendering video frames',
         }
 
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            line = line.strip()
-            if not line or not line.startswith('{'):
-                continue
-            try:
-                evt = json.loads(line)
-            except Exception:
-                continue
-            etype = evt.get('type')
-            if etype == 'progress' and on_progress:
-                pct = int(evt.get('percent', 0))
-                stage = stage_labels.get(evt.get('stage'), 'Rendering video')
-                on_progress(pct, stage)
-            elif etype == 'done':
-                duration_sec = evt.get('durationSec')
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                line = line.strip()
+                if not line or not line.startswith('{'):
+                    continue
+                try:
+                    evt = json.loads(line)
+                except Exception:
+                    continue
+                etype = evt.get('type')
+                if etype == 'progress' and on_progress:
+                    pct = int(evt.get('percent', 0))
+                    stage = stage_labels.get(evt.get('stage'), 'Rendering video')
+                    on_progress(pct, stage)
+                elif etype == 'done':
+                    duration_sec = evt.get('durationSec')
 
-        stderr_text = proc.stderr.read() if proc.stderr else ''
-        rc = proc.wait(timeout=600)
-        if rc != 0 or not os.path.isfile(out_path):
-            err_msg = _summarize_stderr(stderr_text) if stderr_text.strip() else f'Remotion exited with code {rc}'
-            raise RuntimeError(err_msg)
+            try:
+                rc = proc.wait(timeout=RENDER_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                timed_out.set()
+                _kill_proc_group(proc)
+                raise RuntimeError(f'Remotion render timed out after {RENDER_TIMEOUT}s')
+
+            stderr_thread.join(timeout=5)
+            if timed_out.is_set():
+                raise RuntimeError(f'Remotion render timed out after {RENDER_TIMEOUT}s')
+
+            stderr_text = ''.join(stderr_lines)
+            if rc != 0 or not os.path.isfile(out_path):
+                err_msg = _summarize_stderr(stderr_text) if stderr_text.strip() else f'Remotion exited with code {rc}'
+                raise RuntimeError(err_msg)
+        finally:
+            watchdog.cancel()
+            if proc.poll() is None:
+                _kill_proc_group(proc)
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+            stderr_thread.join(timeout=5)
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
 
         meta = {
             'periodLabel': story['periodLabel'],

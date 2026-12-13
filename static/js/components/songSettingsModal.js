@@ -4,7 +4,7 @@ import { useLightshowService } from "../services/lightshow.js";
 import { useLyricsService } from "../services/lyrics.js";
 import { useEnrichmentService } from "../services/enrichment.js";
 import { I } from "./icon.js";
-import { a, Component, H, h, on, Ref, useRef } from "./index.js";
+import { a, Component, H, h, on, p, Ref, useRef } from "./index.js";
 import { Modal } from "./modal.js";
 import { t } from "../i18n/index.js";
 import { oklch, wheelToOklchHue } from "../lightshow/palette.js";
@@ -94,6 +94,10 @@ export class SongSettingsModal extends Component {
         /** @type {Ref<HTMLDivElement>} */
         this._metadataList = useRef(null);
 
+        this._pollToken = 0;
+        this._lightshowPoll = null;
+        this._enrichPollTimers = new Map();
+
         this.set('current-song', null, { silent: true });
         this.set('active-tab', 'lightshow', { silent: true });
 
@@ -115,6 +119,7 @@ export class SongSettingsModal extends Component {
      * @param {SongModel} song
      */
     show(song) {
+        this._stopPolls();
         this.root.show();
         this.set('current-song', song);
         this._renderCover(song);
@@ -126,8 +131,41 @@ export class SongSettingsModal extends Component {
     }
 
     hide() {
-        clearTimeout(this._lightshowPoll);
+        this._stopPolls();
         this.root.hide();
+    }
+
+    destroyed() {
+        this._stopPolls();
+    }
+
+    _stopPolls() {
+        clearTimeout(this._lightshowPoll);
+        this._lightshowPoll = null;
+        this._pollToken = (this._pollToken || 0) + 1;
+        if(this._enrichPollTimers) {
+            for(const [timer, resolve] of this._enrichPollTimers) {
+                clearTimeout(timer);
+                resolve();
+            }
+            this._enrichPollTimers.clear();
+        }
+    }
+
+    _isPollActive(pollToken, songId) {
+        if(pollToken !== this._pollToken || !this.isConnected || this.root?.get?.('hidden')) return false;
+        const current = this.get('current-song');
+        return !!current && current.id === songId;
+    }
+
+    _sleepPoll(ms) {
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                this._enrichPollTimers?.delete(timer);
+                resolve();
+            }, ms);
+            this._enrichPollTimers.set(timer, resolve);
+        });
     }
 
     /**
@@ -509,13 +547,15 @@ export class SongSettingsModal extends Component {
         const container = this._lightshowList.value;
         if(!container) return false;
         clearTimeout(this._lightshowPoll);
+        this._lightshowPoll = null;
 
         /** @type {SongModel?} */
         const song = this.get('current-song');
         if(!song) return false;
+        const pollToken = this._pollToken;
 
         const data = await useLightshowService().status(song.id);
-        if(this.get('current-song') !== song) return false;
+        if(!this._isPollActive(pollToken, song.id)) return false;
         Array.from(container.children).forEach(el => el.remove());
 
         const show = !data.error && data.value ? data.value.show : null;
@@ -587,7 +627,8 @@ export class SongSettingsModal extends Component {
         // Follow a running analysis while the modal stays open.
         if(busy) {
             this._lightshowPoll = setTimeout(async () => {
-                if(this.get('current-song') !== song || !this.isConnected) return;
+                this._lightshowPoll = null;
+                if(!this._isPollActive(pollToken, song.id)) return;
                 if(await this._renderLightshow()) this._reloadPlayerShow(song.id);
             }, 2000);
         }
@@ -1013,7 +1054,9 @@ export class SongSettingsModal extends Component {
         ctaIcon.append(I.Spinner());
         ctaLabel.textContent = t('Analysing\u2026');
 
+        const pollToken = this._pollToken;
         const data = await useEnrichmentService().enrichSong(song.id, force);
+        if(!this._isPollActive(pollToken, song.id)) return;
         if(data.error) {
             Logger.error(data.error);
             app.showToast('Failed to start analysis', 'error');
@@ -1028,8 +1071,10 @@ export class SongSettingsModal extends Component {
         const jobId = data.value && data.value.job ? data.value.job.id : null;
         let finished = false;
         for(let i = 0; i < 60 && !finished; i++) {
-            await new Promise(r => setTimeout(r, 1000));
+            await this._sleepPoll(1000);
+            if(!this._isPollActive(pollToken, song.id)) return;
             const status = await useEnrichmentService().status();
+            if(!this._isPollActive(pollToken, song.id)) return;
             if(status.error || !status.value) break;
             const job = status.value.job;
             if(job && job.id === jobId && (job.status === 'completed' || job.status === 'failed')) {
@@ -1042,12 +1087,14 @@ export class SongSettingsModal extends Component {
             }
         }
 
+        if(!this._isPollActive(pollToken, song.id)) return;
         cta.classList.remove('busy');
         this._renderMetadata();
     }
 
     render() {
         return H.of(Modal,
+            p.onHide(() => this._stopPolls()),
             h.div(this._cover, a.slot('header-icon'), a.class('ss-cover')),
             h.h2(a.slot('header-title'), t('Song Settings')),
             h.p(a.slot('header-subtitle'), h.span(this._songName)),

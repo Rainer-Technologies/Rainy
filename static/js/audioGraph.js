@@ -23,7 +23,10 @@ export function peekAudioGraph(audioEl) {
 export function getAudioGraph(audioEl) {
     if (!audioEl) return null;
     const existing = graphs.get(audioEl);
-    if (existing) return existing;
+    if (existing) {
+        if (existing.ctx.state === 'suspended' && !audioEl.paused) existing.resume();
+        return existing;
+    }
 
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
@@ -72,6 +75,10 @@ export function getAudioGraph(audioEl) {
 
         resume() {
             if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        },
+
+        suspend() {
+            if (ctx.state === 'running') ctx.suspend().catch(() => {});
         },
     };
     graphs.set(audioEl, graph);

@@ -147,14 +147,15 @@ export class SongContextMenu extends Component {
 
         /** @type {Modal} */
         const dialog = H.of(Modal,
+            p.onHide(() => dialog.remove()),
             I.Bin('currentColor', a.slot('header-icon')),
             h.h2(a.slot('header-title'), t('Delete song')),
             h.p(a.slot('body'), t('Are you sure you want to delete this song? This action cannot be undone.')),
             h.button(a.slot('action'), a.class('btn btn-secondary'), on.click(() => {
-                dialog.remove();
+                dialog.hide();
             }), t('Cancel')),
             h.button(a.slot('action'), a.class('btn btn-danger'), on.click(async () => {
-                dialog.remove();
+                dialog.hide();
 
                 const data = await useMusicService().delete(song.id)
                 if(data.error) {

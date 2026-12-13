@@ -51,6 +51,10 @@ export class AudioPlayer {
         this.saveThrottleMs = 5000; // Save every 5 seconds
         this.queueModified = false; // Track if queue has been manually modified
         this.queueOperations = []; // Track add/remove operations for efficient storage
+        this._fsQueueDirty = false;
+        this._fsQueueDelegated = false;
+        this._fsCloseTimer = null;
+        this._dragOverItem = null;
 
         // Likes / Dislikes
         this.likedPlaylistId = null;
@@ -75,6 +79,7 @@ export class AudioPlayer {
         this._lyricsAnalysis = null;
         this._lyricsAnalysisSongId = null;
         this._lyricsAnalysisPromise = null;
+        this._envelopeAbort = null;
 
         // A-B Repeat (section loop)
         this.abPointA = null; // seconds
@@ -637,6 +642,44 @@ export class AudioPlayer {
             : `/api/music/stream/${song.id}`;
     }
 
+    /** Stable cover URL keyed only by explicit cover version/override (no per-call Date.now). */
+    _coverUrl(song) {
+        if (!song) return null;
+        const path = (song.id != null && window.app?.coverOverride?.[song.id]) || song.cover_path;
+        if (!path) return null;
+        const ver = song.id != null && (window.app?.coverVersion?.[song.id] || window.app?.coverVersions?.[song.id]);
+        return `/api/music/cover/${encodeURIComponent(path)}${ver ? `?t=${ver}` : ''}`;
+    }
+
+    /** Trim old played history from the front of this.playlist during endless mixes/radio. */
+    _trimPlayedHistory(maxPlayed = 50) {
+        let drop = this.currentIndex - maxPlayed;
+        if (this._crossfadeSession) {
+            drop = Math.min(drop, this._crossfadeSession.nextIndex);
+        }
+        if (drop <= 0) return 0;
+        const removed = this.playlist.splice(0, drop);
+        this.currentIndex -= drop;
+        if (this._crossfadeSession) {
+            this._crossfadeSession.nextIndex -= drop;
+        }
+        if (this._shuffleRemaining) {
+            for (let i = 0; i < removed.length; i++) {
+                this._shuffleRemaining.delete(this._songKey(removed[i], i));
+            }
+        }
+        return drop;
+    }
+
+    /** Record a queue operation while keeping the operation log bounded. */
+    _recordQueueOp(op) {
+        const MAX_QUEUE_OPS = 200;
+        this.queueOperations.push(op);
+        if (this.queueOperations.length > MAX_QUEUE_OPS) {
+            this.queueOperations.splice(0, this.queueOperations.length - MAX_QUEUE_OPS);
+        }
+    }
+
     updateNowPlaying(song) {
         this.currentSong = song;
         // Track changes belong to the player, not a physical crossfade deck.
@@ -658,8 +701,9 @@ export class AudioPlayer {
         this.nowPlayingArtist.innerHTML = artistLinksHtml;
 
         // Update cover art if available
-        if (song.cover_path) {
-            this.nowPlayingArtwork.innerHTML = `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}?t=${Date.now()}" alt="Cover" loading="lazy">`;
+        const coverUrl = this._coverUrl(song);
+        if (coverUrl) {
+            this.nowPlayingArtwork.innerHTML = `<img src="${coverUrl}" alt="Cover" loading="lazy">`;
         } else if (song.cover_url) {
             // Preview/discover tracks carry a remote cover URL
             this.nowPlayingArtwork.innerHTML = `<img src="${song.cover_url}" alt="Cover" loading="lazy" referrerpolicy="no-referrer">`;
@@ -834,6 +878,8 @@ export class AudioPlayer {
                 this.playlist.push(...fresh);
                 fresh.forEach((s, i) =>
                     this._shuffleRemaining?.add(this._songKey(s, this.playlist.length - fresh.length + i)));
+                this._trimPlayedHistory(50);
+                this.renderFullscreenQueue();
             } catch (err) {
                 Logger.warn('Could not extend mix:', err);
             } finally {
@@ -1737,10 +1783,17 @@ export class AudioPlayer {
         // Fullscreen update
         if (this.fsIconPlay) this.fsIconPlay.classList.add('hidden');
         if (this.fsIconPause) this.fsIconPause.classList.remove('hidden');
+
+        // Resume synced lyrics karaoke loop if fullscreen lyrics are visible
+        if (this.lyricsActive && !this.fsContainer?.classList.contains('hidden')
+            && Array.isArray(this.lyricsData?.synced) && this.lyricsData.synced.length) {
+            this._startLyricsFillLoop();
+        }
     }
 
     handlePause() {
         this.isPlaying = false;
+        this._stopLyricsFillLoop();
         // Cancel any in-progress crossfade so the secondary audio doesn't
         // keep playing while the user has paused.
         // But DON'T cancel if the song ended naturally — the browser fires
@@ -1967,26 +2020,38 @@ export class AudioPlayer {
             this.fsContainer.classList.toggle('layout-swapped', !swap);
             this._applyLyricsFxClass();
 
+            clearTimeout(this._fsCloseTimer);
+            this._fsCloseTimer = null;
             this.fsContainer.classList.remove('hidden');
             // Trigger reflow
             void this.fsContainer.offsetWidth;
             this.fsContainer.classList.add('active');
             if (this.fsVolumePopover) this.fsVolumePopover.classList.add('hidden');
             this.updateFullscreenView();
+            if (this._fsQueueDirty) this.renderFullscreenQueue();
 
             // Resume light show if it was active
             if (this.lightShowActive && this.lightShow) {
                 this.lightShow.resume();
             }
 
-            // Resume the lyrics karaoke fill loop if the panel is open
-            if (this.lyricsActive) this._startLyricsFillLoop();
+            // Resume the lyrics karaoke fill loop if the panel is open with synced lyrics
+            if (this.lyricsActive && Array.isArray(this.lyricsData?.synced) && this.lyricsData.synced.length) {
+                this.updateActiveLyricLine();
+                this.updateLyricFill();
+                if (this.isPlaying) this._startLyricsFillLoop();
+            }
         } else {
             this.fsContainer.classList.remove('active');
             this._stopLyricsFillLoop();
-            this.lightShow?.closeEnvMenu?.();
+            if (this.lightShow) {
+                this.lightShow.suspend?.();
+                this.lightShow.closeEnvMenu?.();
+            }
             // Wait for transition to finish
-            setTimeout(() => {
+            clearTimeout(this._fsCloseTimer);
+            this._fsCloseTimer = setTimeout(() => {
+                this._fsCloseTimer = null;
                 this.fsContainer.classList.add('hidden');
                 // Clean up classes
                 this.fsContainer.classList.remove('mode-modern', 'mode-standard');
@@ -2002,7 +2067,7 @@ export class AudioPlayer {
             id: song.id ?? null,
             title: song.title || '',
             artist: song.artist || '',
-            cover: song.cover_path ? `/api/music/cover/${encodeURIComponent(song.cover_path)}` : (song.cover_url || null),
+            cover: this._coverUrl(song) || song.cover_url || null,
         };
     }
 
@@ -2063,6 +2128,8 @@ export class AudioPlayer {
     }
 
     _showLyricsEmpty(message, buttonLabel = 'Retry search') {
+        this._stopLyricsFillLoop();
+        this._activeWordEls = null;
         if (!this.fsLyricsContent) return;
         this.fsLyricsContent.innerHTML =
             `<div class="fs-lyrics-empty">${t(message)}</div>` +
@@ -2087,11 +2154,19 @@ export class AudioPlayer {
 
     async loadLyrics(songId, refresh = false) {
         if (refresh) this.invalidateLyricsAnalysis();
+        this._stopLyricsFillLoop();
+        if (this._envelopeAbort) {
+            this._envelopeAbort.abort();
+            this._envelopeAbort = null;
+        }
         this.lyricsSongId = songId;
         this.lyricsData = null;
         this.activeLyricIndex = -1;
+        this._activeWordEls = null;
+        this._slideWordFracs = null;
         this._lyricsWordTimes = null;
         this._lyricsWordEnds = null;
+        this._lyricsAnalysis = null;
 
         if (this.fsLyricsContent) {
             this.fsLyricsContent.innerHTML = `<div class="fs-lyrics-loading">${t('Loading lyrics…')}</div>`;
@@ -2173,14 +2248,18 @@ export class AudioPlayer {
 
             this.activeLyricIndex = -1;
             this.updateActiveLyricLine();
-            if (this.lyricsActive) this._startLyricsFillLoop();
+            this.updateLyricFill();
+            if (this.lyricsActive && this.isPlaying) this._startLyricsFillLoop();
             this._maybeStartAudioAnalysis();
         } else if (data.plain) {
+            this._stopLyricsFillLoop();
+            this._activeWordEls = null;
             this.fsLyricsContent.innerHTML = escape(data.plain)
                 .split('\n')
                 .map(line => `<div class="fs-lyric-line static">${line || '&nbsp;'}</div>`)
                 .join('');
         } else {
+            this._stopLyricsFillLoop();
             this._showLyricsEmpty('No lyrics found for this song');
         }
     }
@@ -2456,13 +2535,19 @@ export class AudioPlayer {
     }
 
     async _fetchEnvelopeAnalysis(id) {
+        if (this._envelopeAbort) {
+            this._envelopeAbort.abort();
+            this._envelopeAbort = null;
+        }
+        const controller = new AbortController();
+        this._envelopeAbort = controller;
         try {
-            const res = await fetch(`/api/music/stream/${id}`);
+            const res = await fetch(`/api/music/stream/${id}`, { signal: controller.signal });
             if (!res.ok) throw new Error(`stream ${res.status}`);
             const buf = await res.arrayBuffer();
-            if (this.currentSong?.id !== id) return;
+            if (controller.signal.aborted || this.currentSong?.id !== id) return;
             const analysis = await this._computeEnvelope(buf);
-            if (this.currentSong?.id !== id) return;
+            if (controller.signal.aborted || this.currentSong?.id !== id) return;
             this._lyricsAnalysis = analysis;
             if (analysis) {
                 this._buildAllWordTimes();
@@ -2471,7 +2556,10 @@ export class AudioPlayer {
                 Logger.log(`[lyrics] song ${id}: client envelope analyzer produced nothing`);
             }
         } catch (err) {
+            if (err?.name === 'AbortError') return;
             Logger.log('[lyrics] envelope analysis unavailable:', err && err.message ? err.message : err);
+        } finally {
+            if (this._envelopeAbort === controller) this._envelopeAbort = null;
         }
     }
 
@@ -2479,41 +2567,43 @@ export class AudioPlayer {
         const Ctx = window.AudioContext || window.webkitAudioContext;
         if (!Ctx) return null;
         const ctx = new Ctx();
-        let audioBuffer;
         try {
-            audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-        } catch (e) {
-            try { ctx.close(); } catch (_) { }
-            return null;
-        }
-
-        const sr = audioBuffer.sampleRate;
-        const ch = audioBuffer.getChannelData(0);
-        const hop = 1024;
-        const n = Math.floor(ch.length / hop);
-        const env = new Float32Array(n);
-        for (let i = 0; i < n; i++) {
-            const off = i * hop;
-            const endP = Math.min(off + hop, ch.length);
-            let sum = 0;
-            for (let j = off; j < endP; j++) {
-                const v = ch[j];
-                sum += v * v;
+            let audioBuffer;
+            try {
+                audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+            } catch (e) {
+                return null;
             }
-            env[i] = Math.sqrt(sum / (endP - off));
-        }
-        try { ctx.close(); } catch (_) { }
 
-        const sm = new Float32Array(n);
-        for (let i = 0; i < n; i++) {
-            let s = 0, c = 0;
-            for (let k = -1; k <= 1; k++) {
-                const ii = i + k;
-                if (ii >= 0 && ii < n) { s += env[ii]; c++; }
+            const sr = audioBuffer.sampleRate;
+            const ch = audioBuffer.getChannelData(0);
+            const hop = 1024;
+            const n = Math.floor(ch.length / hop);
+            const env = new Float32Array(n);
+            for (let i = 0; i < n; i++) {
+                const off = i * hop;
+                const endP = Math.min(off + hop, ch.length);
+                let sum = 0;
+                for (let j = off; j < endP; j++) {
+                    const v = ch[j];
+                    sum += v * v;
+                }
+                env[i] = Math.sqrt(sum / (endP - off));
             }
-            sm[i] = s / c;
+
+            const sm = new Float32Array(n);
+            for (let i = 0; i < n; i++) {
+                let s = 0, c = 0;
+                for (let k = -1; k <= 1; k++) {
+                    const ii = i + k;
+                    if (ii >= 0 && ii < n) { s += env[ii]; c++; }
+                }
+                sm[i] = s / c;
+            }
+            return { env: sm, hop, sr };
+        } finally {
+            ctx.close().catch(() => {});
         }
-        return { env: sm, hop, sr };
     }
 
     _ingestWordTimes(words) {
@@ -2677,12 +2767,13 @@ export class AudioPlayer {
 
         // Update Artwork
         if (this.fsArtwork) {
-            if (song.cover_path) {
-                const imgHtml = `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}?t=${Date.now()}" alt="Cover">`;
+            const coverUrl = this._coverUrl(song);
+            if (coverUrl) {
+                const imgHtml = `<img src="${coverUrl}" alt="Cover">`;
                 this.fsArtwork.innerHTML = imgHtml;
                 // Update backdrop
                 if (this.fsBackdrop) {
-                    this.fsBackdrop.style.backgroundImage = `url('/api/music/cover/${encodeURIComponent(song.cover_path)}?t=${Date.now()}')`;
+                    this.fsBackdrop.style.backgroundImage = `url('${coverUrl}')`;
                 }
             } else if (song.cover_url) {
                 // Preview/discover tracks carry a remote cover URL
@@ -2704,13 +2795,121 @@ export class AudioPlayer {
         this.renderFullscreenQueue();
     }
 
+    _bindFsQueueDelegation() {
+        if (!this.fsQueueList || this._fsQueueDelegated) return;
+        this._fsQueueDelegated = true;
+
+        // Play song on click, or open context menu on menu button click
+        this.fsQueueList.addEventListener('click', (e) => {
+            const menuBtn = e.target.closest('.fs-queue-menu-btn');
+            if (menuBtn && this.fsQueueList.contains(menuBtn)) {
+                e.stopPropagation();
+                const index = parseInt(menuBtn.dataset.index);
+                this.showQueueContextMenu(e, index);
+                return;
+            }
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            if (e.target.closest('.fs-queue-drag-handle')) return;
+            const index = parseInt(item.dataset.index);
+            this.playSong(index);
+        });
+
+        // Right-click context menu
+        this.fsQueueList.addEventListener('contextmenu', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            e.preventDefault();
+            const index = parseInt(item.dataset.index);
+            this.showQueueContextMenu(e, index);
+        });
+
+        // Drag and drop reordering (delegated)
+        this.fsQueueList.addEventListener('dragstart', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', item.dataset.index);
+            item.classList.add('dragging');
+            this.draggedIndex = parseInt(item.dataset.index);
+        });
+
+        this.fsQueueList.addEventListener('dragend', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (item) item.classList.remove('dragging');
+            this.fsQueueList.querySelectorAll('.fs-queue-item').forEach(i => {
+                i.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
+            });
+            this._dragOverItem = null;
+            this.draggedIndex = null;
+        });
+
+        this.fsQueueList.addEventListener('dragover', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+
+            if (this._dragOverItem && this._dragOverItem !== item) {
+                this._dragOverItem.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
+            }
+            this._dragOverItem = item;
+
+            const rect = item.getBoundingClientRect();
+            const midY = rect.top + rect.height / 2;
+
+            item.classList.remove('drag-over-top', 'drag-over-bottom');
+            if (e.clientY < midY) {
+                item.classList.add('drag-over-top');
+            } else {
+                item.classList.add('drag-over-bottom');
+            }
+        });
+
+        this.fsQueueList.addEventListener('dragleave', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            if (e.relatedTarget && item.contains(e.relatedTarget)) return;
+            item.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
+            if (this._dragOverItem === item) this._dragOverItem = null;
+        });
+
+        this.fsQueueList.addEventListener('drop', (e) => {
+            const item = e.target.closest('.fs-queue-item');
+            if (!item || !this.fsQueueList.contains(item)) return;
+            e.preventDefault();
+            item.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
+            this._dragOverItem = null;
+
+            const fromIndex = parseInt(e.dataTransfer.getData('text/plain'));
+            let toIndex = parseInt(item.dataset.index);
+
+            const rect = item.getBoundingClientRect();
+            const midY = rect.top + rect.height / 2;
+            if (e.clientY > midY && toIndex < this.playlist.length - 1) {
+                toIndex++;
+            }
+
+            if (!isNaN(fromIndex) && !isNaN(toIndex) && fromIndex !== toIndex) {
+                this.moveSongInQueue(fromIndex, toIndex);
+            }
+        });
+    }
+
     renderFullscreenQueue() {
         if (!this.fsQueueList) return;
+        if (this.fsContainer?.classList.contains('hidden')) {
+            this._fsQueueDirty = true;
+            return;
+        }
+        this._fsQueueDirty = false;
+        this._bindFsQueueDelegation();
 
         const html = this.playlist.map((song, index) => {
             const isActive = index === this.currentIndex;
-            const coverHtml = song.cover_path
-                ? `<img src="/api/music/cover/${encodeURIComponent(song.cover_path)}" alt="Cover" loading="lazy">`
+            const coverUrl = this._coverUrl(song);
+            const coverHtml = coverUrl
+                ? `<img src="${coverUrl}" alt="Cover" loading="lazy">`
                 : song.cover_url
                     ? `<img src="${song.cover_url}" alt="Cover" loading="lazy" referrerpolicy="no-referrer">`
                     : `<svg data-icon="music-note" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>`;
@@ -2738,89 +2937,6 @@ export class AudioPlayer {
         }).join('');
 
         this.fsQueueList.innerHTML = html;
-
-        // Bind click events for queue items
-        this.fsQueueList.querySelectorAll('.fs-queue-item').forEach(item => {
-            // Play song on click (but not on menu button or drag handle)
-            item.addEventListener('click', (e) => {
-                if (e.target.closest('.fs-queue-menu-btn') || e.target.closest('.fs-queue-drag-handle')) return;
-                const index = parseInt(item.dataset.index);
-                this.playSong(index);
-            });
-
-            // Right-click context menu
-            item.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                const index = parseInt(item.dataset.index);
-                this.showQueueContextMenu(e, index);
-            });
-
-            // Drag and drop events
-            item.addEventListener('dragstart', (e) => {
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', item.dataset.index);
-                item.classList.add('dragging');
-                this.draggedIndex = parseInt(item.dataset.index);
-            });
-
-            item.addEventListener('dragend', () => {
-                item.classList.remove('dragging');
-                this.fsQueueList.querySelectorAll('.fs-queue-item').forEach(i => {
-                    i.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
-                });
-                this.draggedIndex = null;
-            });
-
-            item.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-
-                const rect = item.getBoundingClientRect();
-                const midY = rect.top + rect.height / 2;
-
-                // Remove previous indicators
-                item.classList.remove('drag-over-top', 'drag-over-bottom');
-
-                // Show indicator based on position
-                if (e.clientY < midY) {
-                    item.classList.add('drag-over-top');
-                } else {
-                    item.classList.add('drag-over-bottom');
-                }
-            });
-
-            item.addEventListener('dragleave', () => {
-                item.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
-            });
-
-            item.addEventListener('drop', (e) => {
-                e.preventDefault();
-                item.classList.remove('drag-over', 'drag-over-top', 'drag-over-bottom');
-
-                const fromIndex = parseInt(e.dataTransfer.getData('text/plain'));
-                let toIndex = parseInt(item.dataset.index);
-
-                // Adjust drop position based on where the cursor is
-                const rect = item.getBoundingClientRect();
-                const midY = rect.top + rect.height / 2;
-                if (e.clientY > midY && toIndex < this.playlist.length - 1) {
-                    toIndex++;
-                }
-
-                if (fromIndex !== toIndex) {
-                    this.moveSongInQueue(fromIndex, toIndex);
-                }
-            });
-        });
-
-        // Bind menu button clicks
-        this.fsQueueList.querySelectorAll('.fs-queue-menu-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const index = parseInt(btn.dataset.index);
-                this.showQueueContextMenu(e, index);
-            });
-        });
 
         // Scroll to current song
         const activeItem = this.fsQueueList.querySelector('.active');
@@ -2923,8 +3039,12 @@ export class AudioPlayer {
             });
         });
 
-        setTimeout(() => {
-            document.addEventListener('click', this.hideQueueContextMenu.bind(this), { once: true });
+        this._queueMenuOutsideHandler = () => this.hideQueueContextMenu();
+        this._queueMenuTimer = setTimeout(() => {
+            this._queueMenuTimer = null;
+            if (this._queueMenuOutsideHandler) {
+                document.addEventListener('click', this._queueMenuOutsideHandler, { once: true });
+            }
         }, 10);
     }
 
@@ -2932,6 +3052,12 @@ export class AudioPlayer {
      * Hide the queue context menu
      */
     hideQueueContextMenu() {
+        clearTimeout(this._queueMenuTimer);
+        this._queueMenuTimer = null;
+        if (this._queueMenuOutsideHandler) {
+            document.removeEventListener('click', this._queueMenuOutsideHandler);
+            this._queueMenuOutsideHandler = null;
+        }
         const menu = document.getElementById('fs-queue-context-menu');
         if (menu) {
             menu.remove();
@@ -2953,7 +3079,7 @@ export class AudioPlayer {
         const song = this.playlist[fromIndex];
 
         // Record the operation
-        this.queueOperations.push({
+        this._recordQueueOp({
             action: 'move',
             songId: song.id,
             fromPosition: fromIndex,
@@ -3003,7 +3129,7 @@ export class AudioPlayer {
 
         // Record the operation before removing
         const removedSong = this.playlist[index];
-        this.queueOperations.push({
+        this._recordQueueOp({
             action: 'remove',
             songId: removedSong.id,
             position: index
@@ -3051,7 +3177,7 @@ export class AudioPlayer {
             this._shuffleRemaining.add(this._songKey(song, this.playlist.length - 1));
         }
         this.queueModified = true;
-        this.queueOperations.push({ action: 'add', songId: song.id, position: this.playlist.length - 1 });
+        this._recordQueueOp({ action: 'add', songId: song.id, position: this.playlist.length - 1 });
         this.savePlaybackState();
         this.renderFullscreenQueue();
         window.showToast?.(t('Added "{title}" to queue', { title: song.title }), 'success');
@@ -3072,7 +3198,7 @@ export class AudioPlayer {
             if (this._shuffleRemaining) {
                 this._shuffleRemaining.add(this._songKey(song, idx));
             }
-            this.queueOperations.push({ action: 'add', songId: song.id, position: idx });
+            this._recordQueueOp({ action: 'add', songId: song.id, position: idx });
             added += 1;
         }
         if (!added) return;
@@ -3096,7 +3222,7 @@ export class AudioPlayer {
             this._shuffleRemaining.add(this._songKey(song, insertAt));
         }
         this.queueModified = true;
-        this.queueOperations.push({ action: 'add', songId: song.id, position: insertAt });
+        this._recordQueueOp({ action: 'add', songId: song.id, position: insertAt });
         this.savePlaybackState();
         this.renderFullscreenQueue();
         window.showToast?.(t('"{title}" will play next', { title: song.title }), 'success');
@@ -3140,8 +3266,8 @@ export class AudioPlayer {
      * @param {HTMLElement} anchorBtn
      */
     showSleepTimerMenu(anchorBtn) {
-        // Remove any existing menu
-        document.getElementById('sleep-timer-menu')?.remove();
+        // Remove any existing menu and its outside-click listener
+        this._closeSleepTimerMenu?.();
 
         const menu = document.createElement('div');
         menu.id = 'sleep-timer-menu';
@@ -3176,11 +3302,25 @@ export class AudioPlayer {
         menu.style.right = `${window.innerWidth - rect.right}px`;
         menu.style.zIndex = '3000';
 
+        let bindTimer = null;
+        const outsideHandler = (e) => {
+            if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
+                closeMenu();
+            }
+        };
+        const closeMenu = () => {
+            clearTimeout(bindTimer);
+            document.removeEventListener('click', outsideHandler);
+            menu.remove();
+            if (this._closeSleepTimerMenu === closeMenu) this._closeSleepTimerMenu = null;
+        };
+        this._closeSleepTimerMenu = closeMenu;
+
         // Bind preset buttons
         menu.querySelectorAll('.sleep-timer-preset').forEach(btn => {
             btn.addEventListener('click', () => {
                 this.startSleepTimer(parseInt(btn.dataset.minutes));
-                menu.remove();
+                closeMenu();
             });
         });
 
@@ -3191,7 +3331,7 @@ export class AudioPlayer {
             const val = parseInt(customInput.value);
             if (val && val > 0) {
                 this.startSleepTimer(val);
-                menu.remove();
+                closeMenu();
             }
         });
         customInput?.addEventListener('keydown', (e) => {
@@ -3202,18 +3342,12 @@ export class AudioPlayer {
         menu.querySelector('#sleep-timer-cancel')?.addEventListener('click', () => {
             this.sleepTimer.cancel();
             this._updateSleepTimerBtn(false);
-            menu.remove();
+            closeMenu();
             window.showToast?.('Sleep timer cancelled', 'info');
         });
 
         // Close on outside click
-        const outsideHandler = (e) => {
-            if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
-                menu.remove();
-                document.removeEventListener('click', outsideHandler);
-            }
-        };
-        setTimeout(() => document.addEventListener('click', outsideHandler), 0);
+        bindTimer = setTimeout(() => document.addEventListener('click', outsideHandler), 0);
     }
 
     /**
@@ -3269,7 +3403,7 @@ export class AudioPlayer {
      * @param {HTMLElement} anchorBtn
      */
     showSpeedMenu(anchorBtn) {
-        document.getElementById('speed-menu')?.remove();
+        this._closeSpeedMenu?.();
 
         const current = this.audio.playbackRate || 1;
         const menu = document.createElement('div');
@@ -3305,11 +3439,25 @@ export class AudioPlayer {
         menu.style.left = `${left}px`;
         menu.style.width = `${menuWidth}px`;
 
+        let bindTimer = null;
+        const outsideHandler = (e) => {
+            if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
+                closeMenu();
+            }
+        };
+        const closeMenu = () => {
+            clearTimeout(bindTimer);
+            document.removeEventListener('click', outsideHandler);
+            menu.remove();
+            if (this._closeSpeedMenu === closeMenu) this._closeSpeedMenu = null;
+        };
+        this._closeSpeedMenu = closeMenu;
+
         // Preset buttons
         menu.querySelectorAll('.speed-preset').forEach(btn => {
             btn.addEventListener('click', () => {
                 this.setPlaybackSpeed(parseFloat(btn.dataset.speed));
-                menu.remove();
+                closeMenu();
             });
         });
 
@@ -3329,17 +3477,11 @@ export class AudioPlayer {
         // Reset button
         menu.querySelector('#speed-reset-btn')?.addEventListener('click', () => {
             this.setPlaybackSpeed(1);
-            menu.remove();
+            closeMenu();
         });
 
         // Close on outside click
-        const outsideHandler = (e) => {
-            if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
-                menu.remove();
-                document.removeEventListener('click', outsideHandler);
-            }
-        };
-        setTimeout(() => document.addEventListener('click', outsideHandler), 0);
+        bindTimer = setTimeout(() => document.addEventListener('click', outsideHandler), 0);
     }
 
     /**
@@ -3490,7 +3632,7 @@ export class AudioPlayer {
      * @param {HTMLElement} anchorBtn
      */
     showEqMenu(anchorBtn) {
-        document.getElementById('eq-menu')?.remove();
+        this._closeEqMenu?.();
 
         // Ensure graph exists (user gesture)
         this._ensureEqGraph();
@@ -3606,13 +3748,20 @@ export class AudioPlayer {
         });
 
         // Close on outside click
+        let bindTimer = null;
         const outsideHandler = (e) => {
             if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
-                menu.remove();
-                document.removeEventListener('click', outsideHandler);
+                closeMenu();
             }
         };
-        setTimeout(() => document.addEventListener('click', outsideHandler), 0);
+        const closeMenu = () => {
+            clearTimeout(bindTimer);
+            document.removeEventListener('click', outsideHandler);
+            menu.remove();
+            if (this._closeEqMenu === closeMenu) this._closeEqMenu = null;
+        };
+        this._closeEqMenu = closeMenu;
+        bindTimer = setTimeout(() => document.addEventListener('click', outsideHandler), 0);
     }
 
     /* ========================================================================
@@ -3783,6 +3932,7 @@ export class AudioPlayer {
         outgoing.pause();
         outgoing.removeAttribute('src');
         outgoing.load();
+        peekAudioGraph(outgoing)?.suspend();
 
         this.currentIndex = nextIndex;
         if (this.isShuffle) this._markShufflePlayed(nextIndex);
@@ -3806,6 +3956,7 @@ export class AudioPlayer {
         this.crossfadeAudio.pause();
         this.crossfadeAudio.removeAttribute('src');
         this.crossfadeAudio.load();
+        peekAudioGraph(this.crossfadeAudio)?.suspend();
         this.audio.volume = session.volume;
         if (session.lightshowSwapped && this.lightShow) {
             this.lightShow.setAudioElement(this.audio);
@@ -3827,7 +3978,7 @@ export class AudioPlayer {
      * @param {HTMLElement} anchorBtn
      */
     showCrossfadeMenu(anchorBtn) {
-        document.getElementById('crossfade-menu')?.remove();
+        this._closeCrossfadeMenu?.();
 
         const menu = document.createElement('div');
         menu.id = 'crossfade-menu';
@@ -3896,13 +4047,20 @@ export class AudioPlayer {
         });
 
         // Close on outside click
+        let bindTimer = null;
         const outsideHandler = (e) => {
             if (!menu.contains(e.target) && e.target !== anchorBtn && !anchorBtn.contains(e.target)) {
-                menu.remove();
-                document.removeEventListener('click', outsideHandler);
+                closeMenu();
             }
         };
-        setTimeout(() => document.addEventListener('click', outsideHandler), 0);
+        const closeMenu = () => {
+            clearTimeout(bindTimer);
+            document.removeEventListener('click', outsideHandler);
+            menu.remove();
+            if (this._closeCrossfadeMenu === closeMenu) this._closeCrossfadeMenu = null;
+        };
+        this._closeCrossfadeMenu = closeMenu;
+        bindTimer = setTimeout(() => document.addEventListener('click', outsideHandler), 0);
     }
 
     /* ========================================================================
@@ -4506,15 +4664,42 @@ export class AudioPlayer {
         this._connectStreamRetryAt = Infinity; // signed out: stay closed
         clearTimeout(this._connectStartTimer);
         clearTimeout(this._connectAckTimer);
+        clearTimeout(this._connectFlashTimeout);
+        clearTimeout(this._fsCloseTimer);
+        this._fsCloseTimer = null;
+        clearTimeout(this._wordTimesPoll);
+        this._wordTimesPoll = null;
         clearInterval(this._connectHeartbeatTimer);
         clearInterval(this._connectPollTimer);
         this._connectHeartbeatTimer = null;
         this._connectPollTimer = null;
+        if (this._envelopeAbort) {
+            this._envelopeAbort.abort();
+            this._envelopeAbort = null;
+        }
+        this._stopLyricsFillLoop();
+        this._cancelCrossfade();
+        if (this.lightShow) {
+            this.lightShow.stop();
+        }
+        this.lightShowActive = false;
+        this.sleepTimer?.cancel();
+        if (this._connectChannel) {
+            try { this._connectChannel.close(); } catch (_) { /* best effort */ }
+            this._connectChannel = null;
+        }
+        this.hideQueueContextMenu();
+        this._closeSleepTimerMenu?.();
+        this._closeSpeedMenu?.();
+        this._closeEqMenu?.();
+        this._closeCrossfadeMenu?.();
         try {
             this.audio.pause();
             this.audio.removeAttribute('src');
             this.audio.load();
-            this.updatePlayButton();
+            peekAudioGraph(this.audio)?.suspend();
+            peekAudioGraph(this.crossfadeAudio)?.suspend();
+            this._updatePlayPauseIcon();
         } catch (_) { /* best effort */ }
         try { this.clearPlaybackState(); } catch (_) { /* best effort */ }
     }

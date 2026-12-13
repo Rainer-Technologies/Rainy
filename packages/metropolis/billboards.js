@@ -181,6 +181,8 @@ export class Billboards {
     }
 
     dispose() {
+        this.uniforms.uCover.value = null;
+        this.uniforms.uHasCover.value = 0;
         this._blank.dispose();
         this.geometry.dispose();
         this.material.dispose();

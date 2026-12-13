@@ -18,6 +18,7 @@ import { useMusicService } from '../services/music.js';
 const TYPING_PING_MS = 3000;
 const RECONNECT_MS = 60000;
 const PICKER_LIMIT = 30;
+const MAX_THREAD_MESSAGES = 500;
 
 const esc = (value) => Utils.escapeHtml(value);
 
@@ -132,6 +133,9 @@ export class ChatModule {
         const looking = this.openFriendId === friendId && this._threadVisible();
         if (this.openFriendId === friendId && !this.messages.some(m => m.id === message.id)) {
             this.messages.push(message);
+            if (this.messages.length > MAX_THREAD_MESSAGES) {
+                this.messages.splice(0, this.messages.length - MAX_THREAD_MESSAGES);
+            }
             this._appendMessage(message);
             if (message.kind === 'listen_invite') this._closeOlderListenCards(message);
         }
@@ -351,7 +355,8 @@ export class ChatModule {
     async _loadThread(friendId, { keepScroll = false } = {}) {
         const res = await useChatService().messages(friendId);
         if (res.error || this.openFriendId !== friendId) return;
-        this.messages = res.value.messages;
+        const msgs = res.value.messages || [];
+        this.messages = msgs.length > MAX_THREAD_MESSAGES ? msgs.slice(-MAX_THREAD_MESSAGES) : msgs;
         this.readByFriend = res.value.read_by_friend || 0;
         this._renderMessages({ keepScroll });
         this._markRead(friendId);
@@ -408,6 +413,13 @@ export class ChatModule {
         holder.innerHTML = this._messageHtml(message);
         const node = holder.firstElementChild;
         if (seen) box.insertBefore(node, seen); else box.appendChild(node);
+        const messageNodes = box.querySelectorAll('.chat-message');
+        if (messageNodes.length > MAX_THREAD_MESSAGES) {
+            const excess = messageNodes.length - MAX_THREAD_MESSAGES;
+            for (let i = 0; i < excess; i++) {
+                messageNodes[i].remove();
+            }
+        }
         this._paintSeen();
         if (stick) box.scrollTop = box.scrollHeight;
     }

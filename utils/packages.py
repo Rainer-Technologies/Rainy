@@ -383,31 +383,48 @@ class PackageKind:
         # A page asks for several files at once: only one request unpacks, the
         # others wait for it (two unpacking at once would pull the folder from
         # under each other's feet).
-        with _unpack_lock(dest):
-            if os.path.isfile(os.path.join(dest, self.manifest_name)):
+        lock = _unpack_lock(dest)
+        unpacked_ok = False
+        try:
+            with lock:
+                if os.path.isfile(os.path.join(dest, self.manifest_name)):
+                    unpacked_ok = True
+                    return dest
+                data = load_package()
+                if not data:
+                    return None
+                self.extract_package(bytes(data), dest)
+                self.prune_cache(pkg_id, keep=digest)
+                unpacked_ok = True
                 return dest
-            data = load_package()
-            if not data:
-                return None
-            self.extract_package(bytes(data), dest)
-            self.prune_cache(pkg_id, keep=digest)
-            return dest
+        finally:
+            if not unpacked_ok:
+                with _locks_guard:
+                    if _locks.get(dest) is lock and not lock.locked():
+                        _locks.pop(dest, None)
 
     def prune_cache(self, pkg_id, keep=None):
         """Drop the unpacked copies of a package (all but the revision in ``keep``)."""
         base = os.path.join(getattr(Config, self.cache_attr), pkg_id)
-        if not os.path.isdir(base):
-            return
         keep_rev = revision(keep) if keep else None
-        for name in os.listdir(base):
-            if keep_rev and name == keep_rev:
-                continue
-            target = os.path.join(base, name)
-            shutil.rmtree(target, ignore_errors=True)
-            with _locks_guard:
-                _locks.pop(target, None)
-        if not keep:
-            shutil.rmtree(base, ignore_errors=True)
+        keep_target = os.path.join(base, keep_rev) if keep_rev else None
+        if os.path.isdir(base):
+            for name in os.listdir(base):
+                if keep_rev and name == keep_rev:
+                    continue
+                target = os.path.join(base, name)
+                shutil.rmtree(target, ignore_errors=True)
+            if not keep:
+                shutil.rmtree(base, ignore_errors=True)
+        prefix = base + os.sep
+        with _locks_guard:
+            for path_key in list(_locks):
+                if (
+                    (path_key == base or path_key.startswith(prefix))
+                    and path_key != keep_target
+                    and not _locks[path_key].locked()
+                ):
+                    _locks.pop(path_key, None)
 
     # -- development
 

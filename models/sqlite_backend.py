@@ -279,12 +279,25 @@ def _translate_create_table(sql):
     return [head] + statements
 
 
-@lru_cache(maxsize=1024)
-def translate(sql):
-    """MySQL statement -> list of SQLite statements (usually one)."""
+_TRANSLATE_CACHE_MAX_LEN = 2048
+
+
+def _translate_impl(sql):
     if _CREATE_TABLE.match(sql):
         return tuple(_translate_create_table(sql))
     return (_translate_dml(sql),)
+
+
+@lru_cache(maxsize=1024)
+def _translate_cached(sql):
+    return _translate_impl(sql)
+
+
+def translate(sql):
+    """MySQL statement -> list of SQLite statements (usually one)."""
+    if len(sql) <= _TRANSLATE_CACHE_MAX_LEN:
+        return _translate_cached(sql)
+    return _translate_impl(sql)
 
 
 # ── mysql-connector-shaped wrappers ─────────────────────────────────

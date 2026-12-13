@@ -15,6 +15,7 @@ This module:
     with an error that typically means "yt-dlp is outdated" (rate-limited),
     so callers can retry once with the new version.
 """
+import gc
 import importlib
 import importlib.metadata
 import json
@@ -45,6 +46,8 @@ _OUTDATED_PATTERNS = re.compile(
 
 _state_lock = threading.Lock()
 _update_lock = threading.Lock()
+_reload_lock = threading.Lock()
+_worker_lock = threading.Lock()
 _status = {
     'latest': None,
     'last_check': None,
@@ -83,9 +86,9 @@ def _norm(v):
 
 def latest_version(timeout=10):
     import requests
-    r = requests.get(PYPI_URL, timeout=timeout)
-    r.raise_for_status()
-    return r.json()['info']['version']
+    with requests.get(PYPI_URL, timeout=timeout) as r:
+        r.raise_for_status()
+        return r.json()['info']['version']
 
 
 def _has_ejs():
@@ -123,16 +126,18 @@ def base_opts():
 
 def _fresh_module():
     """Import yt_dlp, reloading it if pip replaced it since it was loaded."""
-    disk = installed_version()
-    loaded = loaded_version()
-    if loaded and disk and _norm(disk) != _norm(loaded):
-        for name in list(sys.modules):
-            if name == 'yt_dlp' or name.startswith('yt_dlp.') or name == 'yt_dlp_ejs' or name.startswith('yt_dlp_ejs.'):
-                del sys.modules[name]
-        importlib.invalidate_caches()
-        print(f"[yt-dlp] reloaded {loaded} -> {disk}")
-    import yt_dlp
-    return yt_dlp
+    with _reload_lock:
+        disk = installed_version()
+        loaded = loaded_version()
+        if loaded and disk and _norm(disk) != _norm(loaded):
+            for name in list(sys.modules):
+                if name == 'yt_dlp' or name.startswith('yt_dlp.') or name == 'yt_dlp_ejs' or name.startswith('yt_dlp_ejs.'):
+                    del sys.modules[name]
+            importlib.invalidate_caches()
+            gc.collect()
+            print(f"[yt-dlp] reloaded {loaded} -> {disk}")
+        import yt_dlp
+        return yt_dlp
 
 
 def YoutubeDL(opts=None):  # noqa: N802 — mirrors yt_dlp.YoutubeDL
@@ -298,7 +303,8 @@ def start_worker():
     global _worker
     if os.environ.get('RAINY_YTDLP_AUTO_UPDATE', '1') == '0':
         return
-    if _worker is not None and _worker.is_alive():
-        return
-    _worker = threading.Thread(target=_loop, name='ytdlp-updater', daemon=True)
-    _worker.start()
+    with _worker_lock:
+        if _worker is not None and _worker.is_alive():
+            return
+        _worker = threading.Thread(target=_loop, name='ytdlp-updater', daemon=True)
+        _worker.start()

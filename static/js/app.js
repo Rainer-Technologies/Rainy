@@ -6,7 +6,7 @@ import { Result } from './helper/result.js';
 import { Router, View } from './helper/router.js';
 import { setIcon } from './helper/icons.js';
 import { Library } from './modules/library.js';
-import { LibraryStage, wireHorizontalShelf } from './modules/libraryStage.js';
+import { LibraryStage, wireHorizontalShelf, cleanupHorizontalShelves } from './modules/libraryStage.js';
 import { LibraryWatcher } from './modules/libraryWatcher.js';
 import { Playlists, playlistDisplayName } from './modules/playlists.js';
 import { SidebarResizer } from './modules/sidebarResize.js';
@@ -95,6 +95,8 @@ export class RainyApp {
         this._libraryScrollTop = 0;
         this._routingStarted = false;
         this._settingsReturnPath = null;
+        this._artistGridAbort = null;
+        this._artistMetaCache = new Map();
         // Picks up songs/playlists added elsewhere (other tabs, devices,
         // users, background imports) without a reload.
         this.libraryWatcher = new LibraryWatcher(this);
@@ -1340,38 +1342,48 @@ export class RainyApp {
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
+            let streamDone = false;
 
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                const lines = buffer.split('\n');
-                buffer = lines.pop();
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-                    const msg = JSON.parse(line);
-
-                    if (msg.type === 'start') {
-                        progressText.textContent = msg.total === 0
-                            ? t('All artists already have images!')
-                            : t('Scraping {current} / {total} artists...', { current: 0, total: msg.total });
-                    } else if (msg.type === 'progress') {
-                        const pct = Math.round((msg.current / msg.total) * 100);
-                        progressBar.style.width = `${pct}%`;
-                        progressText.textContent = t('Scraping {current} / {total} — {artist}', { current: msg.current, total: msg.total, artist: msg.artist });
-                    } else if (msg.type === 'done') {
-                        progress?.classList.add('hidden');
-                        document.getElementById('scrape-artists-scraped').textContent = msg.scraped;
-                        document.getElementById('scrape-artists-skipped').textContent = msg.skipped;
-                        document.getElementById('scrape-artists-failed').textContent = msg.failed;
-                        result?.classList.remove('hidden');
-                        this.showToast(t('Scraped {count} artist images', { count: msg.scraped }), 'success');
-                    } else if (msg.type === 'error') {
-                        progressText.textContent = t('Error: {message}', { message: t(msg.error) });
-                        this.showToast(t('Scrape failed: {message}', { message: t(msg.error) }), 'error');
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        streamDone = true;
+                        break;
                     }
+                    buffer += decoder.decode(value, { stream: true });
+
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop();
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        const msg = JSON.parse(line);
+
+                        if (msg.type === 'start') {
+                            progressText.textContent = msg.total === 0
+                                ? t('All artists already have images!')
+                                : t('Scraping {current} / {total} artists...', { current: 0, total: msg.total });
+                        } else if (msg.type === 'progress') {
+                            const pct = Math.round((msg.current / msg.total) * 100);
+                            progressBar.style.width = `${pct}%`;
+                            progressText.textContent = t('Scraping {current} / {total} — {artist}', { current: msg.current, total: msg.total, artist: msg.artist });
+                        } else if (msg.type === 'done') {
+                            progress?.classList.add('hidden');
+                            document.getElementById('scrape-artists-scraped').textContent = msg.scraped;
+                            document.getElementById('scrape-artists-skipped').textContent = msg.skipped;
+                            document.getElementById('scrape-artists-failed').textContent = msg.failed;
+                            result?.classList.remove('hidden');
+                            this.showToast(t('Scraped {count} artist images', { count: msg.scraped }), 'success');
+                        } else if (msg.type === 'error') {
+                            progressText.textContent = t('Error: {message}', { message: t(msg.error) });
+                            this.showToast(t('Scrape failed: {message}', { message: t(msg.error) }), 'error');
+                        }
+                    }
+                }
+            } finally {
+                if (!streamDone) {
+                    reader.cancel().catch(() => {});
                 }
             }
         } catch (e) {
@@ -1402,38 +1414,48 @@ export class RainyApp {
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
+            let streamDone = false;
 
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                const lines = buffer.split('\n');
-                buffer = lines.pop();
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-                    const msg = JSON.parse(line);
-
-                    if (msg.type === 'start') {
-                        progressText.textContent = msg.total === 0
-                            ? t('All artists already have descriptions!')
-                            : t('Scraping {current} / {total} artists...', { current: 0, total: msg.total });
-                    } else if (msg.type === 'progress') {
-                        const pct = Math.round((msg.current / msg.total) * 100);
-                        progressBar.style.width = `${pct}%`;
-                        progressText.textContent = t('Scraping {current} / {total} — {artist}', { current: msg.current, total: msg.total, artist: msg.artist });
-                    } else if (msg.type === 'done') {
-                        progress?.classList.add('hidden');
-                        document.getElementById('scrape-descriptions-scraped').textContent = msg.scraped;
-                        document.getElementById('scrape-descriptions-skipped').textContent = msg.skipped;
-                        document.getElementById('scrape-descriptions-failed').textContent = msg.failed;
-                        result?.classList.remove('hidden');
-                        this.showToast(t('Scraped {count} artist bios', { count: msg.scraped }), 'success');
-                    } else if (msg.type === 'error') {
-                        progressText.textContent = t('Error: {message}', { message: t(msg.error) });
-                        this.showToast(t('Scrape failed: {message}', { message: t(msg.error) }), 'error');
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        streamDone = true;
+                        break;
                     }
+                    buffer += decoder.decode(value, { stream: true });
+
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop();
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        const msg = JSON.parse(line);
+
+                        if (msg.type === 'start') {
+                            progressText.textContent = msg.total === 0
+                                ? t('All artists already have descriptions!')
+                                : t('Scraping {current} / {total} artists...', { current: 0, total: msg.total });
+                        } else if (msg.type === 'progress') {
+                            const pct = Math.round((msg.current / msg.total) * 100);
+                            progressBar.style.width = `${pct}%`;
+                            progressText.textContent = t('Scraping {current} / {total} — {artist}', { current: msg.current, total: msg.total, artist: msg.artist });
+                        } else if (msg.type === 'done') {
+                            progress?.classList.add('hidden');
+                            document.getElementById('scrape-descriptions-scraped').textContent = msg.scraped;
+                            document.getElementById('scrape-descriptions-skipped').textContent = msg.skipped;
+                            document.getElementById('scrape-descriptions-failed').textContent = msg.failed;
+                            result?.classList.remove('hidden');
+                            this.showToast(t('Scraped {count} artist bios', { count: msg.scraped }), 'success');
+                        } else if (msg.type === 'error') {
+                            progressText.textContent = t('Error: {message}', { message: t(msg.error) });
+                            this.showToast(t('Scrape failed: {message}', { message: t(msg.error) }), 'error');
+                        }
+                    }
+                }
+            } finally {
+                if (!streamDone) {
+                    reader.cancel().catch(() => {});
                 }
             }
         } catch (e) {
@@ -1556,10 +1578,12 @@ export class RainyApp {
 
         // Keep polling while there's an active job and the Jobs section is open
         const jobsSection = document.getElementById('settings-section-jobs');
+        const settingsPage = document.getElementById('settings-page');
         const jobsOpen = jobsSection && jobsSection.classList.contains('active');
-        const settingsOpen = !document.getElementById('settings-page').classList.contains('hidden');
+        const settingsOpen = Boolean(this.user) && settingsPage && !settingsPage.classList.contains('hidden') && !settingsPage.classList.contains('closing');
+        clearTimeout(this._importJobsPollTimer);
+        this._importJobsPollTimer = null;
         if (queue.length > 0 && jobsOpen && settingsOpen) {
-            clearTimeout(this._importJobsPollTimer);
             this._importJobsPollTimer = setTimeout(() => this.loadImportJobs(), 1500);
         }
     }
@@ -1719,9 +1743,11 @@ export class RainyApp {
         fill(historyEl, history, 'No lyrics jobs yet.');
 
         const jobsSection = document.getElementById('settings-section-jobs');
+        const settingsPage = document.getElementById('settings-page');
         const jobsOpen = jobsSection && jobsSection.classList.contains('active');
-        const settingsOpen = !document.getElementById('settings-page').classList.contains('hidden');
+        const settingsOpen = Boolean(this.user) && settingsPage && !settingsPage.classList.contains('hidden') && !settingsPage.classList.contains('closing');
         clearTimeout(this._lyricsJobsPollTimer);
+        this._lyricsJobsPollTimer = null;
         if (queue.length > 0 && jobsOpen && settingsOpen) {
             this._lyricsJobsPollTimer = setTimeout(() => this.loadLyricsJobs(), 1500);
         }
@@ -1774,9 +1800,11 @@ export class RainyApp {
         fill(historyEl, history, 'No light show jobs yet.');
 
         const jobsSection = document.getElementById('settings-section-jobs');
+        const settingsPage = document.getElementById('settings-page');
         const jobsOpen = jobsSection && jobsSection.classList.contains('active');
-        const settingsOpen = !document.getElementById('settings-page').classList.contains('hidden');
+        const settingsOpen = Boolean(this.user) && settingsPage && !settingsPage.classList.contains('hidden') && !settingsPage.classList.contains('closing');
         clearTimeout(this._lightshowJobsPollTimer);
+        this._lightshowJobsPollTimer = null;
         if (queue.length > 0 && jobsOpen && settingsOpen) {
             this._lightshowJobsPollTimer = setTimeout(() => this.loadLightshowJobs(), 1500);
         }
@@ -1839,12 +1867,25 @@ export class RainyApp {
             'No analysis jobs yet.');
 
         const jobsSection = document.getElementById('settings-section-jobs');
+        const settingsPage = document.getElementById('settings-page');
         const jobsOpen = jobsSection && jobsSection.classList.contains('active');
-        const settingsOpen = !document.getElementById('settings-page').classList.contains('hidden');
+        const settingsOpen = Boolean(this.user) && settingsPage && !settingsPage.classList.contains('hidden') && !settingsPage.classList.contains('closing');
         clearTimeout(this._enrichJobsPollTimer);
+        this._enrichJobsPollTimer = null;
         if (queue.length > 0 && jobsOpen && settingsOpen) {
             this._enrichJobsPollTimer = setTimeout(() => this.loadEnrichJobs(), 1500);
         }
+    }
+
+    _clearJobsPollTimers() {
+        clearTimeout(this._importJobsPollTimer);
+        this._importJobsPollTimer = null;
+        clearTimeout(this._lyricsJobsPollTimer);
+        this._lyricsJobsPollTimer = null;
+        clearTimeout(this._lightshowJobsPollTimer);
+        this._lightshowJobsPollTimer = null;
+        clearTimeout(this._enrichJobsPollTimer);
+        this._enrichJobsPollTimer = null;
     }
 
     async runEnrichBackfill(force) {
@@ -1959,6 +2000,7 @@ export class RainyApp {
             loadingState.classList.remove('hidden');
             emptyState.classList.add('hidden');
             Library.cancelProgressiveRender(songsGrid);
+            cleanupHorizontalShelves(songsGrid);
             songsGrid.innerHTML = '';
             const listContent = document.getElementById('songs-list-content');
             Library.cancelProgressiveRender(listContent);
@@ -2077,7 +2119,10 @@ export class RainyApp {
         const query = document.getElementById('search-input')?.value || '';
 
         if (allSongs.length === 0) {
-            document.getElementById('songs-grid').innerHTML = '';
+            const songsGrid = document.getElementById('songs-grid');
+            Library.cancelProgressiveRender(songsGrid);
+            cleanupHorizontalShelves(songsGrid);
+            if (songsGrid) songsGrid.innerHTML = '';
             document.getElementById('songs-list-content').innerHTML = '';
         } else if (query.trim()) {
             this.handleSearch(query);
@@ -2304,6 +2349,7 @@ export class RainyApp {
         songsGrid.classList.remove('hidden');
         songsList.classList.add('hidden');
 
+        cleanupHorizontalShelves(songsGrid);
         Library.renderSections(
             songsGrid,
             this.sections,
@@ -2381,6 +2427,7 @@ export class RainyApp {
             songs: this.filteredSongs
         };
 
+        cleanupHorizontalShelves(songsGrid);
         Library.renderSections(
             songsGrid,
             [section],
@@ -2591,9 +2638,30 @@ export class RainyApp {
         window.friendsModule?.stop();
         window.chatModule?.stop();
         window.listenModule?.stop();
+        this._clearJobsPollTimers();
+        this._artistGridAbort?.abort();
+        this._artistGridAbort = null;
+        this._artistMetaCache?.clear();
+        window.insightsView?.resetSession?.();
+        document.querySelector('rainy-connect-modal')?.hide?.();
+        const songsGrid = document.getElementById('songs-grid');
+        if (songsGrid) {
+            Library.cancelProgressiveRender(songsGrid);
+            cleanupHorizontalShelves(songsGrid);
+            songsGrid.innerHTML = '';
+        }
         this.user = null;
         this.songs = [];
         this.filteredSongs = [];
+        this.librarySongs = [];
+        this.librarySections = [];
+        this.sections = [];
+        this.playlists = [];
+        this.coverVersion = {};
+        this.coverOverride = {};
+        this._settingsSearchIndex = null;
+        window.newViews?.resetCache?.();
+        window.newViews?.mixes?.resetSession?.();
         this._playingSongId = null;
         this._libraryDomReusable = false;
         this._libraryScrollTop = 0;
@@ -2930,11 +2998,11 @@ export class RainyApp {
             colorInput.value = selectedColor;
 
             // Live color preview when using color picker
-            colorInput.addEventListener('input', (e) => {
+            colorInput.oninput = (e) => {
                 updateIconPreview(e.target.value);
                 // Update preset selection
                 colorPresets?.querySelectorAll('.color-preset').forEach(b => b.classList.remove('selected'));
-            });
+            };
         }
 
         // Populate color presets
@@ -4578,7 +4646,9 @@ export class RainyApp {
             return this.navigateTo(returnPath, { replace: true, keepFullscreen: true });
         }
 
+        this._clearJobsPollTimers();
         this._clearSettingsSearch();
+        this._settingsSearchIndex = null;
         const settingsPage = document.getElementById('settings-page');
         if (settingsPage) {
             settingsPage.classList.add('closing');
@@ -5379,7 +5449,22 @@ export class RainyApp {
             if (clearBtn) clearBtn.classList.add('hidden');
         }
 
+        const ARTIST_META_CACHE_MAX = 200;
+        const applyArtistAvatar = (card, artistName, data) => {
+            if (!data?.image_url || !card.isConnected) return;
+            const avatar = card.querySelector('.artist-circle-avatar');
+            if (avatar) {
+                avatar.style.background = 'none';
+                avatar.innerHTML = `<img src="${Utils.escapeHtml(data.image_url)}" alt="${Utils.escapeHtml(artistName)}" style="width:100%; height:100%; object-fit:cover;">`;
+            }
+        };
+
         const renderGrid = (filterQuery = '') => {
+            this._artistGridAbort?.abort();
+            const controller = new AbortController();
+            this._artistGridAbort = controller;
+            const { signal } = controller;
+
             const query = filterQuery.toLowerCase().trim();
             const filteredKeys = sortedArtistKeys.filter(key => key.includes(query));
 
@@ -5421,18 +5506,30 @@ export class RainyApp {
                 const artistName = card.dataset.artist;
                 const key = artistName.trim().toLowerCase();
 
-                // Fetch custom artist metadata (bio/image) asynchronously
-                fetch(`/api/music/artists/${encodeURIComponent(artistName)}`)
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.image_url) {
-                            const avatar = card.querySelector('.artist-circle-avatar');
-                            if (avatar) {
-                                avatar.style.background = 'none';
-                                avatar.innerHTML = `<img src="${Utils.escapeHtml(data.image_url)}" alt="${Utils.escapeHtml(artistName)}" style="width:100%; height:100%; object-fit:cover;">`;
+                if (this._artistMetaCache.has(key)) {
+                    const cached = this._artistMetaCache.get(key);
+                    this._artistMetaCache.delete(key);
+                    this._artistMetaCache.set(key, cached);
+                    applyArtistAvatar(card, artistName, cached);
+                } else {
+                    // Fetch custom artist metadata (bio/image) asynchronously
+                    fetch(`/api/music/artists/${encodeURIComponent(artistName)}`, { signal })
+                        .then(res => (res.ok ? res.json() : null))
+                        .then(data => {
+                            if (data) {
+                                if (this._artistMetaCache.size >= ARTIST_META_CACHE_MAX) {
+                                    const oldest = this._artistMetaCache.keys().next().value;
+                                    this._artistMetaCache.delete(oldest);
+                                }
+                                this._artistMetaCache.set(key, data);
                             }
-                        }
-                    }).catch(err => Logger.error(err));
+                            if (signal.aborted || !card.isConnected) return;
+                            applyArtistAvatar(card, artistName, data);
+                        })
+                        .catch(err => {
+                            if (err?.name !== 'AbortError') Logger.error(err);
+                        });
+                }
 
                 card.addEventListener('click', () => {
                     this.switchToArtistsView(artistName);

@@ -67,11 +67,17 @@ export class ClassicEnvironment {
 
     unmount() {
         this._setStage(false);
-        this.renderer.clear();
-        this.canvas.style.filter = 'none';
-        this.canvas.classList.add('hidden');
-        this.stage.destroy();
-        this.stage = null;
+        if (this.renderer) this.renderer.clear();
+        if (this.canvas) {
+            this.canvas.style.filter = 'none';
+            this.canvas.classList.add('hidden');
+            this.canvas.width = 0;
+            this.canvas.height = 0;
+        }
+        if (this.stage) {
+            this.stage.destroy();
+            this.stage = null;
+        }
     }
 
     setScore(score) {

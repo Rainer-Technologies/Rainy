@@ -19,6 +19,8 @@ Environment:
 """
 import os
 import re
+import shutil
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -138,14 +140,48 @@ def _softmask_t(X, X_ref):
 
 def _hpss_gpu(S, win_harm, win_perc, device):
     torch = _torch
-    with torch.no_grad():
-        x = torch.from_numpy(np.ascontiguousarray(S)).to(device)
-        harm = _median_last(x, win_harm)
-        perc = _median_last(x.t().contiguous(), win_perc).t().contiguous()
-        H = (x * _softmask_t(harm, perc)).cpu().numpy()
-        P = (x * _softmask_t(perc, harm)).cpu().numpy()
+    x = harm = perc = None
+    try:
+        with torch.no_grad():
+            x = torch.from_numpy(np.ascontiguousarray(S)).to(device)
+            harm = _median_last(x, win_harm)
+            perc = _median_last(x.t().contiguous(), win_perc).t().contiguous()
+            H = (x * _softmask_t(harm, perc)).cpu().numpy()
+            P = (x * _softmask_t(perc, harm)).cpu().numpy()
+        return H, P
+    finally:
         del x, harm, perc
-    return H, P
+        try:
+            torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def release_accelerator_cache():
+    """Release cached GPU allocator memory without importing torch."""
+    torch = sys.modules.get('torch')
+    if torch is None:
+        return
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _host_has_gpu():
+    """Cheap OS probe so auto mode avoids importing torch (~200-400 MB) on CPU-only hosts."""
+    if sys.platform.startswith('linux'):
+        return (
+            os.path.exists('/dev/nvidia0')
+            or os.path.exists('/dev/nvidiactl')
+            or os.path.exists('/dev/kfd')
+            or shutil.which('nvidia-smi') is not None
+        )
+    if sys.platform == 'darwin':
+        # Only CUDA is implemented in _select_backend(); Apple Silicon MPS is not used here.
+        return False
+    return shutil.which('nvidia-smi') is not None
 
 
 # ------------------------------------------------------------ GPU selection
@@ -204,6 +240,8 @@ def _select_backend():
     cpu = {'device': 'cpu', 'name': f'CPU x{_cpu_threads()} threads', 'note': ''}
     if want == 'cpu':
         return {**cpu, 'note': 'forced by RAINY_LIGHTSHOW_DEVICE=cpu'}
+    if want == 'auto' and 'torch' not in sys.modules and not _host_has_gpu():
+        return {**cpu, 'note': 'no GPU device detected on host (skipped PyTorch import)'}
     try:
         import torch
         _torch = torch
@@ -270,12 +308,14 @@ def hpss(S, kernel_size=(17, 31)):
         try:
             return _hpss_gpu(S, win_harm, win_perc, be['device'])
         except Exception as e:  # noqa: BLE001
-            try:
-                _torch.cuda.empty_cache()
-            except Exception:  # noqa: BLE001
-                pass
             if isinstance(e, getattr(_torch.cuda, 'OutOfMemoryError', ())):
                 _log('GPU out of memory on this track, using CPU for it')
             else:
                 _disable_gpu(f'{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ""}')
+        finally:
+            try:
+                if _torch is not None:
+                    _torch.cuda.empty_cache()
+            except Exception:  # noqa: BLE001
+                pass
     return _hpss_cpu(S, win_harm, win_perc)

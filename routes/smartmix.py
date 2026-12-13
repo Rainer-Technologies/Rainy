@@ -150,8 +150,12 @@ def list_mixes(user_id):
     refresh = request.args.get('refresh') in ('1', 'true')
     with _mix_cache_lock:
         hit = _mix_cache.get(user_id)
-        if hit and not refresh and time.time() - hit['ts'] < _MIX_TTL:
-            return jsonify({'mixes': hit['mixes'], 'cached': True})
+        if hit:
+            if time.time() - hit['ts'] < _MIX_TTL:
+                if not refresh:
+                    return jsonify({'mixes': hit['mixes'], 'cached': True})
+            else:
+                _mix_cache.pop(user_id, None)
 
     seed = random.randrange(1 << 30)
     try:
@@ -166,8 +170,12 @@ def list_mixes(user_id):
         print(f"[smartmix] mix generation failed: {e}")
         return jsonify({'error': 'Could not build mixes right now'}), 500
 
+    now = time.time()
     with _mix_cache_lock:
-        _mix_cache[user_id] = {'ts': time.time(), 'seed': seed, 'mixes': mixes}
+        expired = [u for u, v in _mix_cache.items() if now - v['ts'] >= _MIX_TTL]
+        for u in expired:
+            _mix_cache.pop(u, None)
+        _mix_cache[user_id] = {'ts': now, 'seed': seed, 'mixes': mixes}
         if len(_mix_cache) > 200:
             oldest = min(_mix_cache, key=lambda u: _mix_cache[u]['ts'])
             _mix_cache.pop(oldest, None)

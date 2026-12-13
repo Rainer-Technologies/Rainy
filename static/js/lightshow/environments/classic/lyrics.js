@@ -152,7 +152,10 @@ export class StageLyrics {
         this._fs = 0;
         this._lastTr = '';
         this.stack.textContent = '';
-        for (const a of this.adlibs) a.el = null;
+        for (const a of this.adlibs) {
+            a.el = null;
+            a.wordEls = null;
+        }
         this.adlibLayer.textContent = '';
         this.notes.textContent = '';
         this._noteCount = 0;
@@ -593,6 +596,7 @@ export class StageLyrics {
             else if (!live && a.el) {
                 a.el.remove();
                 a.el = null;
+                a.wordEls = null;
             }
             if (!a.el) continue;
             for (let k = 0; k < a.words.length; k++) {

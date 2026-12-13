@@ -571,20 +571,35 @@ class MobileStageHost {
     this._envWanted = id;
     this._envDef = def;
     const token = ++this._envToken;
+    if (this._mountAbort) {
+      this._mountAbort.abort();
+      this._mountAbort = null;
+    }
     if (this.env && this.envId === id && this._stage && this._stage.def === def) return;
     this._flushRetired();
 
     let env = null, stage = null;
+    const mountAbort = new AbortController();
+    this._mountAbort = mountAbort;
+    let cleanedUp = false;
     const giveUp = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      mountAbort.abort();
+      if (this._mountAbort === mountAbort) this._mountAbort = null;
       if (env) { try { env.unmount(); } catch (_) {} }
       if (stage) stage.dispose();
     };
     try {
       post('envLoading', { id, name: def.name });
       const Env = await withTimeout(def.load(), ENV_LOAD_MS, 'loading');
-      if (token !== this._envToken) return;
+      if (token !== this._envToken) {
+        giveUp();
+        return;
+      }
       if (typeof Env !== 'function') throw new Error('Package does not export an environment class');
       stage = this._createStage(def);
+      stage.ctx.signal = mountAbort.signal;
       await stage.loadStyles();
       if (token !== this._envToken) {
         giveUp();
@@ -600,11 +615,28 @@ class MobileStageHost {
         this._unmount(prev);
       }
       env = new Env();
-      await withTimeout(Promise.resolve(env.mount(stage.ctx)), ENV_LOAD_MS, 'mounting');
+      let mountPromise;
+      try {
+        mountPromise = Promise.resolve(env.mount(stage.ctx));
+      } catch (syncErr) {
+        mountPromise = Promise.reject(syncErr);
+      }
+      mountPromise.then(() => {
+        if (cleanedUp || token !== this._envToken) {
+          try { env.unmount(); } catch (_) {}
+          if (stage) stage.dispose();
+        }
+      }, () => {
+        if (cleanedUp || token !== this._envToken) {
+          if (stage) stage.dispose();
+        }
+      });
+      await withTimeout(mountPromise, ENV_LOAD_MS, 'mounting');
       if (token !== this._envToken) {
         giveUp();
         return;
       }
+      if (this._mountAbort === mountAbort) this._mountAbort = null;
     } catch (e) {
       giveUp();
       if (token === this._envToken) this._environmentFailed(id, e);
@@ -671,6 +703,10 @@ class MobileStageHost {
 
   _dropEnvironment() {
     this._envToken++;
+    if (this._mountAbort) {
+      this._mountAbort.abort();
+      this._mountAbort = null;
+    }
     this._envWanted = '';
     this._envDef = null;
     this._flushRetired();

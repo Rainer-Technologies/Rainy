@@ -1,5 +1,6 @@
 import os
 import secrets
+import threading
 from datetime import timedelta
 
 from flask import Flask, send_from_directory
@@ -208,6 +209,7 @@ def init_app():
     print("=" * 40)
 
 
+_worker_start_lock = threading.Lock()
 _import_worker_started = False
 _enrichment_worker_started = False
 _sync_worker_started = False
@@ -223,9 +225,11 @@ def _ensure_import_worker():
     """Start the background import worker once, in the request-serving process."""
     global _import_worker_started
     if not _import_worker_started:
-        _import_worker_started = True
-        from utils import job_worker
-        job_worker.start_worker()
+        with _worker_start_lock:
+            if not _import_worker_started:
+                _import_worker_started = True
+                from utils import job_worker
+                job_worker.start_worker()
 
 
 @app.before_request
@@ -233,9 +237,11 @@ def _ensure_enrichment_worker():
     """Start the background enrichment worker once, in the request-serving process."""
     global _enrichment_worker_started
     if not _enrichment_worker_started:
-        _enrichment_worker_started = True
-        from utils import enrichment_worker
-        enrichment_worker.start_worker()
+        with _worker_start_lock:
+            if not _enrichment_worker_started:
+                _enrichment_worker_started = True
+                from utils import enrichment_worker
+                enrichment_worker.start_worker()
 
 
 @app.before_request
@@ -243,9 +249,11 @@ def _ensure_lightshow_worker():
     """Start the light show analysis worker once, in the request-serving process."""
     global _lightshow_worker_started
     if not _lightshow_worker_started:
-        _lightshow_worker_started = True
-        from utils import lightshow_worker
-        lightshow_worker.start_worker()
+        with _worker_start_lock:
+            if not _lightshow_worker_started:
+                _lightshow_worker_started = True
+                from utils import lightshow_worker
+                lightshow_worker.start_worker()
 
 
 @app.before_request
@@ -253,9 +261,11 @@ def _ensure_lyrics_worker():
     """Start the lyrics analysis worker once, in the request-serving process."""
     global _lyrics_worker_started
     if not _lyrics_worker_started:
-        _lyrics_worker_started = True
-        from utils import lyrics_worker
-        lyrics_worker.start_worker()
+        with _worker_start_lock:
+            if not _lyrics_worker_started:
+                _lyrics_worker_started = True
+                from utils import lyrics_worker
+                lyrics_worker.start_worker()
 
 
 @app.before_request
@@ -263,9 +273,11 @@ def _ensure_ytdlp_updater():
     """Keep yt-dlp current (YouTube breaks outdated versions every few weeks)."""
     global _ytdlp_worker_started
     if not _ytdlp_worker_started:
-        _ytdlp_worker_started = True
-        from utils import ytdlp_manager
-        ytdlp_manager.start_worker()
+        with _worker_start_lock:
+            if not _ytdlp_worker_started:
+                _ytdlp_worker_started = True
+                from utils import ytdlp_manager
+                ytdlp_manager.start_worker()
 
 
 @app.before_request
@@ -273,18 +285,23 @@ def _ensure_sync_worker():
     """Start the playlist sync worker (periodic mirror of remote playlists)."""
     global _sync_worker_started
     if not _sync_worker_started:
-        _sync_worker_started = True
-        from utils import playlist_sync_worker
-        playlist_sync_worker.start_worker()
+        with _worker_start_lock:
+            if not _sync_worker_started:
+                _sync_worker_started = True
+                from utils import playlist_sync_worker
+                playlist_sync_worker.start_worker()
+
 
 @app.before_request
 def _ensure_radio_worker():
     """Start the song radio workers (downloads ahead of playback)."""
     global _radio_worker_started
     if not _radio_worker_started:
-        _radio_worker_started = True
-        from utils import radio_worker
-        radio_worker.start_worker()
+        with _worker_start_lock:
+            if not _radio_worker_started:
+                _radio_worker_started = True
+                from utils import radio_worker
+                radio_worker.start_worker()
 
 
 @app.before_request
@@ -292,9 +309,11 @@ def _ensure_wrapped_worker():
     """Start the Remotion Wrapped video renderer worker."""
     global _wrapped_worker_started
     if not _wrapped_worker_started:
-        _wrapped_worker_started = True
-        from utils import wrapped_worker
-        wrapped_worker.start_worker()
+        with _worker_start_lock:
+            if not _wrapped_worker_started:
+                _wrapped_worker_started = True
+                from utils import wrapped_worker
+                wrapped_worker.start_worker()
 
 if __name__ == '__main__':
     init_app()

@@ -166,6 +166,7 @@ export const Utils = {
             };
 
             setTimeout(() => {
+                if (!img.isConnected) return;
                 const src = img.src.split('?')[0];
                 img.src = `${src}?retry=${Date.now()}`;
             }, 1000 * (retries + 1));

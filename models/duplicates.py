@@ -108,6 +108,7 @@ class DuplicateModel:
             return {'success': False, 'error': 'Nothing to merge'}
 
         conn = Database.get_connection()
+        cursor = None
         try:
             cursor = conn.cursor()
 
@@ -239,7 +240,6 @@ class DuplicateModel:
             cursor.execute(f"DELETE FROM songs WHERE id IN ({lfmt})", tuple(losers))
 
             conn.commit()
-            cursor.close()
             return {
                 'success': True,
                 'keeper_id': keeper_id,
@@ -251,6 +251,8 @@ class DuplicateModel:
             conn.rollback()
             raise e
         finally:
+            if cursor is not None:
+                cursor.close()
             conn.close()
 
 

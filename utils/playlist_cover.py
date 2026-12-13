@@ -55,14 +55,20 @@ def _gradient_tile(color_rgb):
 def _load_square(full_path):
     """Open an image, center-crop to square, resize to a grid cell."""
     try:
-        with Image.open(full_path) as img:
-            img = img.convert('RGB')
-            w, h = img.size
+        with Image.open(full_path) as src:
+            rgb = src.convert('RGB')
+        try:
+            w, h = rgb.size
             side = min(w, h)
             left = (w - side) // 2
             top = (h - side) // 2
-            img = img.crop((left, top, left + side, top + side))
-            return img.resize((CELL, CELL), Image.Resampling.LANCZOS)
+            cropped = rgb.crop((left, top, left + side, top + side))
+        finally:
+            rgb.close()
+        try:
+            return cropped.resize((CELL, CELL), Image.Resampling.LANCZOS)
+        finally:
+            cropped.close()
     except Exception:
         return None
 
@@ -104,29 +110,42 @@ def generate_playlist_cover(playlist_id, songs, music_path, icon_color='#888888'
 
     # Build the four cells: real covers where available, gradient tiles to fill.
     cells = []
-    for i in range(GRID * GRID):
-        tile = None
-        if i < len(chosen):
-            tile = _load_square(chosen[i])
-        if tile is None:
-            # Cycle through any loaded covers, else fall back to a gradient.
-            tile = _gradient_tile(accent)
-        cells.append(tile)
+    canvas = None
+    try:
+        for i in range(GRID * GRID):
+            tile = None
+            if i < len(chosen):
+                tile = _load_square(chosen[i])
+            if tile is None:
+                # Cycle through any loaded covers, else fall back to a gradient.
+                tile = _gradient_tile(accent)
+            cells.append(tile)
 
-    # Composite into the final square.
-    canvas = Image.new('RGB', (OUTPUT_SIZE, OUTPUT_SIZE), _darken(accent))
-    idx = 0
-    for row in range(GRID):
-        for col in range(GRID):
-            canvas.paste(cells[idx], (col * CELL, row * CELL))
-            idx += 1
+        # Composite into the final square.
+        canvas = Image.new('RGB', (OUTPUT_SIZE, OUTPUT_SIZE), _darken(accent))
+        idx = 0
+        for row in range(GRID):
+            for col in range(GRID):
+                canvas.paste(cells[idx], (col * CELL, row * CELL))
+                idx += 1
 
-    # Write under covers/playlists/ so the existing cover endpoint serves it.
-    out_dir = os.path.join(music_path, 'covers', 'playlists')
-    os.makedirs(out_dir, exist_ok=True)
-    filename = f"playlist_{playlist_id}_{int(time.time())}.jpg"
-    full_out = os.path.join(out_dir, filename)
-    canvas.save(full_out, 'JPEG', quality=88, optimize=True)
+        # Write under covers/playlists/ so the existing cover endpoint serves it.
+        out_dir = os.path.join(music_path, 'covers', 'playlists')
+        os.makedirs(out_dir, exist_ok=True)
+        filename = f"playlist_{playlist_id}_{int(time.time())}.jpg"
+        full_out = os.path.join(out_dir, filename)
+        canvas.save(full_out, 'JPEG', quality=88, optimize=True)
+    finally:
+        for tile in cells:
+            try:
+                tile.close()
+            except Exception:
+                pass
+        if canvas is not None:
+            try:
+                canvas.close()
+            except Exception:
+                pass
 
     # Relative path (forward slashes) for storage + URL building.
     return f"covers/playlists/{filename}"

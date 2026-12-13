@@ -20,6 +20,9 @@ const LOW_WATER = 4;     // top the queue up when this few songs remain
 const AHEAD = 3;         // pending tracks kept downloading ahead of playback
 const POLL_MS = 2000;
 const SKIP_SECONDS = 30; // leaving a song sooner than this counts as a skip
+const MAX_PLAYED_HISTORY = 50;
+const MAX_VIDEOS_HISTORY = 500;
+const MAX_FAILED = 200;
 
 export class SongRadio {
     /**
@@ -217,6 +220,18 @@ export class SongRadio {
         const start = session.queue.length;
         session.queue.push(...fresh);
         fresh.forEach((s, i) => player._shuffleRemaining?.add(player._songKey(s, start + i)));
+        // Trim old played history from the front of the shared queue so endless
+        // radio sessions don't grow unboundedly in memory/DOM/sync payloads.
+        if (typeof player._trimPlayedHistory === 'function') {
+            player._trimPlayedHistory(MAX_PLAYED_HISTORY);
+        }
+        if (session.videos.size > MAX_VIDEOS_HISTORY) {
+            const activeVideos = new Set(session.queue.map(s => s?.videoId).filter(Boolean));
+            for (const vid of session.videos) {
+                if (session.videos.size <= MAX_VIDEOS_HISTORY) break;
+                if (!activeVideos.has(vid)) session.videos.delete(vid);
+            }
+        }
         this._refreshQueueView();
     }
 
@@ -275,6 +290,10 @@ export class SongRadio {
      *  stream, but it can't be kept. */
     _fail(session, videoId) {
         session.failed.add(videoId);
+        if (session.failed.size > MAX_FAILED) {
+            const oldest = session.failed.values().next().value;
+            session.failed.delete(oldest);
+        }
         if (!session.keep.delete(videoId)) return;
         const song = session.queue.find(s => s?.videoId === videoId && s.id == null);
         if (!song) return;

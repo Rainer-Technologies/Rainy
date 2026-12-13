@@ -52,7 +52,11 @@ export class ListenModule {
             // Ended before we heard of it: nothing to show.
             return;
         }
-        this.sessions.set(snapshot.id, snapshot);
+        if (snapshot.status === 'ended') {
+            this.sessions.delete(snapshot.id);
+        } else {
+            this.sessions.set(snapshot.id, snapshot);
+        }
         this._announce(previous, snapshot);
 
         if (snapshot.role === 'guest' && snapshot.state === 'joined' && snapshot.status === 'live') {

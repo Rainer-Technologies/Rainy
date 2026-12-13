@@ -1,3 +1,8 @@
+from collections import OrderedDict
+import os
+import threading
+import time
+
 from flask import Blueprint, jsonify, session, send_file, request
 from models.settings import SettingsModel
 from models.song import SongModel, ScanHistoryModel
@@ -6,7 +11,6 @@ from utils.scanner import MusicScanner
 from routes.auth import (get_current_user_id, is_sysadmin, require_auth,
                          require_song_access, require_song_play_access,
                          require_sysadmin, server_error)
-import os
 
 music_bp = Blueprint('music', __name__, url_prefix='/api/music')
 
@@ -1130,31 +1134,67 @@ def youtube_playlist_import():
     try:
         from utils.youtube import YouTubeDownloader
         from models.playlist import PlaylistModel
-        from flask import Response, stream_with_context
+        from flask import Response
         import json
         
         music_path = SettingsModel.get_music_path()
         if not music_path:
             return jsonify({'error': 'Music path not configured'}), 400
         
-        data = request.get_json()
-        url = data.get('url', '').strip()
+        data = request.get_json() or {}
+        url = (data.get('url') or '').strip()
+        conflict_mode = data.get('conflict_mode')
+        user_id = session.get('user_id')
         
         if not url:
             return jsonify({'error': 'No URL provided'}), 400
 
         def generate():
-            import threading
             import queue
             
-            q = queue.Queue()
+            q = queue.Queue(maxsize=64)
+            cancel_event = threading.Event()
+
+            def _put_progress(item):
+                if cancel_event.is_set():
+                    return
+                try:
+                    q.put_nowait(item)
+                except queue.Full:
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        pass
+                    if not cancel_event.is_set():
+                        try:
+                            q.put_nowait(item)
+                        except queue.Full:
+                            pass
+
+            def _put_terminal(item):
+                while not cancel_event.is_set():
+                    try:
+                        q.put(item, timeout=0.5)
+                        return
+                    except queue.Full:
+                        try:
+                            dropped = q.get_nowait()
+                            if dropped is None or isinstance(dropped, dict):
+                                try:
+                                    q.put_nowait(dropped)
+                                except queue.Full:
+                                    pass
+                        except queue.Empty:
+                            pass
             
             def on_progress(current, total, message):
+                if cancel_event.is_set():
+                    raise RuntimeError('Import cancelled by client disconnect')
                 percent = 0
                 if total > 0:
                     percent = int((current / total) * 90) # Leave 10% for DB operations
                 
-                q.put(json.dumps({
+                _put_progress(json.dumps({
                     'type': 'progress',
                     'percent': percent,
                     'message': message
@@ -1164,35 +1204,43 @@ def youtube_playlist_import():
                 try:
                     downloader = YouTubeDownloader(music_path)
                     result = downloader.download_playlist(url, progress_callback=on_progress)
-                    q.put({'type': 'result_obj', 'data': result})
+                    if not cancel_event.is_set():
+                        _put_terminal({'type': 'result_obj', 'data': result})
                 except Exception as e:
-                    q.put({'type': 'error_obj', 'error': str(e)})
+                    if not cancel_event.is_set():
+                        _put_terminal({'type': 'error_obj', 'error': str(e)})
                 finally:
-                    q.put(None) # Sentinel
+                    _put_terminal(None) # Sentinel
 
-            t = threading.Thread(target=worker)
+            t = threading.Thread(target=worker, daemon=True)
             t.start()
             
             playlist_result = None
-            
-            while True:
-                item = q.get()
-                if item is None:
-                    break
-                
-                if isinstance(item, dict):
-                    if item.get('type') == 'result_obj':
-                        playlist_result = item['data']
-                    elif item.get('type') == 'error_obj':
-                        yield json.dumps({
-                            'type': 'error',
-                            'error': item['error']
-                        }) + '\n'
-                        return
-                else:
-                    yield item
-            
-            t.join()
+            try:
+                while True:
+                    item = q.get()
+                    if item is None:
+                        break
+                    
+                    if isinstance(item, dict):
+                        if item.get('type') == 'result_obj':
+                            playlist_result = item['data']
+                        elif item.get('type') == 'error_obj':
+                            yield json.dumps({
+                                'type': 'error',
+                                'error': item['error']
+                            }) + '\n'
+                            return
+                    else:
+                        yield item
+            finally:
+                cancel_event.set()
+                while True:
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break
+                t.join(timeout=2.0)
             
             if not playlist_result:
                 # Should have been handled by error_obj
@@ -1219,8 +1267,8 @@ def youtube_playlist_import():
                 created_playlist_id = None
                 try:
                     created_playlist_id = _resolve_import_playlist(
-                        PlaylistModel, playlist_name, data.get('conflict_mode'),
-                        session.get('user_id')
+                        PlaylistModel, playlist_name, conflict_mode,
+                        user_id
                     )
                 except Exception as e:
                     yield json.dumps({
@@ -1250,7 +1298,7 @@ def youtube_playlist_import():
                                     # instead of a second file copy.
                                     from models.library_access import LibraryAccessModel
                                     LibraryAccessModel.grant(
-                                        session.get('user_id'), song_id,
+                                        user_id, song_id,
                                         origin='import')
                             else:
                                 # New song - add to database
@@ -1269,12 +1317,12 @@ def youtube_playlist_import():
                                         song_id = dup[0]
                                         from models.library_access import LibraryAccessModel
                                         LibraryAccessModel.grant(
-                                            session.get('user_id'), song_id,
+                                            user_id, song_id,
                                             origin='import')
                                     else:
                                         from models.library_access import LibraryAccessModel
                                         LibraryAccessModel.grant(
-                                            session.get('user_id'), song_id,
+                                            user_id, song_id,
                                             origin='import')
 
                                         if song.get('cover_path') and metadata:
@@ -1306,7 +1354,7 @@ def youtube_playlist_import():
                 from utils.playlist_cover import generate_and_save_cover
                 cover_path = generate_and_save_cover(
                     created_playlist_id, songs, music_path,
-                    owner_user_id=session.get('user_id'))
+                    owner_user_id=user_id)
 
                 yield json.dumps({
                     'type': 'result',
@@ -1324,7 +1372,7 @@ def youtube_playlist_import():
                     'error': result.get('error', 'Download failed')
                 }) + '\n'
 
-        return Response(stream_with_context(generate()), mimetype='application/x-ndjson')
+        return Response(generate(), mimetype='application/x-ndjson')
     except Exception:
         return server_error()
 
@@ -1460,15 +1508,17 @@ def spotify_playlist_import():
         from utils.metadata import MetadataSearcher
         from utils.youtube import YouTubeDownloader
         from models.playlist import PlaylistModel
-        from flask import Response, stream_with_context
+        from flask import Response
         import json
 
         music_path = SettingsModel.get_music_path()
         if not music_path:
             return jsonify({'error': 'Music path not configured'}), 400
 
-        data = request.get_json()
-        url = (data.get('url') or '').strip() if data else ''
+        data = request.get_json() or {}
+        url = (data.get('url') or '').strip()
+        conflict_mode = data.get('conflict_mode')
+        user_id = session.get('user_id')
 
         if not url:
             return jsonify({'error': 'No URL provided'}), 400
@@ -1499,8 +1549,8 @@ def spotify_playlist_import():
             created_playlist_id = None
             try:
                 created_playlist_id = _resolve_import_playlist(
-                    PlaylistModel, playlist_name, data.get('conflict_mode'),
-                    session.get('user_id')
+                    PlaylistModel, playlist_name, conflict_mode,
+                    user_id
                 )
             except Exception as e:
                 yield json.dumps({
@@ -1556,7 +1606,7 @@ def spotify_playlist_import():
                             # account instead of storing a second file.
                             from models.library_access import LibraryAccessModel
                             LibraryAccessModel.grant(
-                                session.get('user_id'), song_id,
+                                user_id, song_id,
                                 origin='import')
                     else:
                         scanner = MusicScanner(music_path)
@@ -1573,12 +1623,12 @@ def spotify_playlist_import():
                                 song_id = dup[0]
                                 from models.library_access import LibraryAccessModel
                                 LibraryAccessModel.grant(
-                                    session.get('user_id'), song_id,
+                                    user_id, song_id,
                                     origin='import')
                             else:
                                 from models.library_access import LibraryAccessModel
                                 LibraryAccessModel.grant(
-                                    session.get('user_id'), song_id,
+                                    user_id, song_id,
                                     origin='import')
                                 if song_result.get('cover_path') and metadata:
                                     SongModel.update_song_metadata(
@@ -1612,7 +1662,7 @@ def spotify_playlist_import():
             from utils.playlist_cover import generate_and_save_cover
             cover_path = generate_and_save_cover(
                 created_playlist_id, cover_songs, music_path,
-                owner_user_id=session.get('user_id'))
+                owner_user_id=user_id)
 
             yield json.dumps({
                 'type': 'result',
@@ -1626,7 +1676,7 @@ def spotify_playlist_import():
                 }
             }) + '\n'
 
-        return Response(stream_with_context(generate()), mimetype='application/x-ndjson')
+        return Response(generate(), mimetype='application/x-ndjson')
     except Exception:
         return server_error()
 
@@ -1886,7 +1936,7 @@ def enrichment_status():
 @require_sysadmin
 def scrape_all_artist_descriptions():
     """Scrape descriptions for all artists missing one. Streams NDJSON progress."""
-    from flask import Response, stream_with_context
+    from flask import Response
     from models.database import Database
     from utils.metadata import MetadataSearcher
     import json
@@ -1942,7 +1992,7 @@ def scrape_all_artist_descriptions():
         except Exception as e:
             yield json.dumps({'type': 'error', 'error': str(e)}) + '\n'
 
-    return Response(stream_with_context(generate()), mimetype='application/x-ndjson')
+    return Response(generate(), mimetype='application/x-ndjson')
 
 
 @music_bp.route('/download/<int:song_id>', methods=['GET'])
@@ -2017,6 +2067,40 @@ def discover_search():
         return server_error()
 
 
+_PREVIEW_URL_CACHE_MAX = 200
+_PREVIEW_URL_CACHE_TTL = 300
+_PREVIEW_URL_CACHE = OrderedDict()
+_PREVIEW_URL_CACHE_LOCK = threading.Lock()
+
+
+def _preview_cache_get(video_id, now=None):
+    now = time.time() if now is None else now
+    with _PREVIEW_URL_CACHE_LOCK:
+        entry = _PREVIEW_URL_CACHE.get(video_id)
+        if not entry:
+            return None
+        if entry['expires'] <= now:
+            _PREVIEW_URL_CACHE.pop(video_id, None)
+            return None
+        _PREVIEW_URL_CACHE.move_to_end(video_id)
+        return entry['url']
+
+
+def _preview_cache_set(video_id, stream_url, now=None):
+    now = time.time() if now is None else now
+    with _PREVIEW_URL_CACHE_LOCK:
+        expired = [k for k, v in _PREVIEW_URL_CACHE.items() if v['expires'] <= now]
+        for k in expired:
+            _PREVIEW_URL_CACHE.pop(k, None)
+        _PREVIEW_URL_CACHE[video_id] = {
+            'url': stream_url,
+            'expires': now + _PREVIEW_URL_CACHE_TTL,
+        }
+        _PREVIEW_URL_CACHE.move_to_end(video_id)
+        while len(_PREVIEW_URL_CACHE) > _PREVIEW_URL_CACHE_MAX:
+            _PREVIEW_URL_CACHE.popitem(last=False)
+
+
 @music_bp.route('/discover/preview/<video_id>', methods=['GET'])
 @require_auth
 def discover_preview(video_id):
@@ -2026,30 +2110,22 @@ def discover_preview(video_id):
     URL is cached briefly so seeking doesn't re-run the (slow) yt-dlp
     extraction on every byte-range request.
     """
-    import time
     from utils import ytdlp_manager as yt_dlp
     import requests
-    from flask import Response, stream_with_context
+    from flask import Response
 
+    r = None
     try:
         # --- Resolve the direct stream URL (cached per video for 5 minutes) ---
-        cache = getattr(discover_preview, '_url_cache', None)
-        if cache is None:
-            cache = {}
-            discover_preview._url_cache = cache
-
-        entry = cache.get(video_id)
         now = time.time()
-        if entry and entry['expires'] > now:
-            stream_url = entry['url']
-        else:
+        stream_url = _preview_cache_get(video_id, now=now)
+        if not stream_url:
             url = f"https://www.youtube.com/watch?v={video_id}"
             ydl_opts = {
                 'format': 'bestaudio/best',
                 'quiet': True,
                 'no_warnings': True,
             }
-            stream_url = None
             last_error = None
             for attempt in range(1, 4):
                 try:
@@ -2070,34 +2146,35 @@ def discover_preview(video_id):
                 return jsonify({'error': f'Failed to extract stream URL: {last_error}'}), 404
 
             # Cache for 5 minutes (googlevideo URLs last hours, but keep it fresh).
-            cache[video_id] = {'url': stream_url, 'expires': now + 300}
-            # Trim cache if it grows unbounded.
-            if len(cache) > 200:
-                for k in [k for k, v in cache.items() if v['expires'] <= now]:
-                    cache.pop(k, None)
+            _preview_cache_set(video_id, stream_url)
 
         # --- Proxy the (possibly ranged) request to googlevideo ---
+        range_header = request.headers.get('Range')
         req_headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
         }
-        if 'Range' in request.headers:
-            req_headers['Range'] = request.headers['Range']
+        if range_header is not None:
+            req_headers['Range'] = range_header
 
         r = requests.get(stream_url, headers=req_headers, stream=True, timeout=15)
 
         # If googlevideo rejected a stale cached URL, re-extract once and retry.
-        if r.status_code >= 400 and 'Range' not in request.headers:
-            cache.pop(video_id, None)
+        if r.status_code >= 400 and range_header is None:
+            with _PREVIEW_URL_CACHE_LOCK:
+                _PREVIEW_URL_CACHE.pop(video_id, None)
+            new_stream_url = None
             try:
                 with yt_dlp.YoutubeDL({'format': 'bestaudio/best', 'quiet': True, 'no_warnings': True}) as ydl:
-                    stream_url = ydl.extract_info(
+                    new_stream_url = ydl.extract_info(
                         f"https://www.youtube.com/watch?v={video_id}",
                         download=False).get('url')
-                if stream_url:
-                    cache[video_id] = {'url': stream_url, 'expires': time.time() + 300}
-                    r = requests.get(stream_url, headers=req_headers, stream=True, timeout=15)
             except Exception:
                 pass
+            if new_stream_url:
+                _preview_cache_set(video_id, new_stream_url)
+                r.close()
+                r = None
+                r = requests.get(new_stream_url, headers=req_headers, stream=True, timeout=15)
 
         res_headers = {}
         for h in ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges']:
@@ -2106,16 +2183,29 @@ def discover_preview(video_id):
         # Guarantee clients know they can seek.
         res_headers.setdefault('Accept-Ranges', 'bytes')
 
-        def generate():
-            for chunk in r.iter_content(chunk_size=8192):
-                yield chunk
+        upstream = r
 
-        return Response(
-            stream_with_context(generate()),
-            status=r.status_code,
+        def generate():
+            try:
+                for chunk in upstream.iter_content(chunk_size=8192):
+                    yield chunk
+            finally:
+                upstream.close()
+
+        resp = Response(
+            generate(),
+            status=upstream.status_code,
             headers=res_headers
         )
-    except Exception as e:
+        resp.call_on_close(upstream.close)
+        r = None
+        return resp
+    except Exception:
+        if r is not None:
+            try:
+                r.close()
+            except Exception:
+                pass
         import traceback
         traceback.print_exc()
         return server_error()
@@ -3213,7 +3303,7 @@ def scrape_artist_info(artist_name):
 @require_sysadmin
 def scrape_all_artists():
     """Scrape images for all artists missing one. Streams NDJSON progress."""
-    from flask import Response, stream_with_context
+    from flask import Response
     from models.database import Database
     from utils.metadata import MetadataSearcher
     import json
@@ -3270,7 +3360,7 @@ def scrape_all_artists():
         except Exception as e:
             yield json.dumps({'type': 'error', 'error': str(e)}) + '\n'
 
-    return Response(stream_with_context(generate()), mimetype='application/x-ndjson')
+    return Response(generate(), mimetype='application/x-ndjson')
 
 
 @music_bp.route('/artists/<path:artist_name>/songs', methods=['GET'])

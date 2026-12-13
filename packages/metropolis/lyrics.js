@@ -486,13 +486,14 @@ function typesetChars(words, { family, italic, maxEm, weight = 700, caps = false
         top -= lh;
     });
 
-    canvas.width = Math.max(4, aw);
-    canvas.height = Math.max(4, ay + cellH);
+    canvas.width = Math.min(2048, Math.max(4, aw));
+    canvas.height = Math.min(2048, Math.max(4, ay + cellH));
     setFont();
     ctx.textBaseline = 'alphabetic';
     ctx.globalCompositeOperation = 'lighter';
 
     for (const cell of glyphList) {
+        if (cell.y + cellH > canvas.height) continue;
         const drawX = cell.x + pad;
         const drawY = cell.y + px * 1.18;
 
@@ -524,8 +525,8 @@ function typesetChars(words, { family, italic, maxEm, weight = 700, caps = false
     for (const ch of chars) {
         ch.u0 = ch.cell.x * invW;
         ch.u1 = (ch.cell.x + ch.cell.w) * invW;
-        ch.v0 = 1 - (ch.cell.y + cellH) * invH;
-        ch.v1 = 1 - ch.cell.y * invH;
+        ch.v0 = Math.max(0, 1 - (ch.cell.y + cellH) * invH);
+        ch.v1 = Math.max(0, 1 - ch.cell.y * invH);
     }
 
     return { canvas, w: widest + pad * 2, h: totalH, chars, wordCenters };
@@ -644,7 +645,16 @@ export class TextLine {
         this.geometry.dispose();
         this.shadowMat.dispose();
         this.fillMat.dispose();
-        this.texture.dispose();
+        const img = this.texture?.image;
+        if (img) {
+            img.width = 0;
+            img.height = 0;
+        }
+        if (this.texture) {
+            this.texture.image = null;
+            this.texture.dispose();
+        }
+        if (this.uniforms?.uAtlas) this.uniforms.uAtlas.value = null;
     }
 }
 
@@ -758,7 +768,7 @@ export class MetropolisLyrics {
             this.frame.visible = false;
             this.focus = null;
             this.busy = 0;
-            if (!this.visible && (this._cur || this._next || this._old)) this._reset();
+            if ((!this.visible || !this.ready) && (this._cur || this._next || this._old || this._adlibs.size > 0)) this._reset();
             return;
         }
         this.frame.visible = true;

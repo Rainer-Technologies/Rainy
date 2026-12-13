@@ -123,6 +123,9 @@ export class Traffic {
         this.geometry.index = quad.index;
         this.geometry.setAttribute('position', quad.getAttribute('position'));
         this.geometry.setAttribute('uv', quad.getAttribute('uv'));
+        this._data = new Float32Array(COUNTS[0] * 4);
+        this._attr = new THREE.InstancedBufferAttribute(this._data, 4);
+        this.geometry.setAttribute('aCar', this._attr);
         this.material = new THREE.ShaderMaterial({
             vertexShader: VERT,
             fragmentShader: FRAG,
@@ -144,15 +147,19 @@ export class Traffic {
         this.tier = tier;
         const n = COUNTS[tier] || COUNTS[2];
         const rand = createRng(9021123);
-        const data = new Float32Array(n * 4);
+        const data = this._data;
         for (let i = 0; i < n; i++) {
             const frac = i / n;
             const mode = frac < 0.24 ? 0 : (frac < 0.56 ? 1 : 2);
             const dir = rand() < 0.5 ? 1 : -1;
             const spd = (0.55 + 0.85 * rand()) * dir;
-            data.set([rand(), rand(), spd, mode], i * 4);
+            const o = i * 4;
+            data[o] = rand();
+            data[o + 1] = rand();
+            data[o + 2] = spd;
+            data[o + 3] = mode;
         }
-        this.geometry.setAttribute('aCar', new THREE.InstancedBufferAttribute(data, 4));
+        this._attr.needsUpdate = true;
         this.geometry.instanceCount = n;
     }
 

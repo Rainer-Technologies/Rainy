@@ -13,21 +13,32 @@ import numpy as np
 
 # Containers libsndfile has no decoder for; these skip straight to ffmpeg.
 _FFMPEG_ONLY = {'.m4a', '.mp4', '.aac', '.wma', '.mkv', '.webm'}
+FFMPEG_TIMEOUT = 120
 
 
 def _ffmpeg_load(file_path, sr, channels=1):
-    proc = subprocess.run(
-        ['ffmpeg', '-nostdin', '-v', 'error', '-i', file_path, '-vn',
-         '-f', 'f32le', '-acodec', 'pcm_f32le', '-ac', str(channels), '-ar', str(sr), '-'],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    try:
+        proc = subprocess.run(
+            ['ffmpeg', '-nostdin', '-v', 'error', '-i', file_path, '-vn',
+             '-f', 'f32le', '-acodec', 'pcm_f32le', '-ac', str(channels), '-ar', str(sr), '-'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            timeout=FFMPEG_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"ffmpeg timed out after {FFMPEG_TIMEOUT}s decoding {os.path.basename(file_path)}"
+        ) from exc
     if proc.returncode != 0 or not proc.stdout:
         detail = proc.stderr.decode('utf-8', 'replace').strip().splitlines()
         raise RuntimeError(f"ffmpeg could not decode {os.path.basename(file_path)}: "
                            f"{detail[-1] if detail else 'no audio'}")
-    raw = np.frombuffer(proc.stdout, dtype=np.float32).copy()
     if channels == 2:
-        n = (raw.size // 2) * 2
-        return raw[:n].reshape(-1, 2).T.copy()
+        view = np.frombuffer(proc.stdout, dtype=np.float32)
+        n = (view.size // 2) * 2
+        st = view[:n].reshape(-1, 2).T.copy()
+        del view, proc
+        return st
+    raw = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    del proc
     return raw
 
 
@@ -46,6 +57,7 @@ def load_audio(file_path, sr):
         except Exception:  # noqa: BLE001
             raise e
     y = np.ascontiguousarray(data.mean(axis=1))
+    del data
     if native != sr:
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
     return y, sr
@@ -73,12 +85,14 @@ def load_audio_stereo(file_path, sr):
             raise e
     if data.shape[1] >= 2:
         st = np.ascontiguousarray(data[:, :2].T)
+        del data
         if native != sr:
             st = librosa.resample(st, orig_sr=native, target_sr=sr)
         mono = np.ascontiguousarray(st.mean(axis=0))
         is_stereo = st.shape[1] > 0 and float(np.max(np.abs(st[0] - st[1]))) > 1e-5
         return mono, (st if is_stereo else None), sr
     y = np.ascontiguousarray(data[:, 0])
+    del data
     if native != sr:
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
     return y, None, sr

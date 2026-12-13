@@ -49,6 +49,7 @@ const SLOW_HINT_AFTER = 10;  // seconds at the lowest auto quality, still slow, 
 const SLOW_HINT_KEY = 'rainy-ls-slow-hint';
 const ENV_FADE_MS = 600;     // an environment fades out this long before it is unmounted
 const ENV_LOAD_MS = 10000;   // an environment that has not loaded and mounted by then is given up on
+const ENV_IDLE_UNMOUNT_MS = 15000; // unmount visual environment after being suspended this long
 const ENV_MAX_ERRORS = 3;    // frames in a row an environment may throw before it is taken off stage
 const ENV_LIST_WAIT = 2;     // seconds the show waits for the list of installed environments before starting without it
 const STYLE_VARS_EVERY = 0.1; // seconds between updates of the palette's CSS variables
@@ -78,6 +79,8 @@ export class LightShowEngine {
         this.isPlaying = isPlaying || (() => false);
 
         this.active = false;
+        this._suspended = false;
+        this._idleUnmountTimer = null;
         this._raf = null;
         this._hwBgTimer = null;
         this._visBound = false;
@@ -107,6 +110,7 @@ export class LightShowEngine {
         this._envErrors = 0;
         this._envWanted = '';        // environment on stage or on its way
         this._envToken = 0;
+        this._mountAbort = null;     // AbortController for any in-flight env.mount()
         this._envFailed = new Set(); // environments that broke on this device this session
         this._retired = null;        // previous environment, fading out
         this._retireTimer = null;
@@ -175,6 +179,8 @@ export class LightShowEngine {
         if (!this.canvas || !this.container) return;
         this.setAudioElement(audioEl);
         this.active = true;
+        this._suspended = false;
+        this._clearIdleUnmount();
         this._readAccent();
         this._getPrefs(true);
         this.clock.reset();
@@ -184,15 +190,23 @@ export class LightShowEngine {
         this.container.classList.add('lightshow-on');
         this._ensureHud();
         this._renderHud(true);
-        this.hardware.refresh();
+        this.hardware.refresh().then(() => {
+            if (this.active) this._syncHwBgLoop();
+        });
         // An unanswered low-power offer comes back with the show.
         if (this._lpPending && this._lpPrompt) this._lpPrompt.classList.add('show');
         this._startLoop();
-        this._startHwBgLoop();
+        this._syncHwBgLoop();
     }
 
     stop() {
         this.active = false;
+        this._suspended = false;
+        this._clearIdleUnmount();
+        clearTimeout(this._hudTimer);
+        this._hudTimer = null;
+        clearTimeout(this._lpTimer);
+        this._lpTimer = null;
         this.closeEnvMenu();
         if (this._raf) cancelAnimationFrame(this._raf);
         this._raf = null;
@@ -208,6 +222,27 @@ export class LightShowEngine {
         if (this._lpPrompt) this._lpPrompt.classList.remove('show');
     }
 
+    /** Called when the fullscreen player closes while the show stays enabled. */
+    suspend() {
+        if (!this.active) return;
+        this._suspended = true;
+        this.closeEnvMenu();
+        if (this._raf) {
+            cancelAnimationFrame(this._raf);
+            this._raf = null;
+        }
+        // Keep the background hardware timer ONLY when physical lights are enabled.
+        this._syncHwBgLoop();
+        // Grace period before unmounting the visual environment (frees WebGL/2D VRAM).
+        this._clearIdleUnmount();
+        this._idleUnmountTimer = setTimeout(() => {
+            this._idleUnmountTimer = null;
+            if (this.active && this._suspended) {
+                this._dropEnvironment();
+            }
+        }, ENV_IDLE_UNMOUNT_MS);
+    }
+
     /** A new queue started: stage lyrics go back to off until picked again. */
     resetStageLyrics() {
         if (!this.stageLyrics) return;
@@ -219,11 +254,18 @@ export class LightShowEngine {
     /** Called when the fullscreen player re-opens while the show is active. */
     resume() {
         if (!this.active) return;
+        this._suspended = false;
+        this._clearIdleUnmount();
+        this._getPrefs(true);
         this.clock.reset();
+        this._lastTs = 0;
         if (this.live && this.live.graph) this.live.graph.resume();
         this._renderHud(true);
+        this.hardware.refresh().then(() => {
+            if (this.active) this._syncHwBgLoop();
+        });
         this._startLoop();
-        this._startHwBgLoop();
+        this._syncHwBgLoop();
     }
 
     /**
@@ -445,10 +487,18 @@ export class LightShowEngine {
         this._envWanted = id;
         this._envDef = def;
         const token = ++this._envToken;   // whatever was on its way is no longer wanted
+        this._abortMount();
         if (this.env && this.envId === id && this._stage.def === def) return;
         this._flushRetired();
         let env = null, stage = null;
+        const mountAbort = new AbortController();
+        this._mountAbort = mountAbort;
+        let cleanedUp = false;
         const giveUp = () => {
+            if (cleanedUp) return;
+            cleanedUp = true;
+            mountAbort.abort();
+            if (this._mountAbort === mountAbort) this._mountAbort = null;
             if (env) {
                 try { env.unmount(); } catch (err) { /* already broken */ }
             }
@@ -456,7 +506,10 @@ export class LightShowEngine {
         };
         try {
             const Env = await withTimeout(def.load(), ENV_LOAD_MS, 'loading');
-            if (token !== this._envToken) return;
+            if (token !== this._envToken) {
+                giveUp();
+                return;
+            }
             if (typeof Env !== 'function') throw new Error('the package does not export an environment class');
             stage = new EnvironmentStage({
                 def,
@@ -467,6 +520,7 @@ export class LightShowEngine {
                 onFatal: (e) => this._environmentFailed(id, e),
                 internal: def.builtin ? { container: this.container, canvas: this.canvas, backdrop: this.backdrop } : null,
             });
+            stage.ctx.signal = mountAbort.signal;
             await stage.loadStyles();
             if (token !== this._envToken) {
                 giveUp();
@@ -482,11 +536,28 @@ export class LightShowEngine {
                 this._unmount(prev);
             }
             env = new Env();
-            await withTimeout(Promise.resolve(env.mount(stage.ctx)), ENV_LOAD_MS, 'mounting');
+            let mountPromise;
+            try {
+                mountPromise = Promise.resolve(env.mount(stage.ctx));
+            } catch (syncErr) {
+                mountPromise = Promise.reject(syncErr);
+            }
+            mountPromise.then(() => {
+                if (cleanedUp || token !== this._envToken) {
+                    try { env.unmount(); } catch (_) { /* late mount cleanup */ }
+                    if (stage) stage.dispose();
+                }
+            }, () => {
+                if (cleanedUp || token !== this._envToken) {
+                    if (stage) stage.dispose();
+                }
+            });
+            await withTimeout(mountPromise, ENV_LOAD_MS, 'mounting');
             if (token !== this._envToken) {
                 giveUp();
                 return;
             }
+            if (this._mountAbort === mountAbort) this._mountAbort = null;
         } catch (e) {
             giveUp();
             if (token === this._envToken) this._environmentFailed(id, e);
@@ -553,9 +624,10 @@ export class LightShowEngine {
         if (old) this._unmount(old);
     }
 
-    /** Take everything off stage (the show stopped). */
+    /** Take everything off stage (the show stopped or suspended past grace period). */
     _dropEnvironment() {
         this._envToken++;
+        this._abortMount();
         this._envWanted = '';
         this._envDef = null;
         this._flushRetired();
@@ -567,21 +639,43 @@ export class LightShowEngine {
         if (old) this._unmount(old);
     }
 
+    _abortMount() {
+        if (this._mountAbort) {
+            this._mountAbort.abort();
+            this._mountAbort = null;
+        }
+    }
+
+    _clearIdleUnmount() {
+        if (this._idleUnmountTimer) {
+            clearTimeout(this._idleUnmountTimer);
+            this._idleUnmountTimer = null;
+        }
+    }
+
     // ----------------------------------------------------------------- loop
 
     _startLoop() {
-        if (this._raf) return;
+        if (this._raf || !this.active || this._suspended) return;
         const loop = (ts) => {
             this._raf = null;
-            if (!this.active) return;
+            if (!this.active || this._suspended) return;
             // Low power: render every other frame on a 60 Hz display (the loop itself keeps running).
             if (!this._prefs.lowPower || ts - this._lastFrameAt >= LOW_FRAME_MS) {
                 this._lastFrameAt = ts;
                 this._frame(ts);
             }
-            if (this.active) this._raf = requestAnimationFrame(loop);
+            if (this.active && !this._suspended) this._raf = requestAnimationFrame(loop);
         };
         this._raf = requestAnimationFrame(loop);
+    }
+
+    _syncHwBgLoop() {
+        if (this.active && this.hardware.enabledCount > 0) {
+            this._startHwBgLoop();
+        } else {
+            this._stopHwBgLoop();
+        }
     }
 
     _isVisualHidden() {

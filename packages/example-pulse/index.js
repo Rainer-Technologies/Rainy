@@ -38,7 +38,17 @@ export default class Pulse {
 
     /** Release what the page cannot: Rainy removes the layer, the stylesheet and the button itself. */
     unmount() {
-        this.rings.length = 0;
+        if (this.rings) this.rings.length = 0;
+        if (this.canvas) {
+            this.canvas.width = 0;
+            this.canvas.height = 0;
+        }
+        if (this.button) this.button.remove();
+        this.canvas = null;
+        this.g = null;
+        this.line = null;
+        this.button = null;
+        this.ctx = null;
     }
 
     onTrackChange() {

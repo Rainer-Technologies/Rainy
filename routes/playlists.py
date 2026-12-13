@@ -319,34 +319,75 @@ def download_playlist(playlist_id):
         if not music_path:
             return jsonify({'error': 'Music path not configured'}), 400
             
-        import io
+        import tempfile
         import zipfile
         import os
         import re
-        from flask import send_file
-        
-        memory_file = io.BytesIO()
-        with zipfile.ZipFile(memory_file, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for song in songs:
-                relative_path = song['file_path']
-                full_path = os.path.normpath(os.path.join(music_path, relative_path))
-                if full_path.startswith(os.path.normpath(music_path)) and os.path.isfile(full_path):
-                    filename = os.path.basename(full_path)
-                    zf.write(full_path, arcname=filename)
-                    
-        memory_file.seek(0)
-        playlist_name = playlist['name']
-        safe_name = re.sub(r'[^a-zA-Z0-9_\- ]', '', playlist_name)
-        if not safe_name:
-            safe_name = f"playlist_{playlist_id}"
-        zip_filename = f"{safe_name}.zip"
-        
-        return send_file(
-            memory_file,
-            mimetype='application/zip',
-            as_attachment=True,
-            download_name=zip_filename
-        )
+        from flask import Response
+
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix='rainy-pl-', suffix='.zip', delete=False
+            ) as tmp_file:
+                tmp_path = tmp_file.name
+
+            norm_music_path = os.path.normpath(music_path)
+            with zipfile.ZipFile(tmp_path, 'w', zipfile.ZIP_STORED) as zf:
+                for song in songs:
+                    relative_path = song['file_path']
+                    full_path = os.path.normpath(os.path.join(music_path, relative_path))
+                    if full_path.startswith(norm_music_path) and os.path.isfile(full_path):
+                        filename = os.path.basename(full_path)
+                        zf.write(full_path, arcname=filename)
+
+            playlist_name = playlist['name']
+            safe_name = re.sub(r'[^a-zA-Z0-9_\- ]', '', playlist_name)
+            if not safe_name:
+                safe_name = f"playlist_{playlist_id}"
+            zip_filename = f"{safe_name}.zip"
+            file_size = os.path.getsize(tmp_path)
+            path_to_remove = tmp_path
+
+            def _cleanup_zip():
+                try:
+                    os.unlink(path_to_remove)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+
+            def _stream_zip():
+                try:
+                    with open(path_to_remove, 'rb') as fh:
+                        while True:
+                            chunk = fh.read(65536)
+                            if not chunk:
+                                break
+                            yield chunk
+                finally:
+                    _cleanup_zip()
+
+            resp = Response(
+                _stream_zip(),
+                mimetype='application/zip',
+                headers={
+                    'Content-Disposition': f'attachment; filename="{zip_filename}"',
+                    'Content-Length': str(file_size),
+                },
+            )
+            resp.call_on_close(_cleanup_zip)
+            tmp_path = None
+            return resp
+        except Exception:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+            raise
     except Exception as e:
         import traceback
         traceback.print_exc()

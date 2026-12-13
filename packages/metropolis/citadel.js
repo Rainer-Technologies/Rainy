@@ -318,11 +318,13 @@ export class Citadel {
 
         this._cover = null;
         this._url = null;
+        this._disposed = false;
         this._loader = new THREE.TextureLoader();
         this._loader.setCrossOrigin('anonymous');
     }
 
     setCover(url) {
+        if (this._disposed) return;
         if (url === this._url) return;
         this._url = url;
         const drop = () => {
@@ -336,7 +338,7 @@ export class Citadel {
             return;
         }
         this._loader.load(url, (tex) => {
-            if (url !== this._url) {
+            if (this._disposed || url !== this._url) {
                 tex.dispose();
                 return;
             }
@@ -348,7 +350,7 @@ export class Citadel {
             this.ledU.uCover.value = tex;
             this.ledU.uHasCover.value = 1;
         }, undefined, () => {
-            if (url === this._url) drop();
+            if (!this._disposed && url === this._url) drop();
         });
     }
 
@@ -364,8 +366,12 @@ export class Citadel {
     }
 
     dispose() {
+        this._disposed = true;
         this._url = null;
         if (this._cover) this._cover.dispose();
+        this._cover = null;
+        this.ledU.uCover.value = null;
+        this.ledU.uHasCover.value = 0;
         this._blank.dispose();
         this.spireGeo.dispose();
         this.spireMat.dispose();

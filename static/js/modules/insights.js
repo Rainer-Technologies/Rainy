@@ -65,6 +65,7 @@ export class InsightsView {
         this._refreshToken = 0;
         this._artistCovers = new Map();
         this._albumCovers = new Map();
+        this._tooltipAbort = null;
         this._wrappedState = {
             open: false,
             periods: { years: [], months: [] },
@@ -188,6 +189,9 @@ export class InsightsView {
     }
 
     wireTooltip(container) {
+        this._tooltipAbort?.abort();
+        this._tooltipAbort = new AbortController();
+        const { signal } = this._tooltipAbort;
         const tip = document.getElementById('insights-tooltip');
         if (!tip) return;
         const move = (e) => {
@@ -202,15 +206,15 @@ export class InsightsView {
             tip.textContent = el.dataset.tip;
             tip.classList.remove('hidden');
             move(e);
-        });
+        }, { signal });
         container.addEventListener('mousemove', (e) => {
             if (!tip.classList.contains('hidden')) move(e);
-        });
+        }, { signal });
         container.addEventListener('mouseout', (e) => {
             const from = e.target.closest('[data-tip]');
             const to = e.relatedTarget?.closest?.('[data-tip]');
             if (from && from !== to) tip.classList.add('hidden');
-        });
+        }, { signal });
     }
 
     async loadAll() {
@@ -1245,6 +1249,33 @@ export class InsightsView {
         this.syncWrappedPolling();
     }
 
+    _releaseWrappedVideo(container) {
+        if (!container) return;
+        container.querySelectorAll('video').forEach((vid) => {
+            vid.pause();
+            vid.removeAttribute('src');
+            vid.load();
+        });
+    }
+
+    resetSession() {
+        this.closeWrappedStudio();
+        this._tooltipAbort?.abort();
+        this._tooltipAbort = null;
+        this.currentView = null;
+        this.selected.clear();
+        this.history = [];
+        this.allTimeOverview = null;
+        this.viewMonth = null;
+        this._artistCovers.clear();
+        this._albumCovers.clear();
+        this._wrappedState.periods = { years: [], months: [] };
+        this._wrappedState.jobs = [];
+        this._wrappedState.activeJobId = null;
+        const container = document.getElementById('insights-view');
+        if (container) container.innerHTML = '';
+    }
+
     closeWrappedStudio() {
         const st = this._wrappedState;
         st.open = false;
@@ -1254,8 +1285,7 @@ export class InsightsView {
         }
         const overlay = document.getElementById('wrapped-studio-overlay');
         overlay?.classList.add('hidden');
-        const vid = overlay?.querySelector('video');
-        if (vid) vid.pause();
+        this._releaseWrappedVideo(overlay);
     }
 
     ensureWrappedModal() {
@@ -1354,6 +1384,7 @@ export class InsightsView {
             `;
         }).join('') : `<div class="insights-empty">${t('No rendered videos yet')}</div>`;
 
+        this._releaseWrappedVideo(body);
         body.innerHTML = `
             <div class="wrapped-studio-grid">
                 <div class="wrapped-controls">

@@ -16,6 +16,7 @@ export class Component extends HTMLElement {
         /** @type {Array<() => boolean>} */
         this._unsubscribers = [];
         this._mounted = false;
+        this._rendered = false;
 
         if(this.created) this.created();
     }
@@ -61,21 +62,32 @@ export class Component extends HTMLElement {
         if(this._mounted) return;
         this._mounted = true;
 
-        if(this._children.length === 0) {
-            this._children = Array.from(this.childNodes);
-        }
+        if(!this._rendered) {
+            if(this._children.length === 0) {
+                this._children = Array.from(this.childNodes);
+            }
 
-        this._render();
+            this._render();
+            this._rendered = true;
+        }
     }
 
     disconnectedCallback() {
-        if(this.parentElement !== null) return;
+        queueMicrotask(() => {
+            if(!this.isConnected && this._mounted) {
+                this._teardown();
+            }
+        });
+    }
+
+    _teardown() {
         this._mounted = false;
 
         for (const unsub of this._unsubscribers) {
             unsub();
         }
-        this._unsubscribers.length = 0;
+        this._unsubscribers = [];
+        this._children.length = 0;
 
         if(this.destroyed) this.destroyed();
     }

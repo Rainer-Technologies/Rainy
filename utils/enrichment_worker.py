@@ -7,6 +7,7 @@ A single daemon thread processes enrichment jobs one at a time:
 Only one worker runs per process; start_worker() is idempotent and
 reloader-safe (call it from app startup, guarded like the import worker).
 """
+import gc
 import os
 import threading
 import time
@@ -20,6 +21,8 @@ _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 2.0
+IDLE_UNLOAD_SECONDS = float(os.environ.get('RAINY_GENRE_IDLE_UNLOAD', '300'))
+_GC_INTERVAL = 5
 
 
 def notify():
@@ -183,7 +186,10 @@ def _process_backfill_job(job, music_path):
                 failed += 1
                 print(f"[enrich-worker] backfill song {song['id']} failed: {e}")
             done += 1
+            if done % _GC_INTERVAL == 0:
+                gc.collect()
 
+        gc.collect()
         EnrichmentJobModel.complete(job_id, {
             'total': total, 'enriched': enriched, 'failed': failed,
             'forced': force,
@@ -204,22 +210,28 @@ def _worker_loop():
     from models.settings import SettingsModel
 
     print("[enrich-worker] started")
+    last_work = time.monotonic()
+    session_unloaded = True
     while True:
         try:
             music_path = SettingsModel.get_music_path()
-            if not music_path:
-                _wakeup.wait(POLL_INTERVAL)
-                _wakeup.clear()
-                continue
-
-            job = EnrichmentJobModel.claim_next()
+            job = EnrichmentJobModel.claim_next() if music_path else None
             if job is None:
+                if not session_unloaded and (time.monotonic() - last_work) >= IDLE_UNLOAD_SECONDS:
+                    from utils.genre_classifier import unload_session
+                    unload_session()
+                    session_unloaded = True
                 _wakeup.wait(POLL_INTERVAL)
                 _wakeup.clear()
                 continue
 
             print(f"[enrich-worker] processing job {job['id']} ({job['scope']})")
-            _process_job(job, music_path)
+            try:
+                _process_job(job, music_path)
+            finally:
+                last_work = time.monotonic()
+                session_unloaded = False
+                gc.collect()
         except Exception as e:  # noqa: BLE001
             print(f"[enrich-worker] loop error: {e}")
             time.sleep(POLL_INTERVAL)

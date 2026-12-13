@@ -123,94 +123,103 @@ export default class MetropolisEnvironment {
         ctx.root.appendChild(el);
         this.canvas = el;
 
-        const renderer = new THREE.WebGLRenderer({
-            canvas: el, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance',
-        });
-        if (!renderer.capabilities.isWebGL2) {
-            renderer.dispose();
-            el.remove();
-            throw new Error('WebGL 2 is not available');
-        }
-        renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-        renderer.toneMapping = THREE.NoToneMapping;
-        renderer.setPixelRatio(1);
-        renderer.setClearColor(0x000000, 1);
-        renderer.debug.onShaderError = (gl, program, vs, fs) => {
-            const log = gl.getShaderInfoLog(vs) || gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program);
-            this._fail(new Error(`shader failed to compile: ${log}`));
-        };
-        this.renderer = renderer;
-        this._onLost = (e) => {
-            e.preventDefault();
-            this._fail(new Error('WebGL context lost'));
-        };
-        el.addEventListener('webglcontextlost', this._onLost);
-        this._motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-
-        const G = this.globals = createGlobals();
-        this._blank = blankTexture(0, 0, 0, 0);
-        G.uEnvA.value = G.uEnvB.value = G.uPal.value = this._blank;
-
-        this.scene = new THREE.Scene();
-        this.camera = new THREE.PerspectiveCamera(60, 1, 0.5, 2600);
-
-        this.sky = new Sky(G);
-        this.island = new Island(G);
-        this.citadel = new Citadel(G);
-        this.city = new City(G);
-        this.infra = new Infrastructure(G);
-        this.fountains = new Fountains(G);
-        this.billboards = new Billboards(G);
-        this.drones = new Drones(G);
-        this.comets = new Comets(G);
-        this.traffic = new Traffic(G);
-        this.weather = new Weather(G);
-        this.beams = new Beams(G);
-        this.cine = new Cinematographer();
-        this.family = ctx.ui.fontFamily;
-        this.lyrics = new MetropolisLyrics(G, ctx.lyrics, this.family);
-
-        this.scene.add(
-            this.sky.mesh,
-            this.island.mesh,
-            this.citadel.group,
-            this.city.mesh,
-            this.infra.group,
-            this.fountains.mesh,
-            this.billboards.mesh,
-            this.drones.mesh,
-            this.comets.mesh,
-            this.traffic.mesh,
-            this.weather.group,
-            this.beams.mesh,
-            this.lyrics.frame,
-        );
-
-        this.post = new Post(renderer);
-        this.citadel.setCover(this.track && this.track.cover);
-
-        const lang = UI_TEXT[String(ctx.locale || 'en').slice(0, 2)] || UI_TEXT.en;
-        if (ctx.ui && typeof ctx.ui.addButton === 'function') {
-            this._camBtn = ctx.ui.addButton({
-                icon: CAM_ICON,
-                title: lang.camTitle,
-                pressed: false,
-                onClick: () => {
-                    this._camIdx = (this._camIdx + 1) % CAM_MODES.length;
-                    if (this._camBtn) this._camBtn.setPressed(this._camIdx !== 0);
-                    if (ctx.ui.toast) ctx.ui.toast(lang.camNames[this._camIdx]);
-                },
+        try {
+            const renderer = new THREE.WebGLRenderer({
+                canvas: el, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance',
             });
-            this._rainBtn = ctx.ui.addButton({
-                icon: RAIN_ICON,
-                title: lang.rainTitle,
-                pressed: this._rainEnabled,
-                onClick: () => {
-                    this._rainEnabled = !this._rainEnabled;
-                    if (this._rainBtn) this._rainBtn.setPressed(this._rainEnabled);
-                    if (ctx.ui.toast) ctx.ui.toast(this._rainEnabled ? lang.rainOn : lang.rainOff);
-                },
-            });
+            if (!renderer.capabilities.isWebGL2) {
+                renderer.forceContextLoss();
+                renderer.dispose();
+                el.width = 0;
+                el.height = 0;
+                el.remove();
+                this.canvas = null;
+                throw new Error('WebGL 2 is not available');
+            }
+            renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+            renderer.toneMapping = THREE.NoToneMapping;
+            renderer.setPixelRatio(1);
+            renderer.setClearColor(0x000000, 1);
+            renderer.debug.onShaderError = (gl, program, vs, fs) => {
+                const log = gl.getShaderInfoLog(vs) || gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program);
+                this._fail(new Error(`shader failed to compile: ${log}`));
+            };
+            this.renderer = renderer;
+            this._onLost = (e) => {
+                e.preventDefault();
+                this._fail(new Error('WebGL context lost'));
+            };
+            el.addEventListener('webglcontextlost', this._onLost);
+            this._motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+            const G = this.globals = createGlobals();
+            this._blank = blankTexture(0, 0, 0, 0);
+            G.uEnvA.value = G.uEnvB.value = G.uPal.value = this._blank;
+
+            this.scene = new THREE.Scene();
+            this.camera = new THREE.PerspectiveCamera(60, 1, 0.5, 2600);
+
+            this.sky = new Sky(G);
+            this.island = new Island(G);
+            this.citadel = new Citadel(G);
+            this.city = new City(G);
+            this.infra = new Infrastructure(G);
+            this.fountains = new Fountains(G);
+            this.billboards = new Billboards(G);
+            this.drones = new Drones(G);
+            this.comets = new Comets(G);
+            this.traffic = new Traffic(G);
+            this.weather = new Weather(G);
+            this.beams = new Beams(G);
+            this.cine = new Cinematographer();
+            this.family = ctx.ui.fontFamily;
+            this.lyrics = new MetropolisLyrics(G, ctx.lyrics, this.family);
+
+            this.scene.add(
+                this.sky.mesh,
+                this.island.mesh,
+                this.citadel.group,
+                this.city.mesh,
+                this.infra.group,
+                this.fountains.mesh,
+                this.billboards.mesh,
+                this.drones.mesh,
+                this.comets.mesh,
+                this.traffic.mesh,
+                this.weather.group,
+                this.beams.mesh,
+                this.lyrics.frame,
+            );
+
+            this.post = new Post(renderer);
+            this.citadel.setCover(this.track && this.track.cover);
+
+            const lang = UI_TEXT[String(ctx.locale || 'en').slice(0, 2)] || UI_TEXT.en;
+            if (ctx.ui && typeof ctx.ui.addButton === 'function') {
+                this._camBtn = ctx.ui.addButton({
+                    icon: CAM_ICON,
+                    title: lang.camTitle,
+                    pressed: false,
+                    onClick: () => {
+                        this._camIdx = (this._camIdx + 1) % CAM_MODES.length;
+                        if (this._camBtn) this._camBtn.setPressed(this._camIdx !== 0);
+                        if (ctx.ui.toast) ctx.ui.toast(lang.camNames[this._camIdx]);
+                    },
+                });
+                this._rainBtn = ctx.ui.addButton({
+                    icon: RAIN_ICON,
+                    title: lang.rainTitle,
+                    pressed: this._rainEnabled,
+                    onClick: () => {
+                        this._rainEnabled = !this._rainEnabled;
+                        if (this._rainBtn) this._rainBtn.setPressed(this._rainEnabled);
+                        if (ctx.ui.toast) ctx.ui.toast(this._rainEnabled ? lang.rainOn : lang.rainOff);
+                    },
+                });
+            }
+        } catch (err) {
+            this.unmount();
+            throw err;
         }
     }
 
@@ -230,21 +239,45 @@ export default class MetropolisEnvironment {
         for (const btn of [this._camBtn, this._rainBtn]) if (btn) btn.remove();
         this._camBtn = this._rainBtn = null;
         const el = this.canvas;
-        if (!el) return;
-        el.removeEventListener('webglcontextlost', this._onLost);
+        if (el && this._onLost) el.removeEventListener('webglcontextlost', this._onLost);
+        this._onLost = null;
         this._disposeWorld();
         this._disposeTitle();
-        this._blank.dispose();
+        if (this._blank) {
+            this._blank.dispose();
+            this._blank = null;
+        }
         for (const part of [
             this.sky, this.island, this.citadel, this.city, this.infra, this.fountains,
             this.billboards, this.drones, this.comets, this.traffic, this.weather,
             this.beams, this.lyrics, this.post,
-        ]) part.dispose();
-        this.renderer.dispose();
-        this.renderer.forceContextLoss();
-        el.remove();
+        ]) {
+            if (part) part.dispose();
+        }
+        if (this.renderer) {
+            this.renderer.dispose();
+            this.renderer.forceContextLoss();
+        }
+        if (el) {
+            el.width = 0;
+            el.height = 0;
+            el.remove();
+        }
         this.canvas = null;
         this.renderer = null;
+        this.post = null;
+        this.scene = null;
+        this.camera = null;
+        this.globals = null;
+        this.sky = this.island = this.citadel = this.city = this.infra = this.fountains = null;
+        this.billboards = this.drones = this.comets = this.traffic = this.weather = this.beams = null;
+        this.cine = this.lyrics = null;
+        this.world = null;
+        this._palettes = null;
+        this.score = null;
+        this.track = null;
+        this.ctx = null;
+        this._motion = null;
     }
 
     setScore(score) {
@@ -252,6 +285,7 @@ export default class MetropolisEnvironment {
     }
 
     setTrack(track) {
+        if (this._dead) return;
         this.track = track || null;
         if (this.citadel) this.citadel.setCover(this.track && this.track.cover);
     }
@@ -268,6 +302,7 @@ export default class MetropolisEnvironment {
     }
 
     resize(cssW, cssH, { tier, lowPower, scale }) {
+        if (this._dead || !this.renderer || !this.post) return;
         const w = Math.max(2, Math.round(cssW * scale));
         const h = Math.max(2, Math.round(cssH * scale));
         if (w === this._w && h === this._h && tier === this._tier && lowPower === this._lowPower) return;

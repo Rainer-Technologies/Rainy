@@ -285,14 +285,15 @@ function typeset(texts, { family, italic, maxEm, weight = 800, caps = false, pos
         aw = Math.max(aw, ax);
         return cell;
     });
-    canvas.width = aw;
-    canvas.height = ay + cellH;
+    canvas.width = Math.min(2048, Math.max(2, aw));
+    canvas.height = Math.min(2048, Math.max(2, ay + cellH));
     setFont();
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(1.5, px * 0.045);
     ctx.globalCompositeOperation = 'lighter';
     cells.forEach((cell, i) => {
+        if (cell.y + cellH > canvas.height) return;
         const base = cell.y + px * 1.02;
         ctx.strokeStyle = '#f00';
         ctx.strokeText(texts[i], cell.x + edge, base);
@@ -314,7 +315,7 @@ function typeset(texts, { family, italic, maxEm, weight = 800, caps = false, pos
                 w: cell.w * s,
                 h: cellH * s,
                 u0: cell.x / canvas.width, u1: (cell.x + cell.w) / canvas.width,
-                v0: 1 - (cell.y + cellH) / canvas.height, v1: 1 - cell.y / canvas.height,
+                v0: Math.max(0, 1 - (cell.y + cellH) / canvas.height), v1: Math.max(0, 1 - cell.y / canvas.height),
                 row: r,
             };
             x += (widths[i] + space) * s;
@@ -409,7 +410,16 @@ export class TextLine {
         this.mesh.removeFromParent();
         this.geometry.dispose();
         this.material.dispose();
-        this.texture.dispose();
+        const img = this.texture?.image;
+        if (img) {
+            img.width = 0;
+            img.height = 0;
+        }
+        if (this.texture) {
+            this.texture.image = null;
+            this.texture.dispose();
+        }
+        if (this.uniforms?.uAtlas) this.uniforms.uAtlas.value = null;
     }
 }
 
@@ -529,7 +539,7 @@ export class VoyageLyrics {
             this.frame.visible = false;
             this.focus = null;
             this.busy = 0;
-            if (!this.visible && (this._cur || this._next || this._old)) this._reset();
+            if ((!this.visible || !this.ready) && (this._cur || this._next || this._old || this._adlibs.size > 0)) this._reset();
             return;
         }
         this.frame.visible = true;

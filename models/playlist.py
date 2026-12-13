@@ -148,14 +148,18 @@ class PlaylistModel:
             )
         """
         conn = Database.get_connection()
+        cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(query, (playlist_id, playlist_id))
             conn.commit()
-            deleted_count = cursor.rowcount
-            cursor.close()
-            return deleted_count
+            return cursor.rowcount
+        except Exception:
+            conn.rollback()
+            raise
         finally:
+            if cursor is not None:
+                cursor.close()
             conn.close()
     
     @staticmethod
@@ -205,6 +209,7 @@ class PlaylistModel:
             ordered_track_ids: List of track IDs in the desired order.
         """
         conn = Database.get_connection()
+        cursor = None
         try:
             cursor = conn.cursor()
             for index, track_id in enumerate(ordered_track_ids):
@@ -213,7 +218,11 @@ class PlaylistModel:
                     (index + 1, playlist_id, track_id)
                 )
             conn.commit()
-            cursor.close()
             return True
+        except Exception:
+            conn.rollback()
+            raise
         finally:
+            if cursor is not None:
+                cursor.close()
             conn.close()

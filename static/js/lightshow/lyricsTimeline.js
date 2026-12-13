@@ -140,6 +140,7 @@ export class LyricsTimeline {
         this.version = 0;        // bumped whenever the lines are replaced, so views can start over
         this._token = 0;
         this._loading = null;
+        this._wordsTimer = null;
     }
 
     get ready() {
@@ -178,6 +179,8 @@ export class LyricsTimeline {
 
     clear() {
         this._token++;
+        clearTimeout(this._wordsTimer);
+        this._wordsTimer = null;
         this._loading = null;
         this.songId = 0;
         this._set(null, [], false);
@@ -205,8 +208,11 @@ export class LyricsTimeline {
 
     /** Re-check while the server aligns the song, then swap the exact times in. */
     _awaitWords(songId, synced, token, attempt) {
+        clearTimeout(this._wordsTimer);
+        this._wordsTimer = null;
         if (attempt >= 60) return;
-        setTimeout(async () => {
+        this._wordsTimer = setTimeout(async () => {
+            this._wordsTimer = null;
             if (token !== this._token) return;
             const { words, pending } = await this._fetchWords(songId, synced.length);
             if (token !== this._token) return;

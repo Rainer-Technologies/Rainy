@@ -362,6 +362,20 @@ export class City {
             uWarmMix: { value: 0.4 },
         };
         this.geometry = buildTemplateGeometry();
+        const maxCols = COLS_PER_TIER[0];
+        const maxTotal = maxCols * 2 * N_ROWS;
+        const slots = new Float32Array(maxTotal * 3);
+        let o = 0;
+        for (let c = 0; c < maxCols; c++) {
+            for (const side of [-1, 1]) {
+                for (let r = 0; r < N_ROWS; r++) {
+                    slots[o++] = side;
+                    slots[o++] = c;
+                    slots[o++] = r;
+                }
+            }
+        }
+        this.geometry.setAttribute('aSlot', new THREE.InstancedBufferAttribute(slots, 3));
         this.material = new THREE.ShaderMaterial({
             vertexShader: VERT,
             fragmentShader: FRAG,
@@ -378,20 +392,7 @@ export class City {
         if (tier === this.tier) return;
         this.tier = tier;
         const cols = COLS_PER_TIER[tier] || COLS_PER_TIER[2];
-        const total = cols * 2 * N_ROWS;
-        const slots = new Float32Array(total * 3);
-        let o = 0;
-        for (const side of [-1, 1]) {
-            for (let c = 0; c < cols; c++) {
-                for (let r = 0; r < N_ROWS; r++) {
-                    slots[o++] = side;
-                    slots[o++] = c;
-                    slots[o++] = r;
-                }
-            }
-        }
-        this.geometry.setAttribute('aSlot', new THREE.InstancedBufferAttribute(slots, 3));
-        this.geometry.instanceCount = total;
+        this.geometry.instanceCount = cols * 2 * N_ROWS;
     }
 
     dispose() {

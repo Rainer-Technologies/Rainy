@@ -391,8 +391,12 @@ export class AddMusicModal extends Component {
             }
         }, 500);
 
-        const data = await useMusicService().YouTube.import(url);
-        clearInterval(progressInterval);
+        let data;
+        try {
+            data = await useMusicService().YouTube.import(url);
+        } finally {
+            clearInterval(progressInterval);
+        }
 
         if (data.error) {
             Logger.error(data.error);
@@ -545,8 +549,12 @@ export class AddMusicModal extends Component {
             }
         }, 500);
 
-        const data = await useMusicService().Spotify.import(url);
-        clearInterval(progressInterval);
+        let data;
+        try {
+            data = await useMusicService().Spotify.import(url);
+        } finally {
+            clearInterval(progressInterval);
+        }
 
         if (data.error) {
             Logger.error(data.error);

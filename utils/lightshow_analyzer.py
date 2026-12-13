@@ -885,6 +885,7 @@ def analyze_file(file_path, tags=None):
     # v3 expressive envelopes: stereo pan, lead vocal presence, spectral brightness.
     env['pan'] = _stereo_pan(y_stereo, n)
     env['vocal'] = _vocal_envelope(H, P, S, y_stereo, freqs, rms_db, n)
+    del y_stereo
     env['bright'] = _bright_envelope(S, SR, rms_db, n)
 
     # --- Onsets per instrument band ---
@@ -897,6 +898,7 @@ def analyze_file(file_path, tags=None):
         + 0.35 * _flux(logS, _band_rows(freqs, 30, 110)),
         0.0, 1.5,
     )
+    del logS
     snare_flux = 0.45 * _flux(logP, _band_rows(freqs, 150, 400)) + 0.55 * _flux(logP, _band_rows(freqs, 1500, 6000))
     hat_flux = _flux(logP, _band_rows(freqs, 7000, 11000))
     onsets = {
@@ -912,6 +914,7 @@ def analyze_file(file_path, tags=None):
     onset_raw = librosa.onset.onset_strength(
         S=librosa.power_to_db(mel_P, ref=np.max), sr=SR, hop_length=HOP, aggregate=np.median,
     )[:n]
+    del mel_P
     o_top = float(np.percentile(onset_raw, 99.5)) if onset_raw.size else 1.0
     onset_env = (onset_raw / (o_top + 1e-9)) + 0.45 * np.clip(kick_flux[:n], 0.0, 1.5)
     beats, tempo, tempo_conf = _beat_grid(onset_env, kick_flux, rms)
@@ -919,12 +922,14 @@ def analyze_file(file_path, tags=None):
         chroma = librosa.feature.chroma_cqt(y=y, sr=SR, hop_length=HOP, bins_per_octave=24)[:, :n]
     except Exception:  # noqa: BLE001
         chroma = librosa.feature.chroma_stft(S=H ** 2, sr=SR, n_fft=N_FFT, hop_length=HOP)[:, :n]
+    del y
     downbeats, meter = _track_downbeats(beats, kick_flux, snare_flux, env['sub'], rms, chroma)
 
     # --- Sections (bar-level novelty + energy + recurrence clustering) ---
     edges = _bar_bounds(downbeats, duration, meter=meter)
     mel = librosa.feature.melspectrogram(S=S ** 2, sr=SR, n_mels=64)
     mfcc = librosa.feature.mfcc(S=librosa.power_to_db(mel), n_mfcc=13)
+    del mel
     mfcc = (mfcc - mfcc.mean(axis=1, keepdims=True)) / (mfcc.std(axis=1, keepdims=True) + 1e-9)
     edge_frames = np.clip((edges * FPS).astype(int), 0, n)
     bar_feats = []
@@ -940,7 +945,9 @@ def analyze_file(file_path, tags=None):
 
     # --- Profile ---
     perc_ratio = float(np.sum(P) / (np.sum(P) + np.sum(H) + 1e-9))
+    del P, H
     centroid = float(np.mean(librosa.feature.spectral_centroid(S=S, sr=SR)))
+    del S
     kick_rate = len(onsets['k']) / duration
     snare_rate = len(onsets['s']) / duration
     hat_rate = len(onsets['h']) / duration
@@ -989,16 +996,19 @@ def analyze_file(file_path, tags=None):
     _label_sections(secs, duration, genre, sim=sim)
     # Re-cluster after merging adjacent same-label sections so group/rep stay clean.
     _cluster_sections(secs, mfcc, chroma)
+    del mfcc
 
     # --- Pre-drop stops + frame-accurate drop refinement ---
     stops = _find_stops(rms, duration)
     full_flux = _flux(logP, np.arange(logP.shape[0]))
+    del logP
     bar_sec = (60.0 / tempo) * meter if tempo > 0 else 2.0
     _refine_drop_boundaries(secs, stops, beats, rms, kick_flux, full_flux, bar_sec)
 
     for s in secs:
         a, b = int(s['t0'] * FPS), max(int(s['t0'] * FPS) + 1, int(s['t1'] * FPS))
         s['key'], s['mode'], _ = _detect_key(chroma[:, a:b])
+    del chroma
 
     # --- Events ---
     events = []

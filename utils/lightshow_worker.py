@@ -6,6 +6,7 @@
 Same lifecycle as the enrichment worker: one daemon thread per process,
 started lazily from the first request; start_worker() is idempotent.
 """
+import gc
 import json
 import os
 import threading
@@ -13,12 +14,18 @@ import time
 
 from models.database import Database
 from models.lightshow_job import LightshowJobModel
+from utils import lightshow_accel
 from utils.lightshow_analyzer import ANALYZER_VERSION
 
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 2.0
+
+
+def _release_memory():
+    gc.collect()
+    lightshow_accel.release_accelerator_cache()
 
 
 def notify():
@@ -172,6 +179,7 @@ def _process_backfill_job(job, music_path):
         except Exception as e:  # noqa: BLE001
             failed += 1
             print(f"[lightshow-worker] backfill song {song['id']} failed: {e}")
+        _release_memory()
         # Let single-song jobs (fresh imports, manual re-analysis) jump in.
         while True:
             urgent = Database.execute_query(
@@ -183,7 +191,17 @@ def _process_backfill_job(job, music_path):
             nxt = LightshowJobModel.claim_next()
             if not nxt:
                 break
-            _process_job(nxt, music_path)
+            if nxt.get('scope') != 'song':
+                # Another worker claimed the urgent song job before us; put the
+                # backfill job back on the queue instead of recursing while
+                # holding the outer `songs` list on the stack.
+                Database.execute_query(
+                    "UPDATE lightshow_jobs SET status = 'queued', claim_token = NULL, started_at = NULL WHERE id = %s",
+                    (nxt['id'],),
+                )
+                break
+            _process_song_job(nxt, music_path)
+            _release_memory()
 
     LightshowJobModel.complete(job_id, {'total': total, 'analysed': analysed, 'failed': failed, 'forced': force})
 
@@ -200,6 +218,7 @@ def _worker_loop():
 
     print("[lightshow-worker] started")
     last_recover = 0.0
+    idle_cleaned = True
     while True:
         try:
             if time.time() - last_recover > 60:
@@ -208,6 +227,9 @@ def _worker_loop():
             music_path = SettingsModel.get_music_path()
             job = LightshowJobModel.claim_next() if music_path else None
             if job is None:
+                if not idle_cleaned:
+                    _release_memory()
+                    idle_cleaned = True
                 _wakeup.wait(POLL_INTERVAL)
                 _wakeup.clear()
                 continue
@@ -217,6 +239,9 @@ def _worker_loop():
             except Exception as e:  # noqa: BLE001
                 print(f"[lightshow-worker] job {job['id']} crashed: {e}")
                 LightshowJobModel.fail(job['id'], str(e))
+            finally:
+                _release_memory()
+                idle_cleaned = False
         except Exception as e:  # noqa: BLE001
             print(f"[lightshow-worker] loop error: {e}")
             time.sleep(POLL_INTERVAL)

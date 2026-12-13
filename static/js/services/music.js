@@ -162,35 +162,45 @@ export class MusicService extends Service {
                 const decoder = new TextDecoder();
                 let buffer = '';
                 let finalResult = null;
+                let streamDone = false;
 
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    
-                    // Keep the last incomplete line in the buffer
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        
-                        try {
-                            const event = JSON.parse(line);
-                            
-                            if (event.type === 'progress') {
-                                if (onProgress) {
-                                    onProgress(event);
-                                }
-                            } else if (event.type === 'result') {
-                                finalResult = event.data;
-                            } else if (event.type === 'error') {
-                                return Err({ error: event.error });
-                            }
-                        } catch (e) {
-                            console.error('Error parsing stream:', e);
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) {
+                            streamDone = true;
+                            break;
                         }
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+                        
+                        // Keep the last incomplete line in the buffer
+                        buffer = lines.pop() || '';
+
+                        for (const line of lines) {
+                            if (!line.trim()) continue;
+                            
+                            try {
+                                const event = JSON.parse(line);
+                                
+                                if (event.type === 'progress') {
+                                    if (onProgress) {
+                                        onProgress(event);
+                                    }
+                                } else if (event.type === 'result') {
+                                    finalResult = event.data;
+                                } else if (event.type === 'error') {
+                                    return Err({ error: event.error });
+                                }
+                            } catch (e) {
+                                console.error('Error parsing stream:', e);
+                            }
+                        }
+                    }
+                } finally {
+                    if (!streamDone) {
+                        reader.cancel().catch(() => {});
                     }
                 }
 
@@ -268,34 +278,44 @@ export class MusicService extends Service {
                 const decoder = new TextDecoder();
                 let buffer = '';
                 let finalResult = null;
+                let streamDone = false;
 
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-
-                        try {
-                            const event = JSON.parse(line);
-
-                            if (event.type === 'progress') {
-                                if (onProgress) {
-                                    onProgress(event);
-                                }
-                            } else if (event.type === 'result') {
-                                finalResult = event.data;
-                            } else if (event.type === 'error') {
-                                return Err({ error: event.error });
-                            }
-                        } catch (e) {
-                            console.error('Error parsing stream:', e);
+                try {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) {
+                            streamDone = true;
+                            break;
                         }
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+
+                        buffer = lines.pop() || '';
+
+                        for (const line of lines) {
+                            if (!line.trim()) continue;
+
+                            try {
+                                const event = JSON.parse(line);
+
+                                if (event.type === 'progress') {
+                                    if (onProgress) {
+                                        onProgress(event);
+                                    }
+                                } else if (event.type === 'result') {
+                                    finalResult = event.data;
+                                } else if (event.type === 'error') {
+                                    return Err({ error: event.error });
+                                }
+                            } catch (e) {
+                                console.error('Error parsing stream:', e);
+                            }
+                        }
+                    }
+                } finally {
+                    if (!streamDone) {
+                        reader.cancel().catch(() => {});
                     }
                 }
 

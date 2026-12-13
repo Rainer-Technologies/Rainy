@@ -5,6 +5,7 @@ lives in ``user_sessions``. Every /api request re-checks the row, so logout,
 password changes and account deletion revoke access immediately instead of
 waiting for the signed cookie to age out.
 """
+from collections import OrderedDict
 import hashlib
 import secrets
 import threading
@@ -18,10 +19,30 @@ from .database import Database
 _CACHE_TTL = 10.0
 # last_seen/expiry is only rewritten this often (sliding expiry).
 _TOUCH_INTERVAL = 300.0
+_CACHE_MAX_SIZE = 4096
+_PRUNE_INTERVAL = 60.0
 
-_cache = {}
-_touched = {}
+_cache = OrderedDict()
+_touched = OrderedDict()
+_last_prune = 0.0
 _lock = threading.Lock()
+
+
+def _prune_locked(now, force=False):
+    """Prune expired entries and enforce max-size caps. Caller must hold _lock."""
+    global _last_prune
+    if force or now - _last_prune >= _PRUNE_INTERVAL:
+        _last_prune = now
+        expired_cache = [k for k, v in _cache.items() if now - v[1] >= _CACHE_TTL]
+        for k in expired_cache:
+            _cache.pop(k, None)
+        expired_touched = [k for k, ts in _touched.items() if now - ts >= _TOUCH_INTERVAL]
+        for k in expired_touched:
+            _touched.pop(k, None)
+    while len(_cache) > _CACHE_MAX_SIZE:
+        _cache.popitem(last=False)
+    while len(_touched) > _CACHE_MAX_SIZE:
+        _touched.popitem(last=False)
 
 
 def _hash(token):
@@ -50,8 +71,11 @@ class SessionModel:
 
         with _lock:
             hit = _cache.get(h)
-        if hit and now - hit[1] < _CACHE_TTL:
-            return hit[0]
+            if hit:
+                if now - hit[1] < _CACHE_TTL:
+                    _cache.move_to_end(h)
+                    return hit[0]
+                _cache.pop(h, None)
 
         row = Database.execute_query(
             "SELECT user_id FROM user_sessions "
@@ -60,13 +84,19 @@ class SessionModel:
         if not row:
             with _lock:
                 _cache.pop(h, None)
+                _touched.pop(h, None)
             return None
 
         with _lock:
             _cache[h] = (row['user_id'], now)
+            _cache.move_to_end(h)
             due = now - _touched.get(h, 0) >= _TOUCH_INTERVAL
             if due:
                 _touched[h] = now
+                _touched.move_to_end(h)
+            need_force = (len(_cache) > _CACHE_MAX_SIZE
+                          or len(_touched) > _CACHE_MAX_SIZE)
+            _prune_locked(now, force=need_force)
         if due:
             Database.execute_query(
                 "UPDATE user_sessions SET last_seen = NOW(), "

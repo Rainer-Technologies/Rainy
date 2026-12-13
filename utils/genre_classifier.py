@@ -20,6 +20,7 @@ on librosa so it runs on Windows too — essentia has no Windows wheels):
 Model files live in classifier/ (gitignored). If missing, they are
 downloaded from essentia.upf.edu on first use.
 """
+import gc
 import json
 import os
 import threading
@@ -91,8 +92,21 @@ def _load():
         _window = get_window('hann', FRAME_SIZE, fftbins=False)
         with open(LABELS_PATH, encoding='utf-8') as f:
             _classes = json.load(f)['classes']
+        opts = ort.SessionOptions()
+        opts.enable_cpu_mem_arena = False
         _session = ort.InferenceSession(
-            MODEL_PATH, providers=['CPUExecutionProvider'])
+            MODEL_PATH, sess_options=opts, providers=['CPUExecutionProvider'])
+
+
+def unload_session():
+    """Release the cached ONNX session to reclaim RAM when idle."""
+    global _session
+    with _lock:
+        if _session is None:
+            return False
+        _session = None
+    gc.collect()
+    return True
 
 
 def _mel_bands(audio):
@@ -117,6 +131,11 @@ def classify_file(path, top_n=_TOP_GENRES):
     """
     try:
         _load()
+        with _lock:
+            session = _session
+            classes = _classes
+        if session is None or classes is None:
+            return []
         from utils.audio_load import load_audio
         audio, _sr = load_audio(path, SAMPLE_RATE)
     except Exception as e:  # noqa: BLE001
@@ -124,6 +143,7 @@ def classify_file(path, top_n=_TOP_GENRES):
         return []
 
     bands = _mel_bands(audio)
+    del audio
     if bands is None or bands.shape[0] < PATCH_SIZE:
         return []
 
@@ -131,10 +151,11 @@ def classify_file(path, top_n=_TOP_GENRES):
         bands[i:i + PATCH_SIZE][None, ...]
         for i in range(0, bands.shape[0] - PATCH_SIZE + 1, PATCH_HOP)
     ]
+    del bands
     try:
-        act_sum = np.zeros(len(_classes), dtype=np.float32)
+        act_sum = np.zeros(len(classes), dtype=np.float32)
         for p in patches:
-            act_sum += _session.run(['activations'], {'melspectrogram': p})[0][0]
+            act_sum += session.run(['activations'], {'melspectrogram': p})[0][0]
         acts = act_sum / len(patches)
     except Exception as e:  # noqa: BLE001
         print(f"[genre-classifier] inference failed for {os.path.basename(path)}: {e}")
@@ -146,7 +167,7 @@ def classify_file(path, top_n=_TOP_GENRES):
         w = int(round(float(acts[i]) * 100))
         if w < _GENRE_MIN_WEIGHT or len(out) >= top_n:
             break
-        out.append((_classes[i], w))
+        out.append((classes[i], w))
     return out
 
 

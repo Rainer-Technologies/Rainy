@@ -709,6 +709,7 @@ class HardwareBridgeManager:
         self._sock = None
         self._thread = None
         self._wake = threading.Event()
+        self._test_pulse_sem = threading.BoundedSemaphore(4)
         self._seq = 0
 
         # Current playback anchor
@@ -797,11 +798,12 @@ class HardwareBridgeManager:
             return targets
 
     def _get_socket(self):
-        if self._sock is None:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setblocking(False)
-            self._sock = sock
-        return self._sock
+        with self._lock:
+            if self._sock is None:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                sock.setblocking(False)
+                self._sock = sock
+            return self._sock
 
     def _load_sampler(self, song_id):
         if not song_id:
@@ -991,28 +993,38 @@ class HardwareBridgeManager:
                 )
             return
 
-        def _runner():
-            steps = 30
-            for i in range(steps):
-                u = i / float(steps - 1)
-                h = (u * 360.0) % 360.0
-                a = oklch_to_rgb(0.74, 0.24, h)
-                b = oklch_to_rgb(0.74, 0.24, (h + 120.0) % 360.0)
-                c = oklch_to_rgb(0.76, 0.22, (h + 240.0) % 360.0)
-                w = (255, 255, 255)
-                dim = math.sin(u * math.pi)
-                state = {
-                    't': u, 'section': 'drop', 'beat': u * 4.0, 'bar': u, 'beatPhase': (u * 4.0) % 1.0,
-                    'rms': 0.9, 'sub': 0.8, 'pan': 0.5 + 0.45 * math.sin(u * math.tau),
-                    'kick': 0.8 * dim, 'snare': 0.0, 'hat': 0.0, 'dim': dim, 'flash': 0.0,
-                    'a': a, 'b': b, 'c': c, 'w': w, 'deep': (10, 10, 10),
-                }
-                self._seq = (self._seq + 1) & 0xFF
-                self._emit_to_target(target, state, self._seq)
-                time.sleep(1.0 / 30.0)
-            self._send_blackout([target])
+        if not self._test_pulse_sem.acquire(blocking=False):
+            return
 
-        threading.Thread(target=_runner, name='rainy-lightshow-hw-test', daemon=True).start()
+        def _runner():
+            try:
+                steps = 30
+                for i in range(steps):
+                    u = i / float(steps - 1)
+                    h = (u * 360.0) % 360.0
+                    a = oklch_to_rgb(0.74, 0.24, h)
+                    b = oklch_to_rgb(0.74, 0.24, (h + 120.0) % 360.0)
+                    c = oklch_to_rgb(0.76, 0.22, (h + 240.0) % 360.0)
+                    w = (255, 255, 255)
+                    dim = math.sin(u * math.pi)
+                    state = {
+                        't': u, 'section': 'drop', 'beat': u * 4.0, 'bar': u, 'beatPhase': (u * 4.0) % 1.0,
+                        'rms': 0.9, 'sub': 0.8, 'pan': 0.5 + 0.45 * math.sin(u * math.tau),
+                        'kick': 0.8 * dim, 'snare': 0.0, 'hat': 0.0, 'dim': dim, 'flash': 0.0,
+                        'a': a, 'b': b, 'c': c, 'w': w, 'deep': (10, 10, 10),
+                    }
+                    self._seq = (self._seq + 1) & 0xFF
+                    self._emit_to_target(target, state, self._seq)
+                    time.sleep(1.0 / 30.0)
+                self._send_blackout([target])
+            finally:
+                self._test_pulse_sem.release()
+
+        try:
+            threading.Thread(target=_runner, name='rainy-lightshow-hw-test', daemon=True).start()
+        except Exception:
+            self._test_pulse_sem.release()
+            raise
 
     def _loop(self):
         interval = 1.0 / _FPS
@@ -1046,6 +1058,8 @@ class HardwareBridgeManager:
                 self._wake.clear()
                 with self._lock:
                     if not self._playing:
+                        self._sampler_song_id = 0
+                        self._sampler = None
                         return
                 continue
 

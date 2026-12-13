@@ -546,16 +546,16 @@ class YouTubeDownloader:
             
             for thumbnail_url in thumbnail_urls:
                 try:
-                    response = requests.get(thumbnail_url, timeout=10)
-                    if response.status_code == 200 and len(response.content) > 1000:
-                        file_hash = hashlib.md5(filename.encode()).hexdigest()
-                        cover_filename = f"{file_hash}.jpg"
-                        cover_path = os.path.join(covers_dir, cover_filename)
-                        
-                        with open(cover_path, 'wb') as f:
-                            f.write(response.content)
-                        
-                        return os.path.join('covers', cover_filename)
+                    with requests.get(thumbnail_url, timeout=10) as response:
+                        if response.status_code == 200 and len(response.content) > 1000:
+                            file_hash = hashlib.md5(filename.encode()).hexdigest()
+                            cover_filename = f"{file_hash}.jpg"
+                            cover_path = os.path.join(covers_dir, cover_filename)
+                            
+                            with open(cover_path, 'wb') as f:
+                                f.write(response.content)
+                            
+                            return os.path.join('covers', cover_filename)
                 except Exception:
                     continue
             

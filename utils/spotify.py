@@ -84,12 +84,13 @@ class SpotifyImporter:
 
         try:
             embed_url = self.TRACK_EMBED_URL.format(track_id=track_id)
-            resp = requests.get(embed_url, headers=self.HEADERS, timeout=15)
-            resp.raise_for_status()
+            with requests.get(embed_url, headers=self.HEADERS, timeout=15) as resp:
+                resp.raise_for_status()
+                html = resp.text
         except requests.RequestException as e:
             return {"success": False, "error": f"Failed to fetch Spotify track: {e}"}
 
-        entity = self._extract_entity(resp.text)
+        entity = self._extract_entity(html)
         if entity is None:
             return {
                 "success": False,
@@ -161,12 +162,13 @@ class SpotifyImporter:
 
         try:
             embed_url = self.EMBED_URL.format(playlist_id=playlist_id)
-            resp = requests.get(embed_url, headers=self.HEADERS, timeout=15)
-            resp.raise_for_status()
+            with requests.get(embed_url, headers=self.HEADERS, timeout=15) as resp:
+                resp.raise_for_status()
+                html = resp.text
         except requests.RequestException as e:
             return {"success": False, "error": f"Failed to fetch Spotify playlist: {e}"}
 
-        entity = self._extract_entity(resp.text)
+        entity = self._extract_entity(html)
         if entity is None:
             return {
                 "success": False,

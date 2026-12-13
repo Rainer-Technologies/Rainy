@@ -246,7 +246,13 @@ export class Post {
 
     dispose() {
         this._disposeTargets();
+        this.prefilter.uniforms.tSrc.value = null;
+        this.down.uniforms.tSrc.value = null;
+        this.up.uniforms.tSrc.value = null;
+        this.uniforms.tScene.value = null;
+        this.uniforms.tBloom.value = null;
         this.quad.geometry.dispose();
         for (const m of [this.prefilter, this.down, this.up, this.composite]) m.dispose();
+        this.renderer = null;
     }
 }

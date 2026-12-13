@@ -82,50 +82,59 @@ export default class VoyageEnvironment {
         ctx.root.appendChild(el);
         this.canvas = el;
 
-        const renderer = new THREE.WebGLRenderer({
-            canvas: el, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance',
-        });
-        if (!renderer.capabilities.isWebGL2) {
-            renderer.dispose();
-            el.remove();
-            throw new Error('WebGL 2 is not available');
+        try {
+            const renderer = new THREE.WebGLRenderer({
+                canvas: el, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance',
+            });
+            if (!renderer.capabilities.isWebGL2) {
+                renderer.forceContextLoss();
+                renderer.dispose();
+                el.width = 0;
+                el.height = 0;
+                el.remove();
+                this.canvas = null;
+                throw new Error('WebGL 2 is not available');
+            }
+            renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // post.js encodes for the screen
+            renderer.toneMapping = THREE.NoToneMapping;
+            renderer.setPixelRatio(1);
+            renderer.setClearColor(0x000000, 1);
+            renderer.debug.onShaderError = (gl, program, vs, fs) => {
+                const log = gl.getShaderInfoLog(vs) || gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program);
+                this._fail(new Error(`shader failed to compile: ${log}`));
+            };
+            this.renderer = renderer;
+            this._onLost = (e) => {
+                e.preventDefault();
+                this._fail(new Error('WebGL context lost'));
+            };
+            el.addEventListener('webglcontextlost', this._onLost);
+            this._motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+            const G = this.globals = createGlobals();
+            this._blank = blankTexture(0, 0, 0, 0);
+            G.uEnvA.value = G.uEnvB.value = G.uPal.value = this._blank;
+
+            this.scene = new THREE.Scene();
+            this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 3000);
+            this.sky = new Sky(G);
+            this.sun = new Sun(G);
+            this.terrain = new Terrain(G);
+            this.gates = new Gates(G);
+            this.portals = new Portals(G);
+            this.beams = new Beams(G);
+            this.particles = new Particles(G);
+            this.cine = new Cinematographer();
+            this.family = ctx.ui.fontFamily;
+            this.lyrics = new VoyageLyrics(G, ctx.lyrics, this.family);
+            this.scene.add(this.sky.mesh, this.sun.mesh, this.terrain.mesh, this.gates.mesh, this.portals.group,
+                this.beams.mesh, this.particles.group, this.lyrics.frame);
+            this.post = new Post(renderer);
+            this.sun.setCover(this.track && this.track.cover);
+        } catch (err) {
+            this.unmount();
+            throw err;
         }
-        renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // post.js encodes for the screen
-        renderer.toneMapping = THREE.NoToneMapping;
-        renderer.setPixelRatio(1);
-        renderer.setClearColor(0x000000, 1);
-        renderer.debug.onShaderError = (gl, program, vs, fs) => {
-            const log = gl.getShaderInfoLog(vs) || gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program);
-            this._fail(new Error(`shader failed to compile: ${log}`));
-        };
-        this.renderer = renderer;
-        this._onLost = (e) => {
-            e.preventDefault();
-            this._fail(new Error('WebGL context lost'));
-        };
-        el.addEventListener('webglcontextlost', this._onLost);
-        this._motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-
-        const G = this.globals = createGlobals();
-        this._blank = blankTexture(0, 0, 0, 0);
-        G.uEnvA.value = G.uEnvB.value = G.uPal.value = this._blank;
-
-        this.scene = new THREE.Scene();
-        this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 3000);
-        this.sky = new Sky(G);
-        this.sun = new Sun(G);
-        this.terrain = new Terrain(G);
-        this.gates = new Gates(G);
-        this.portals = new Portals(G);
-        this.beams = new Beams(G);
-        this.particles = new Particles(G);
-        this.cine = new Cinematographer();
-        this.family = ctx.ui.fontFamily;
-        this.lyrics = new VoyageLyrics(G, ctx.lyrics, this.family);
-        this.scene.add(this.sky.mesh, this.sun.mesh, this.terrain.mesh, this.gates.mesh, this.portals.group,
-            this.beams.mesh, this.particles.group, this.lyrics.frame);
-        this.post = new Post(renderer);
-        this.sun.setCover(this.track && this.track.cover);
     }
 
     _fail(err) {
@@ -137,17 +146,40 @@ export default class VoyageEnvironment {
     unmount() {
         this._dead = true;
         const el = this.canvas;
-        if (!el) return;
-        el.removeEventListener('webglcontextlost', this._onLost);
+        if (el && this._onLost) el.removeEventListener('webglcontextlost', this._onLost);
+        this._onLost = null;
         this._disposeWorld();
         this._disposeTitle();
-        this._blank.dispose();
-        for (const part of [this.sky, this.sun, this.terrain, this.gates, this.portals, this.beams, this.particles, this.lyrics, this.post]) part.dispose();
-        this.renderer.dispose();
-        this.renderer.forceContextLoss();
-        el.remove();
+        if (this._blank) {
+            this._blank.dispose();
+            this._blank = null;
+        }
+        for (const part of [this.sky, this.sun, this.terrain, this.gates, this.portals, this.beams, this.particles, this.lyrics, this.post]) {
+            if (part) part.dispose();
+        }
+        if (this.renderer) {
+            this.renderer.dispose();
+            this.renderer.forceContextLoss();
+        }
+        if (el) {
+            el.width = 0;
+            el.height = 0;
+            el.remove();
+        }
         this.canvas = null;
         this.renderer = null;
+        this.post = null;
+        this.scene = null;
+        this.camera = null;
+        this.globals = null;
+        this.sky = this.sun = this.terrain = this.gates = this.portals = this.beams = this.particles = null;
+        this.cine = this.lyrics = null;
+        this.world = null;
+        this._palettes = null;
+        this.score = null;
+        this.track = null;
+        this.ctx = null;
+        this._motion = null;
     }
 
     setScore(score) {
@@ -155,6 +187,7 @@ export default class VoyageEnvironment {
     }
 
     setTrack(track) {
+        if (this._dead) return;
         this.track = track || null;
         if (this.sun) this.sun.setCover(this.track && this.track.cover);
     }
@@ -170,6 +203,7 @@ export default class VoyageEnvironment {
     }
 
     resize(cssW, cssH, { tier, lowPower, scale }) {
+        if (this._dead || !this.renderer || !this.post) return;
         const w = Math.max(2, Math.round(cssW * scale));
         const h = Math.max(2, Math.round(cssH * scale));
         if (w === this._w && h === this._h && tier === this._tier && lowPower === this._lowPower) return;

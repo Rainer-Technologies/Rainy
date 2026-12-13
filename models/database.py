@@ -197,8 +197,18 @@ class Database:
 
         # Now connect to the database and create tables
         conn = cls.get_connection()
-        cursor = conn.cursor()
-        
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cls._init_schema(cursor)
+            conn.commit()
+        finally:
+            if cursor is not None:
+                cursor.close()
+            conn.close()
+
+    @classmethod
+    def _init_schema(cls, cursor):
         # Users table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
@@ -1250,13 +1260,11 @@ class Database:
         """)
         cls._add_column(cursor, 'chat_messages', 'listen_session_id', 'INT NULL')
 
-        conn.commit()
-        cursor.close()
-        conn.close()
-
     @classmethod
     def _create_mysql_database(cls):
         # First connect without database to create it if needed
+        conn = None
+        cursor = None
         try:
             conn = mysql.connector.connect(
                 host=Config.MYSQL_HOST,
@@ -1266,8 +1274,6 @@ class Database:
             )
             cursor = conn.cursor()
             cursor.execute(f"CREATE DATABASE IF NOT EXISTS {Config.MYSQL_DATABASE}")
-            cursor.close()
-            conn.close()
         except mysql.connector.Error as err:
             # Docker Compose creates the application database before this
             # service starts, but its non-root application user cannot create
@@ -1278,11 +1284,17 @@ class Database:
             else:
                 print(f"Error creating database: {err}")
                 raise
+        finally:
+            if cursor is not None:
+                cursor.close()
+            if conn is not None:
+                conn.close()
 
     @classmethod
     def execute_query(cls, query, params=None, fetch_one=False, fetch_all=False):
         """Execute a query and return results."""
         conn = None
+        cursor = None
         should_close = True
 
         if has_app_context():
@@ -1293,9 +1305,8 @@ class Database:
         else:
             conn = cls.get_connection()
 
-        cursor = conn.cursor(dictionary=True)
-        
         try:
+            cursor = conn.cursor(dictionary=True)
             cursor.execute(query, params or ())
 
             if fetch_one:
@@ -1316,7 +1327,8 @@ class Database:
                 pass
             raise
         finally:
-            cursor.close()
+            if cursor is not None:
+                cursor.close()
             if should_close:
                 conn.close()
 

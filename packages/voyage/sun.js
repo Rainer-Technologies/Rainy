@@ -92,12 +92,14 @@ export class Sun {
         this.mesh.scale.set(this.size, this.size, 1);
         this._cover = null;
         this._url = null;
+        this._disposed = false;
         this._loader = new THREE.TextureLoader();
         this._loader.setCrossOrigin('anonymous');
     }
 
     /** Show a cover on the sun's face (null = a plain star). A cover that fails to load is just that. */
     setCover(url) {
+        if (this._disposed) return;
         if (url === this._url) return;
         this._url = url;
         const drop = () => {
@@ -111,7 +113,7 @@ export class Sun {
             return;
         }
         this._loader.load(url, (tex) => {
-            if (url !== this._url) {
+            if (this._disposed || url !== this._url) {
                 tex.dispose();
                 return;
             }
@@ -123,13 +125,17 @@ export class Sun {
             this.uniforms.uCover.value = tex;
             this.uniforms.uHasCover.value = 1;
         }, undefined, () => {
-            if (url === this._url) drop();
+            if (!this._disposed && url === this._url) drop();
         });
     }
 
     dispose() {
+        this._disposed = true;
         this._url = null;
         if (this._cover) this._cover.dispose();
+        this._cover = null;
+        this.uniforms.uCover.value = null;
+        this.uniforms.uHasCover.value = 0;
         this._blank.dispose();
         this.mesh.geometry.dispose();
         this.material.dispose();

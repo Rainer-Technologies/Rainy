@@ -256,6 +256,20 @@ export function wireHorizontalShelf(container) {
     return cleanup;
 }
 
+/**
+ * Disconnect observers, cancel rAFs, and detach drag listeners for any
+ * wired `.horizontal-scroll-container` at or inside `root`.
+ */
+export function cleanupHorizontalShelves(root) {
+    if (!root) return;
+    if (root.classList?.contains('horizontal-scroll-container')) {
+        shelfCleanups.get(root)?.();
+    }
+    root.querySelectorAll?.('.horizontal-scroll-container').forEach((el) => {
+        shelfCleanups.get(el)?.();
+    });
+}
+
 const esc = (s) => Utils.escapeHtml(String(s ?? ''));
 
 function shuffleArray(list) {
@@ -561,6 +575,7 @@ export class LibraryStage {
         this._stopTimer();
         if (this._progressRaf) { cancelAnimationFrame(this._progressRaf); this._progressRaf = 0; }
         if (this._slideResetRaf) { cancelAnimationFrame(this._slideResetRaf); this._slideResetRaf = 0; }
+        if (this._indicatorRaf) { cancelAnimationFrame(this._indicatorRaf); this._indicatorRaf = 0; }
         this._cleanupCuratedShelves();
         this.slides = [];
         this.mixes = [];
@@ -589,11 +604,7 @@ export class LibraryStage {
     }
 
     _cleanupCuratedShelves() {
-        if (!this.curatedShelvesEl) return;
-        this.curatedShelvesEl.querySelectorAll('.horizontal-scroll-container').forEach((el) => {
-            const cleanup = shelfCleanups.get(el);
-            if (cleanup) cleanup();
-        });
+        cleanupHorizontalShelves(this.curatedShelvesEl);
     }
 
     /** Refresh stage data (slides + quick play metadata) from live library & APIs. */

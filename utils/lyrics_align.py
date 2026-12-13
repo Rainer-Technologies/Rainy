@@ -22,9 +22,11 @@ of ``[start, end]`` pairs (seconds), one per whitespace-separated token —
 exactly how the frontend tokenizes a line.
 """
 import contextlib
+import gc
 import io
 import os
 import re
+import sys
 import threading
 import time
 
@@ -113,6 +115,17 @@ def _smoke_test(model):
     model.detect_language(audio=np.zeros(SR * 3, dtype=np.float32))
 
 
+def _clear_cuda_cache():
+    """Clear PyTorch CUDA allocator cache if torch is already imported."""
+    torch = sys.modules.get('torch')
+    if torch is not None:
+        try:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _load_model():
     import stable_whisper
     _register_cuda_dlls()
@@ -125,6 +138,7 @@ def _load_model():
     for dev, compute in attempts:
         if dev == 'cuda' and gpu_broken:
             continue
+        model = None
         try:
             _log(f'loading whisper model "{_MODEL_NAME}" (device={dev}, compute={compute}) '
                  f'— downloads the model on first use')
@@ -135,6 +149,11 @@ def _load_model():
             return model
         except Exception as e:  # noqa: BLE001
             last_err = e
+            if model is not None:
+                del model
+                model = None
+            gc.collect()
+            _clear_cuda_cache()
             _log(f'{dev}/{compute} unusable ({e})')
             msg = str(e).lower()
             if dev == 'cuda' and any(k in msg for k in ('cublas', 'cudnn', 'cuda', 'dll', '.so')):
@@ -153,6 +172,20 @@ def _get_model():
             if _model is None:
                 _model = _load_model()
     return _model
+
+
+def unload_model():
+    """Release the cached Whisper model to reclaim RAM/VRAM when idle."""
+    global _model
+    with _infer_lock:
+        with _model_lock:
+            if _model is None:
+                return False
+            _model = None
+    gc.collect()
+    _clear_cuda_cache()
+    _log('unloaded idle whisper model')
+    return True
 
 
 # --------------------------------------------------------------------- audio
@@ -482,11 +515,15 @@ def align_synced_lyrics(audio_path, synced, progress=None):
         wf = _decode_waveform(audio_path)
         if wf is None or len(wf) < SR * 3:
             raise AlignmentError('audio could not be decoded')
-        t0 = time.time()
-        language = _detect_language(
-            model, wf, sung[0].time, sung[-1].time, _is_latin([ln.text for ln in sung]))
-        unreliable, redone = _align_lines(model, wf, lines, language, progress)
-        _log(f'aligned in {time.time() - t0:.1f}s')
+        duration = len(wf) / SR
+        try:
+            t0 = time.time()
+            language = _detect_language(
+                model, wf, sung[0].time, sung[-1].time, _is_latin([ln.text for ln in sung]))
+            unreliable, redone = _align_lines(model, wf, lines, language, progress)
+            _log(f'aligned in {time.time() - t0:.1f}s')
+        finally:
+            del wf
 
     estimated = sum(1 for ln in sung if ln.how == 'estimate')
     if estimated / len(sung) > FAIL_RATIO:
@@ -495,7 +532,7 @@ def align_synced_lyrics(audio_path, synced, progress=None):
             f'(wrong lyrics/version, or no vocals?)')
 
     _anchor_starts(lines, unreliable)
-    words = _finalize(lines, len(wf) / SR)
+    words = _finalize(lines, duration)
 
     devs = [abs(ln.starts[0] - ln.time) for ln in sung if ln.how == 'chunk' and ln.i not in unreliable]
     stats = {

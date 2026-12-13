@@ -115,6 +115,9 @@ export class Comets {
         this.geometry.index = quad.index;
         this.geometry.setAttribute('position', quad.getAttribute('position'));
         this.geometry.setAttribute('uv', quad.getAttribute('uv'));
+        this._data = new Float32Array(COUNTS[0] * 4);
+        this._attr = new THREE.InstancedBufferAttribute(this._data, 4);
+        this.geometry.setAttribute('aComet', this._attr);
 
         this.material = new THREE.ShaderMaterial({
             vertexShader: VERT,
@@ -137,14 +140,18 @@ export class Comets {
         this.tier = tier;
         const n = COUNTS[tier] || COUNTS[2];
         const rand = createRng(4049981);
-        const data = new Float32Array(n * 4);
+        const data = this._data;
         for (let i = 0; i < n; i++) {
             const kind = i < Math.floor(n * 0.55) ? 0 : 1;
             const dir = rand() < 0.5 ? 1 : -1;
             const spd = (0.65 + 0.85 * rand()) * dir;
-            data.set([rand(), rand(), spd, kind], i * 4);
+            const o = i * 4;
+            data[o] = rand();
+            data[o + 1] = rand();
+            data[o + 2] = spd;
+            data[o + 3] = kind;
         }
-        this.geometry.setAttribute('aComet', new THREE.InstancedBufferAttribute(data, 4));
+        this._attr.needsUpdate = true;
         this.geometry.instanceCount = n;
     }
 

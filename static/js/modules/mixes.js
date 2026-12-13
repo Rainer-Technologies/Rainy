@@ -66,39 +66,54 @@ function mixTag(mix) {
 
 // --- artwork tint ---------------------------------------------------------
 
+const TINT_CACHE_MAX = 64;
 const tintCache = new Map();
 
 /** Average colour of an image, weighted towards its more saturated pixels. */
 function artworkTint(src) {
-    if (!tintCache.has(src)) {
-        tintCache.set(src, new Promise((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-                try {
-                    const size = 24;
-                    const canvas = document.createElement('canvas');
-                    canvas.width = canvas.height = size;
-                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-                    ctx.drawImage(img, 0, 0, size, size);
-                    const { data } = ctx.getImageData(0, 0, size, size);
-                    let r = 0, g = 0, b = 0, total = 0;
-                    for (let i = 0; i < data.length; i += 4) {
-                        const max = Math.max(data[i], data[i + 1], data[i + 2]);
-                        const min = Math.min(data[i], data[i + 1], data[i + 2]);
-                        const w = 0.1 + (max - min) / 255;
-                        r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w;
-                        total += w;
-                    }
-                    resolve(total ? `rgb(${Math.round(r / total)} ${Math.round(g / total)} ${Math.round(b / total)})` : null);
-                } catch {
-                    resolve(null);
-                }
-            };
-            img.onerror = () => resolve(null);
-            img.src = src;
-        }));
+    if (tintCache.has(src)) {
+        const cached = tintCache.get(src);
+        tintCache.delete(src);
+        tintCache.set(src, cached);
+        return cached;
     }
-    return tintCache.get(src);
+    const promise = new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const size = 24;
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = size;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(img, 0, 0, size, size);
+                const { data } = ctx.getImageData(0, 0, size, size);
+                let r = 0, g = 0, b = 0, total = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                    const max = Math.max(data[i], data[i + 1], data[i + 2]);
+                    const min = Math.min(data[i], data[i + 1], data[i + 2]);
+                    const w = 0.1 + (max - min) / 255;
+                    r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w;
+                    total += w;
+                }
+                resolve(total ? `rgb(${Math.round(r / total)} ${Math.round(g / total)} ${Math.round(b / total)})` : null);
+            } catch {
+                resolve(null);
+            }
+        };
+        img.onerror = () => resolve(null);
+        img.src = src;
+    }).then((result) => {
+        if (result === null && tintCache.get(src) === promise) {
+            tintCache.delete(src);
+        }
+        return result;
+    });
+    if (tintCache.size >= TINT_CACHE_MAX) {
+        const oldestKey = tintCache.keys().next().value;
+        tintCache.delete(oldestKey);
+    }
+    tintCache.set(src, promise);
+    return promise;
 }
 
 function applyTint(el, mix) {
@@ -121,6 +136,7 @@ export class MixesView {
         this.detail = document.getElementById('mix-detail');
         this.status = document.getElementById('mixes-status');
         this._activeMix = null;
+        this._shelfObservers = [];
         this.viewMode = localStorage.getItem('rainy_mix_view_mode') === 'list' ? 'list' : 'grid';
         // Keep the "playing" row/card current even when crossfade swaps audio decks.
         window.addEventListener('rainy:now-playing', (event) => {
@@ -170,9 +186,29 @@ export class MixesView {
 
     // -------------------------------------------------------------- render
 
+    _disconnectShelfObservers() {
+        for (const obs of this._shelfObservers) {
+            obs.disconnect();
+        }
+        this._shelfObservers = [];
+    }
+
+    resetSession() {
+        this._disconnectShelfObservers();
+        this.mixes = [];
+        this.byId.clear();
+        this._activeMix = null;
+        this.loading = null;
+        this.loadedAt = 0;
+        tintCache.clear();
+        if (this.home) this.home.innerHTML = '';
+        if (this.detail) this.detail.innerHTML = '';
+    }
+
     _setStatus(kind, msg) {
         if (!this.status) return;
         if (kind === 'loading') {
+            this._disconnectShelfObservers();
             this.home.innerHTML = '';
             this.status.classList.remove('hidden');
             this.status.innerHTML = `<div class="loading-container">
@@ -240,6 +276,7 @@ export class MixesView {
 
     renderHome() {
         if (!this.home) return;
+        this._disconnectShelfObservers();
         this._setStatus('done');
         if (!this.mixes.length) {
             this.home.innerHTML = `<div class="empty-state">
@@ -315,7 +352,9 @@ export class MixesView {
         shelf.querySelectorAll('[data-scroll]').forEach(btn => btn.addEventListener('click', () =>
             row.scrollBy({ left: Number(btn.dataset.scroll) * row.clientWidth * 0.85, behavior: 'smooth' })));
         row.addEventListener('scroll', sync, { passive: true });
-        new ResizeObserver(sync).observe(row);
+        const observer = new ResizeObserver(sync);
+        observer.observe(row);
+        this._shelfObservers.push(observer);
         sync();
     }
 

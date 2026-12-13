@@ -100,6 +100,8 @@ IDLE_DISCONNECT_SECONDS = 30.0   # release exclusive BLE slot after inactivity
 CONNECT_TIMEOUT_S = 8.0
 DISCOVERY_FALLBACK_TIMEOUT_S = 5.0
 MAX_RECONNECT_BACKOFF_S = 15.0
+DISCOVERED_CACHE_MAX = 128
+DISCOVERED_CACHE_TTL_S = 600.0
 
 _MAC_RE = re.compile(r'^[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}$')
 _UUID_RE = re.compile(
@@ -369,7 +371,7 @@ class _DeviceSession:
         self._hw_brightness_sent = None
         self._last_sent_rgb = None
         self._last_write_at = 0.0
-        self._last_activity_at = 0.0
+        self._last_activity_at = time.monotonic()
         self._backoff_until = 0.0
         self._backoff_s = 2.0
         self._closed = False
@@ -452,16 +454,23 @@ class _DeviceSession:
         client = None
         last_exc = None
         for attempt in range(2):
+            candidate = None
             try:
-                client = BleakClient(
+                candidate = BleakClient(
                     target,
                     disconnected_callback=self._on_disconnected,
                     timeout=CONNECT_TIMEOUT_S,
                 )
-                await client.connect()
+                await candidate.connect()
+                client = candidate
                 break
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
+                if candidate is not None:
+                    try:
+                        await candidate.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
                 client = None
                 if attempt == 0:
                     try:
@@ -477,11 +486,25 @@ class _DeviceSession:
                 break
 
         if client is None or not client.is_connected:
+            if client is not None:
+                try:
+                    await client.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
             msg = _friendly_ble_error(last_exc, self.address)
             self._set_status('error', msg)
             raise RuntimeError(msg)
 
-        char = _resolve_write_characteristic(client.services, self.protocol)
+        try:
+            char = _resolve_write_characteristic(client.services, self.protocol)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                await client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            msg = _friendly_ble_error(exc, self.address)
+            self._set_status('error', msg)
+            raise RuntimeError(msg) from exc
         if char is None:
             try:
                 await client.disconnect()
@@ -592,7 +615,6 @@ class _DeviceSession:
         bri_pct = max(1, min(100, int(round(br * 100))))
         uses_hw_br = protocol_uses_hw_brightness(want_proto)
         rgb_scale = 1.0 if uses_hw_br else br
-        self.ensure_worker(asyncio.get_running_loop())
 
         async with self._io_lock:
             await self._connect_locked(protocol=want_proto)
@@ -649,13 +671,24 @@ class _DeviceSession:
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=wait_s)
                 except asyncio.TimeoutError:
+                    idle_s = time.monotonic() - self._last_activity_at
                     if (
                         self._client is not None
                         and self._client.is_connected
-                        and (time.monotonic() - self._last_activity_at) >= IDLE_DISCONNECT_SECONDS
+                        and idle_s >= IDLE_DISCONNECT_SECONDS
                     ):
                         async with self._io_lock:
                             await self._disconnect_locked(power_off=False)
+                    if (
+                        idle_s >= IDLE_DISCONNECT_SECONDS
+                        and not self.transport.is_active_address(self.address)
+                    ):
+                        with self._state_lock:
+                            still_idle = (self._pending_seq == handled_seq)
+                        if still_idle:
+                            self._closed = True
+                            self.transport._evict_session(self.address, self)
+                            break
                 continue
 
             r, g, b, order, bri_pct, proto = rgb_item
@@ -730,7 +763,8 @@ class BleLightTransport:
         self._loop = None
         self._thread = None
         self._sessions = {}         # normalized_address -> _DeviceSession
-        self._discovered_cache = {} # normalized_address -> BLEDevice
+        self._active_addresses = set()
+        self._discovered_cache = {} # normalized_address -> (BLEDevice, monotonic_ts)
 
     @staticmethod
     def is_available():
@@ -757,6 +791,16 @@ class BleLightTransport:
             self._thread = t
             return self._loop
 
+    def _prune_discovered_cache_locked(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        expired = [k for k, (_dev, ts) in self._discovered_cache.items() if now - ts > DISCOVERED_CACHE_TTL_S]
+        for k in expired:
+            self._discovered_cache.pop(k, None)
+        while len(self._discovered_cache) > DISCOVERED_CACHE_MAX:
+            oldest = next(iter(self._discovered_cache))
+            self._discovered_cache.pop(oldest, None)
+
     def cache_device(self, ble_device):
         addr = getattr(ble_device, 'address', None)
         if not addr:
@@ -765,12 +809,32 @@ class BleLightTransport:
             key = normalize_ble_address(str(addr))
         except ValueError:
             key = str(addr).strip().upper()
+        now = time.monotonic()
         with self._lock:
-            self._discovered_cache[key] = ble_device
+            self._discovered_cache.pop(key, None)
+            self._discovered_cache[key] = (ble_device, now)
+            self._prune_discovered_cache_locked(now)
 
     def get_cached_device(self, address):
+        now = time.monotonic()
         with self._lock:
-            return self._discovered_cache.get(address)
+            entry = self._discovered_cache.get(address)
+            if entry is None:
+                return None
+            dev, ts = entry
+            if now - ts > DISCOVERED_CACHE_TTL_S:
+                self._discovered_cache.pop(address, None)
+                return None
+            return dev
+
+    def is_active_address(self, address):
+        with self._lock:
+            return address in self._active_addresses
+
+    def _evict_session(self, address, sess):
+        with self._lock:
+            if self._sessions.get(address) is sess:
+                del self._sessions[address]
 
     def _get_session(self, address, protocol='elk_bledob'):
         key = normalize_ble_address(address)
@@ -809,7 +873,6 @@ class BleLightTransport:
                     addr = normalize_ble_address(raw_addr)
                 except ValueError:
                     continue
-                self.cache_device(dev)
                 local_name = (
                     (getattr(adv, 'local_name', None) if adv is not None else None)
                     or getattr(dev, 'name', None)
@@ -822,6 +885,7 @@ class BleLightTransport:
                     continue
                 if include_all and not supported and not local_name:
                     continue
+                self.cache_device(dev)
                 results.append({
                     'address': addr,
                     'name': local_name or addr,
@@ -842,6 +906,7 @@ class BleLightTransport:
         try:
             return fut.result(timeout=timeout + 6.0)
         except Exception as exc:  # noqa: BLE001
+            fut.cancel()
             raise RuntimeError(_friendly_ble_error(exc)) from exc
 
     def submit_rgb(self, address, r, g, b, color_order='rgb', brightness_pct=100, protocol='elk_bledob'):
@@ -892,7 +957,13 @@ class BleLightTransport:
         try:
             fut.result(timeout=CONNECT_TIMEOUT_S + DISCOVERY_FALLBACK_TIMEOUT_S + duration + 4.0)
         except Exception as exc:  # noqa: BLE001
+            fut.cancel()
             raise RuntimeError(_friendly_ble_error(exc, sess.address)) from exc
+        finally:
+            if not self.is_active_address(sess.address):
+                self._evict_session(sess.address, sess)
+                if loop and not loop.is_closed():
+                    asyncio.run_coroutine_threadsafe(sess.close(power_off=False), loop)
 
     def sync_active_addresses(self, active_addresses):
         """Disconnect any BLE sessions for targets that were disabled or removed."""
@@ -904,6 +975,7 @@ class BleLightTransport:
                 pass
         to_close = []
         with self._lock:
+            self._active_addresses = keep
             for key in list(self._sessions.keys()):
                 if key not in keep:
                     to_close.append(self._sessions.pop(key))

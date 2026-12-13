@@ -23,8 +23,34 @@ import uuid
 STREAM_PING_SECONDS = 15.0
 STREAM_MAX_SECONDS = 300.0
 MIN_SSE_FRAME_INTERVAL_S = 0.05  # 20 Hz max per strip over SSE
+MAX_PENDING_EVENTS = 256
+MAX_BLE_STATUS_ENTRIES = 64
+MAX_BLE_ADDR_LEN = 64
+MAX_BLE_ERROR_LEN = 200
 
 _BRIDGE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+
+
+def _sanitize_ble_status(raw_status, now):
+    """Bound and normalize a companion ble_status dict."""
+    clean = {}
+    if not isinstance(raw_status, dict):
+        return clean
+    for addr, info in raw_status.items():
+        if len(clean) >= MAX_BLE_STATUS_ENTRIES:
+            break
+        if not isinstance(info, dict):
+            continue
+        key = str(addr).strip().upper()[:MAX_BLE_ADDR_LEN]
+        if not key:
+            continue
+        err = str(info.get('last_error') or '').strip()[:MAX_BLE_ERROR_LEN] or None
+        clean[key] = {
+            'state': str(info.get('state') or 'disconnected')[:32],
+            'last_error': err,
+            'updated_at': info.get('updated_at', now),
+        }
+    return clean
 
 
 def normalize_bridge_id(value):
@@ -63,7 +89,7 @@ class _BridgeConnection:
         self.ble_status = {}     # address -> { state, last_error, updated_at }
 
         self.cond = threading.Condition()
-        self.pending_events = deque()  # (event_name, dict)
+        self.pending_events = deque(maxlen=MAX_PENDING_EVENTS)  # (event_name, dict)
         self.pending_rgb = {}          # address -> dict
         self.last_rgb_sent = {}        # address -> monotonic ts
         self.closed = False
@@ -102,9 +128,9 @@ class CompanionBridgeHub:
             if old is not None:
                 # Carry forward cached inventory across routine 5-min SSE reconnects.
                 conn.ble_ready = old.ble_ready
-                conn.ble_error = old.ble_error
-                conn.devices = list(old.devices)
-                conn.ble_status = dict(old.ble_status)
+                conn.ble_error = (str(old.ble_error)[:MAX_BLE_ERROR_LEN] if old.ble_error else None)
+                conn.devices = list(old.devices[:MAX_BLE_STATUS_ENTRIES])
+                conn.ble_status = _sanitize_ble_status(old.ble_status, conn.connected_at)
             self._bridges[bid] = conn
         if old is not None:
             with old.cond:
@@ -159,15 +185,15 @@ class CompanionBridgeHub:
                 if 'ble_ready' in payload:
                     conn.ble_ready = bool(payload['ble_ready'])
                 if 'ble_error' in payload:
-                    err_s = str(payload.get('ble_error') or '').strip()
+                    err_s = str(payload.get('ble_error') or '').strip()[:MAX_BLE_ERROR_LEN]
                     conn.ble_error = err_s or None
                 if isinstance(payload.get('devices'), list):
                     clean_devs = []
-                    for d in payload['devices'][:64]:
+                    for d in payload['devices'][:MAX_BLE_STATUS_ENTRIES]:
                         if not isinstance(d, dict) or not d.get('address'):
                             continue
                         clean_devs.append({
-                            'address': str(d['address']).strip().upper(),
+                            'address': str(d['address']).strip().upper()[:MAX_BLE_ADDR_LEN],
                             'name': str(d.get('name') or d['address']).strip()[:80],
                             'rssi': int(d['rssi']) if isinstance(d.get('rssi'), (int, float)) else None,
                             'supported': bool(d.get('supported')),
@@ -175,15 +201,9 @@ class CompanionBridgeHub:
                         })
                     conn.devices = clean_devs
                 if isinstance(payload.get('ble_status'), dict):
-                    clean_st = {}
-                    for addr, info in payload['ble_status'].items():
-                        if not isinstance(info, dict):
-                            continue
-                        clean_st[str(addr).strip().upper()] = {
-                            'state': str(info.get('state') or 'disconnected'),
-                            'last_error': str(info.get('last_error') or '') or None,
-                            'updated_at': now,
-                        }
+                    clean_st = _sanitize_ble_status(payload['ble_status'], now)
+                    for info in clean_st.values():
+                        info['updated_at'] = now
                     conn.ble_status = clean_st
 
             req_id = str(payload.get('req_id') or '').strip()
@@ -241,7 +261,12 @@ class CompanionBridgeHub:
             if conn.closed:
                 continue
             addrs = by_bridge.get(conn.bridge_id, [])
+            keep = set(addrs)
             with conn.cond:
+                for stale in [a for a in conn.last_rgb_sent if a not in keep]:
+                    del conn.last_rgb_sent[stale]
+                for stale in [a for a in conn.pending_rgb if a not in keep]:
+                    del conn.pending_rgb[stale]
                 conn.pending_events.append(('sync_targets', {'addresses': addrs}))
                 conn.cond.notify()
 

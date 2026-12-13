@@ -7,6 +7,7 @@ from ytmusicapi import YTMusic
 import requests
 import os
 import hashlib
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -37,13 +38,16 @@ def resize_google_cover(url, size=544):
 
 
 _ytm_client = None
+_ytm_lock = threading.Lock()
 
 
 def _get_ytm():
     """Return a process-wide YTMusic client (it does a network call on init)."""
     global _ytm_client
     if _ytm_client is None:
-        _ytm_client = YTMusic()
+        with _ytm_lock:
+            if _ytm_client is None:
+                _ytm_client = YTMusic()
     return _ytm_client
 
 
@@ -251,11 +255,10 @@ class MetadataSearcher:
             filepath = os.path.join(covers_dir, f"{filename}{ext}")
             
             # Download the image
-            response = requests.get(download_url, timeout=10)
-            response.raise_for_status()
-            
-            with open(filepath, 'wb') as f:
-                f.write(response.content)
+            with requests.get(download_url, timeout=10) as response:
+                response.raise_for_status()
+                with open(filepath, 'wb') as f:
+                    f.write(response.content)
             
             # Return relative path from save_dir
             return os.path.join('covers', f"{filename}{ext}")
