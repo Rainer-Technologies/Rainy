@@ -15,6 +15,25 @@ from routes.auth import (get_current_user_id, is_sysadmin, require_auth,
 music_bp = Blueprint('music', __name__, url_prefix='/api/music')
 
 
+def _enqueue_song_analysis(song_id):
+    """Queue enrichment, light show, and lyrics jobs for a confirmed new song."""
+    from utils import scanner as scanner_mod
+    fn = getattr(scanner_mod, 'enqueue_song_analysis', None)
+    if fn is not None:
+        fn(song_id)
+        return
+    try:
+        from models.enrichment_job import EnrichmentJobModel
+        from utils import enrichment_worker
+        EnrichmentJobModel.enqueue_song(song_id)
+        enrichment_worker.notify()
+    except Exception as e:  # noqa: BLE001
+        print(f"[music] failed to queue enrichment for song {song_id}: {e}")
+    from utils import lightshow_worker, lyrics_worker
+    lightshow_worker.enqueue_song(song_id)
+    lyrics_worker.enqueue_song(song_id)
+
+
 @music_bp.route('/library', methods=['GET'])
 @require_auth
 def get_library():
@@ -285,6 +304,8 @@ def _remove_song_files(songs):
         except OSError:
             current_app.logger.exception('Could not delete %s', full)
 
+    import hashlib
+
     for song in songs:
         if song.get('file_path'):
             remove(inside(song['file_path']))
@@ -294,6 +315,17 @@ def _remove_song_files(songs):
                 "UNION SELECT 1 FROM playlists WHERE cover_path = %s",
                 (cover, cover), fetch_one=True):
             remove(inside(cover))
+            rel_cover = cover.replace('\\', '/')
+            cache_key = hashlib.sha1(rel_cover.encode('utf-8')).hexdigest()
+            thumbs_dir = os.path.join(root, 'covers', '_thumbs')
+            if os.path.isdir(thumbs_dir):
+                prefix = f'{cache_key}_'
+                try:
+                    for name in os.listdir(thumbs_dir):
+                        if name.startswith(prefix) and name.endswith('.webp'):
+                            remove(inside(f'covers/_thumbs/{name}'))
+                except OSError:
+                    pass
 
 
 @music_bp.route('/song/<int:song_id>', methods=['DELETE'])
@@ -448,6 +480,7 @@ def stream_song(song_id):
         response.headers['Accept-Ranges'] = 'bytes'
         response.headers['Content-Length'] = length
         response.headers['Cache-Control'] = 'no-cache'
+        Database.close_db()
         return response
         
     except Exception:
@@ -862,64 +895,83 @@ def upload_files():
         errors = []
         
         for file in files:
-            if file.filename:
-                ext = os.path.splitext(file.filename)[1].lower()
-                if ext in allowed_extensions:
-                    # Save file to music library root
-                    safe_filename = os.path.basename(file.filename)
-                    save_path = os.path.join(music_path, safe_filename)
-                    
-                    # Dedupe: if this exact file already exists on the system,
-                    # just enable it on the uploading account instead of
-                    # storing a second copy. Same name but different bytes is
-                    # a different file: keep both under a suffixed name.
-                    if os.path.exists(save_path):
-                        rel = os.path.relpath(save_path, music_path).replace('\\', '/')
-                        existing_song = SongModel.get_song_by_path(rel)
-                        if existing_song and _upload_matches_file(file, save_path):
-                            from models.library_access import LibraryAccessModel
+            try:
+                if file.filename:
+                    ext = os.path.splitext(file.filename)[1].lower()
+                    if ext in allowed_extensions:
+                        # Save file to music library root
+                        safe_filename = os.path.basename(file.filename)
+                        save_path = os.path.join(music_path, safe_filename)
+                        
+                        # Dedupe: if this exact file already exists on the system,
+                        # just enable it on the uploading account instead of
+                        # storing a second copy. Same name but different bytes is
+                        # a different file: keep both under a suffixed name.
+                        if os.path.exists(save_path):
+                            rel = os.path.relpath(save_path, music_path).replace('\\', '/')
+                            existing_song = SongModel.get_song_by_path(rel)
+                            if existing_song and _upload_matches_file(file, save_path):
+                                from models.library_access import LibraryAccessModel
+                                try:
+                                    LibraryAccessModel.on_scan_added([existing_song['id']])
+                                except Exception:
+                                    pass
+                                uploaded += 1
+                                continue
+                            base, ext = os.path.splitext(safe_filename)
+                            counter = 1
+                            while os.path.exists(save_path):
+                                save_path = os.path.join(music_path, f"{base}_{counter}{ext}")
+                                counter += 1
+                        
+                        try:
+                            file.save(save_path)
+                        finally:
                             try:
-                                LibraryAccessModel.on_scan_added([existing_song['id']])
+                                file.close()
                             except Exception:
                                 pass
-                            uploaded += 1
-                            continue
-                        base, ext = os.path.splitext(safe_filename)
-                        counter = 1
-                        while os.path.exists(save_path):
-                            save_path = os.path.join(music_path, f"{base}_{counter}{ext}")
-                            counter += 1
-                    
-                    file.save(save_path)
-                    
-                    # Add to database with metadata extraction. Uploads land in
-                    # the SHARED music folder, so — like a disk scan — they are
-                    # communal: every account gets access (and the uploader
-                    # sees their own file immediately).
-                    scanner = MusicScanner(music_path)
-                    metadata = scanner.scan_single_file(save_path)
-                    if metadata and metadata.get('id'):
-                        # Cross-source dedupe: if the uploaded audio matches an
-                        # existing song (hash or fingerprint), drop the copy
-                        # and link the uploader to the existing row instead.
-                        from utils import dedupe
-                        dup = dedupe.finalize_new_song(
-                            save_path, metadata['id'],
-                            duration=metadata.get('duration'))
-                        target_id = dup[0] if dup else metadata['id']
+                        
+                        # Add to database with metadata extraction. Uploads land in
+                        # the SHARED music folder, so — like a disk scan — they are
+                        # communal: every account gets access (and the uploader
+                        # sees their own file immediately).
+                        scanner = MusicScanner(music_path)
                         try:
-                            from models.library_access import LibraryAccessModel
-                            # Uploader always sees their own upload.
-                            LibraryAccessModel.grant(
-                                get_current_user_id(), target_id,
-                                origin='import')
-                            # Shared-folder semantics: admins get it too.
-                            LibraryAccessModel.on_scan_added([target_id])
-                        except Exception:
-                            pass
-                    uploaded += 1
-                else:
-                    errors.append(f"Invalid file type: {file.filename}")
+                            metadata = scanner.scan_single_file(save_path, analysis=False)
+                            deferred_analysis = True
+                        except TypeError:
+                            metadata = scanner.scan_single_file(save_path)
+                            deferred_analysis = False
+                        if metadata and metadata.get('id'):
+                            # Cross-source dedupe: if the uploaded audio matches an
+                            # existing song (hash or fingerprint), drop the copy
+                            # and link the uploader to the existing row instead.
+                            from utils import dedupe
+                            dup = dedupe.finalize_new_song(
+                                save_path, metadata['id'],
+                                duration=metadata.get('duration'))
+                            target_id = dup[0] if dup else metadata['id']
+                            if not dup and deferred_analysis:
+                                _enqueue_song_analysis(target_id)
+                            try:
+                                from models.library_access import LibraryAccessModel
+                                # Uploader always sees their own upload.
+                                LibraryAccessModel.grant(
+                                    get_current_user_id(), target_id,
+                                    origin='import')
+                                # Shared-folder semantics: admins get it too.
+                                LibraryAccessModel.on_scan_added([target_id])
+                            except Exception:
+                                pass
+                        uploaded += 1
+                    else:
+                        errors.append(f"Invalid file type: {file.filename}")
+            finally:
+                try:
+                    file.close()
+                except Exception:
+                    pass
         
         return jsonify({
             'success': True,
@@ -976,7 +1028,7 @@ def youtube_import():
             # Add to database (new song)
             if result.get('file_path'):
                 scanner = MusicScanner(music_path)
-                metadata = scanner.scan_single_file(result['file_path'])
+                metadata = scanner.scan_single_file(result['file_path'], analysis=False)
 
                 if metadata and metadata.get('id'):
                     # Cross-source dedupe: different file/encode of a song
@@ -1001,10 +1053,9 @@ def youtube_import():
                     from models.library_access import LibraryAccessModel
                     LibraryAccessModel.grant(get_current_user_id(),
                                              metadata['id'], origin='import')
-
-                # Update cover_path if thumbnail was downloaded
-                if result.get('cover_path') and metadata:
-                    SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+                    if result.get('cover_path'):
+                        SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+                    _enqueue_song_analysis(metadata['id'])
 
             return jsonify({
                 'success': True,
@@ -1303,7 +1354,7 @@ def youtube_playlist_import():
                             else:
                                 # New song - add to database
                                 scanner = MusicScanner(music_path)
-                                metadata = scanner.scan_single_file(file_path)
+                                metadata = scanner.scan_single_file(file_path, analysis=False)
 
                                 if metadata and metadata.get('id'):
                                     song_id = metadata['id']
@@ -1327,6 +1378,7 @@ def youtube_playlist_import():
 
                                         if song.get('cover_path') and metadata:
                                             SongModel.update_song_metadata(metadata['path'], {'cover_path': song['cover_path']})
+                                        _enqueue_song_analysis(song_id)
                             
                             # Add to playlist if we have a song ID
                             if song_id:
@@ -1372,6 +1424,7 @@ def youtube_playlist_import():
                     'error': result.get('error', 'Download failed')
                 }) + '\n'
 
+        Database.close_db()
         return Response(generate(), mimetype='application/x-ndjson')
     except Exception:
         return server_error()
@@ -1462,7 +1515,7 @@ def spotify_import():
 
         if result.get('file_path'):
             scanner = MusicScanner(music_path)
-            metadata = scanner.scan_single_file(result['file_path'])
+            metadata = scanner.scan_single_file(result['file_path'], analysis=False)
             if metadata and metadata.get('id'):
                 # Cross-source dedupe: different file/encode of a song already
                 # on the system → enable the existing song.
@@ -1486,8 +1539,9 @@ def spotify_import():
                 from models.library_access import LibraryAccessModel
                 LibraryAccessModel.grant(get_current_user_id(),
                                          metadata['id'], origin='import')
-            if result.get('cover_path') and metadata:
-                SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+                if result.get('cover_path'):
+                    SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+                _enqueue_song_analysis(metadata['id'])
 
         return jsonify({
             'success': True,
@@ -1610,7 +1664,7 @@ def spotify_playlist_import():
                                 origin='import')
                     else:
                         scanner = MusicScanner(music_path)
-                        metadata = scanner.scan_single_file(file_path)
+                        metadata = scanner.scan_single_file(file_path, analysis=False)
                         if metadata and metadata.get('id'):
                             song_id = metadata['id']
                             # Cross-source dedupe: reuse an existing song row
@@ -1635,6 +1689,7 @@ def spotify_playlist_import():
                                         metadata['path'],
                                         {'cover_path': song_result['cover_path']}
                                     )
+                                _enqueue_song_analysis(song_id)
 
                     if song_id:
                         PlaylistModel.add_song_to_playlist(created_playlist_id, song_id)
@@ -1676,6 +1731,7 @@ def spotify_playlist_import():
                 }
             }) + '\n'
 
+        Database.close_db()
         return Response(generate(), mimetype='application/x-ndjson')
     except Exception:
         return server_error()
@@ -2071,6 +2127,32 @@ _PREVIEW_URL_CACHE_MAX = 200
 _PREVIEW_URL_CACHE_TTL = 300
 _PREVIEW_URL_CACHE = OrderedDict()
 _PREVIEW_URL_CACHE_LOCK = threading.Lock()
+_PREVIEW_INFLIGHT_LOCK = threading.Lock()
+_PREVIEW_INFLIGHT = {}  # video_id -> [threading.Lock, waiter_count]
+
+
+def _acquire_preview_lock(video_id):
+    with _PREVIEW_INFLIGHT_LOCK:
+        entry = _PREVIEW_INFLIGHT.get(video_id)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _PREVIEW_INFLIGHT[video_id] = entry
+        entry[1] += 1
+        lock = entry[0]
+    lock.acquire()
+    return lock
+
+
+def _release_preview_lock(video_id, lock):
+    try:
+        lock.release()
+    finally:
+        with _PREVIEW_INFLIGHT_LOCK:
+            entry = _PREVIEW_INFLIGHT.get(video_id)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] <= 0:
+                    _PREVIEW_INFLIGHT.pop(video_id, None)
 
 
 def _preview_cache_get(video_id, now=None):
@@ -2117,36 +2199,43 @@ def discover_preview(video_id):
     r = None
     try:
         # --- Resolve the direct stream URL (cached per video for 5 minutes) ---
-        now = time.time()
-        stream_url = _preview_cache_get(video_id, now=now)
+        # Single-flight per video_id prevents parallel Range requests from
+        # spawning duplicate yt-dlp + deno extractions.
+        stream_url = _preview_cache_get(video_id)
         if not stream_url:
-            url = f"https://www.youtube.com/watch?v={video_id}"
-            ydl_opts = {
-                'format': 'bestaudio/best',
-                'quiet': True,
-                'no_warnings': True,
-            }
-            last_error = None
-            for attempt in range(1, 4):
-                try:
-                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                        info = ydl.extract_info(url, download=False)
-                        stream_url = info.get('url')
-                    break
-                except Exception as e:
-                    last_error = str(e)
-                    if attempt < 3:
-                        delay = 2 * (2 ** (attempt - 1))
-                        print(f"⚠️  YouTube preview extraction failed (attempt {attempt}/3): {last_error}")
-                        time.sleep(delay)
-                    else:
-                        print(f"❌ YouTube preview extraction failed after 3 attempts: {last_error}")
+            vlock = _acquire_preview_lock(video_id)
+            try:
+                stream_url = _preview_cache_get(video_id)
+                if not stream_url:
+                    url = f"https://www.youtube.com/watch?v={video_id}"
+                    ydl_opts = {
+                        'format': 'bestaudio/best',
+                        'quiet': True,
+                        'no_warnings': True,
+                    }
+                    last_error = None
+                    for attempt in range(1, 4):
+                        try:
+                            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                                info = ydl.extract_info(url, download=False)
+                                stream_url = info.get('url')
+                            break
+                        except Exception as e:
+                            last_error = str(e)
+                            if attempt < 3:
+                                delay = 2 * (2 ** (attempt - 1))
+                                print(f"⚠️  YouTube preview extraction failed (attempt {attempt}/3): {last_error}")
+                                time.sleep(delay)
+                            else:
+                                print(f"❌ YouTube preview extraction failed after 3 attempts: {last_error}")
 
-            if not stream_url:
-                return jsonify({'error': f'Failed to extract stream URL: {last_error}'}), 404
+                    if not stream_url:
+                        return jsonify({'error': f'Failed to extract stream URL: {last_error}'}), 404
 
-            # Cache for 5 minutes (googlevideo URLs last hours, but keep it fresh).
-            _preview_cache_set(video_id, stream_url)
+                    # Cache for 5 minutes (googlevideo URLs last hours, but keep it fresh).
+                    _preview_cache_set(video_id, stream_url)
+            finally:
+                _release_preview_lock(video_id, vlock)
 
         # --- Proxy the (possibly ranged) request to googlevideo ---
         range_header = request.headers.get('Range')
@@ -2158,20 +2247,30 @@ def discover_preview(video_id):
 
         r = requests.get(stream_url, headers=req_headers, stream=True, timeout=15)
 
-        # If googlevideo rejected a stale cached URL, re-extract once and retry.
-        if r.status_code >= 400 and range_header is None:
-            with _PREVIEW_URL_CACHE_LOCK:
-                _PREVIEW_URL_CACHE.pop(video_id, None)
+        # If googlevideo rejected a stale cached URL (including ranged 403/410),
+        # re-extract once under the per-video single-flight lock and retry.
+        if r.status_code in (403, 410) or (r.status_code >= 400 and range_header is None):
+            vlock = _acquire_preview_lock(video_id)
             new_stream_url = None
             try:
-                with yt_dlp.YoutubeDL({'format': 'bestaudio/best', 'quiet': True, 'no_warnings': True}) as ydl:
-                    new_stream_url = ydl.extract_info(
-                        f"https://www.youtube.com/watch?v={video_id}",
-                        download=False).get('url')
-            except Exception:
-                pass
+                cached_now = _preview_cache_get(video_id)
+                if cached_now and cached_now != stream_url:
+                    new_stream_url = cached_now
+                else:
+                    with _PREVIEW_URL_CACHE_LOCK:
+                        _PREVIEW_URL_CACHE.pop(video_id, None)
+                    try:
+                        with yt_dlp.YoutubeDL({'format': 'bestaudio/best', 'quiet': True, 'no_warnings': True}) as ydl:
+                            new_stream_url = ydl.extract_info(
+                                f"https://www.youtube.com/watch?v={video_id}",
+                                download=False).get('url')
+                    except Exception:
+                        pass
+                    if new_stream_url:
+                        _preview_cache_set(video_id, new_stream_url)
+            finally:
+                _release_preview_lock(video_id, vlock)
             if new_stream_url:
-                _preview_cache_set(video_id, new_stream_url)
                 r.close()
                 r = None
                 r = requests.get(new_stream_url, headers=req_headers, stream=True, timeout=15)
@@ -2199,6 +2298,7 @@ def discover_preview(video_id):
         )
         resp.call_on_close(upstream.close)
         r = None
+        Database.close_db()
         return resp
     except Exception:
         if r is not None:
@@ -2332,8 +2432,15 @@ def get_lightshow(song_id):
             overrides = LightshowJobModel.get_overrides(song_id)
             score_data = apply_overrides(stored[1], overrides) if overrides else stored[1]
             return jsonify({'success': True, 'lightshow': score_data})
-        if not SongModel.get_song_by_id(song_id):
+        song = SongModel.get_song_by_id(song_id)
+        if not song:
             return jsonify({'error': 'Song not found'}), 404
+        if song.get('transient'):
+            return jsonify({
+                'success': False,
+                'pending': False,
+                'job': None,
+            })
 
         job = LightshowJobModel.song_job_state(song_id)
         # Don't loop on a song whose analysis already failed; the user can
@@ -2707,6 +2814,7 @@ def stream_lightshow_companion_bridge():
             },
         )
         response.call_on_close(lambda: hub.close_connection(conn))
+        Database.close_db()
         return response
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
@@ -3200,8 +3308,15 @@ def get_lyrics_words(song_id):
         if stored and stored[0] >= ALIGN_VERSION:
             return jsonify({'success': True, 'words': stored[1], 'language': stored[2]})
 
-        if not SongModel.get_song_by_id(song_id):
+        song = SongModel.get_song_by_id(song_id)
+        if not song:
             return jsonify({'error': 'Song not found'}), 404
+        if song.get('transient'):
+            return jsonify({
+                'success': False,
+                'pending': False,
+                'job': None,
+            })
         lyr = LyricsJobModel.get_lyrics(song_id)
         if not lyr or not lyr.get('found') or not lyr.get('synced'):
             return jsonify({'error': 'No synced lyrics to align', 'pending': False}), 404

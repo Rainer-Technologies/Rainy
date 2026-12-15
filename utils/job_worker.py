@@ -5,6 +5,7 @@ time, streaming progress into the database so the frontend can poll for
 live status. Only one worker runs per process; `start_worker()` is
 idempotent and reloader-safe (call it from app startup).
 """
+import gc
 import threading
 import time
 
@@ -14,7 +15,15 @@ from utils.import_jobs import IMPORT_HANDLERS
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
-POLL_INTERVAL = 2.0  # seconds between idle polls
+POLL_INTERVAL = 5.0  # seconds between idle polls
+
+
+def _release_memory():
+    try:
+        from utils.mem_utils import release_memory
+        release_memory()
+    except Exception:  # noqa: BLE001
+        gc.collect()
 
 
 def notify():
@@ -49,6 +58,8 @@ def _process_job(job, music_path):
     except Exception as e:  # noqa: BLE001
         print(f"[import-worker] job {job_id} crashed: {e}")
         ImportJobModel.fail(job_id, str(e))
+    finally:
+        _release_memory()
 
 
 def _worker_loop():

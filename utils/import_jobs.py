@@ -67,6 +67,40 @@ def _remember_video(song_id, video_id):
         print(f"[import-jobs] could not store video id for song {song_id}: {e}")
 
 
+def _cleanup_unused_cover(music_path, cover_path):
+    """Delete a relative cover file under music_path if no song or playlist uses it."""
+    if not music_path or not cover_path:
+        return
+    try:
+        from models.database import Database
+        norm_cover = cover_path.replace('\\', '/')
+        ref = Database.execute_query(
+            "SELECT 1 FROM songs WHERE cover_path = %s OR cover_path = %s "
+            "UNION SELECT 1 FROM playlists WHERE cover_path = %s OR cover_path = %s",
+            (cover_path, norm_cover, cover_path, norm_cover), fetch_one=True)
+        if ref:
+            return
+        root = os.path.realpath(music_path)
+        full = os.path.realpath(os.path.join(root, norm_cover))
+        if (full != root
+                and os.path.commonpath([root, full]) == root
+                and os.path.isfile(full)):
+            os.remove(full)
+    except Exception as e:  # noqa: BLE001
+        print(f"[import-jobs] could not clean up unused cover {cover_path}: {e}")
+
+
+def _apply_cover_update(music_path, metadata, new_cover_path):
+    """Update song cover_path and delete any orphaned scanner-extracted cover."""
+    if not new_cover_path or not metadata:
+        return
+    from models.song import SongModel
+    old_cover = metadata.get('cover_path')
+    SongModel.update_song_metadata(metadata['path'], {'cover_path': new_cover_path})
+    if old_cover and old_cover.replace('\\', '/') != new_cover_path.replace('\\', '/'):
+        _cleanup_unused_cover(music_path, old_cover)
+
+
 def import_youtube_song(url, music_path, on_progress=None, conflict_mode=None,
                         owner_user_id=None):
     """Import a single song from a YouTube / YouTube Music URL."""
@@ -101,8 +135,9 @@ def import_youtube_song(url, music_path, on_progress=None, conflict_mode=None,
         }
 
     if result.get('file_path'):
+        from utils.scanner import enqueue_song_analysis
         scanner = MusicScanner(music_path)
-        metadata = scanner.scan_single_file(result['file_path'])
+        metadata = scanner.scan_single_file(result['file_path'], analysis=False)
         if metadata and metadata.get('id'):
             # Cross-source dedupe: different file/encode of a song already on
             # the system → enable the existing song instead of keeping a copy.
@@ -112,6 +147,7 @@ def import_youtube_song(url, music_path, on_progress=None, conflict_mode=None,
                 duration=metadata.get('duration'))
             if dup:
                 existing_id, kind, score = dup
+                _cleanup_unused_cover(music_path, result.get('cover_path'))
                 _grant_import(owner_user_id, existing_id)
                 return {
                     'success': True,
@@ -123,8 +159,8 @@ def import_youtube_song(url, music_path, on_progress=None, conflict_mode=None,
                 }
             _grant_import(owner_user_id, metadata['id'])
             _remember_video(metadata['id'], downloader._extract_video_id(url))
-        if result.get('cover_path') and metadata:
-            SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+            _apply_cover_update(music_path, metadata, result.get('cover_path'))
+            enqueue_song_analysis(metadata['id'])
 
     on_progress(100, 'Done')
     return {
@@ -204,8 +240,9 @@ def import_youtube_playlist(url, music_path, on_progress=None, conflict_mode='ad
                         # account instead of storing a second file copy.
                         _grant_import(owner_user_id, song_id)
                 else:
+                    from utils.scanner import enqueue_song_analysis
                     scanner = MusicScanner(music_path)
-                    metadata = scanner.scan_single_file(file_path)
+                    metadata = scanner.scan_single_file(file_path, analysis=False)
                     if metadata and metadata.get('id'):
                         song_id = metadata['id']
                         # Cross-source dedupe: reuse an existing song row (and
@@ -216,13 +253,12 @@ def import_youtube_playlist(url, music_path, on_progress=None, conflict_mode='ad
                             duration=metadata.get('duration'))
                         if dup:
                             song_id = dup[0]
+                            _cleanup_unused_cover(music_path, song.get('cover_path'))
                             _grant_import(owner_user_id, song_id)
                         else:
                             _grant_import(owner_user_id, song_id)
-                            if song.get('cover_path') and metadata:
-                                SongModel.update_song_metadata(
-                                    metadata['path'], {'cover_path': song['cover_path']}
-                                )
+                            _apply_cover_update(music_path, metadata, song.get('cover_path'))
+                            enqueue_song_analysis(song_id)
 
                 if song_id:
                     PlaylistModel.add_song_to_playlist(created_playlist_id, song_id)
@@ -306,8 +342,9 @@ def import_spotify_song(url, music_path, on_progress=None, conflict_mode=None,
         }
 
     if result.get('file_path'):
+        from utils.scanner import enqueue_song_analysis
         scanner = MusicScanner(music_path)
-        metadata = scanner.scan_single_file(result['file_path'])
+        metadata = scanner.scan_single_file(result['file_path'], analysis=False)
         if metadata and metadata.get('id'):
             # Cross-source dedupe: different file/encode of a song already on
             # the system → enable the existing song instead of keeping a copy.
@@ -317,6 +354,7 @@ def import_spotify_song(url, music_path, on_progress=None, conflict_mode=None,
                 duration=metadata.get('duration'))
             if dup:
                 existing_id, kind, score = dup
+                _cleanup_unused_cover(music_path, result.get('cover_path'))
                 _grant_import(owner_user_id, existing_id)
                 return {
                     'success': True,
@@ -328,8 +366,8 @@ def import_spotify_song(url, music_path, on_progress=None, conflict_mode=None,
                 }
             _grant_import(owner_user_id, metadata['id'])
             _remember_video(metadata['id'], video_id)
-        if result.get('cover_path') and metadata:
-            SongModel.update_song_metadata(metadata['path'], {'cover_path': result['cover_path']})
+            _apply_cover_update(music_path, metadata, result.get('cover_path'))
+            enqueue_song_analysis(metadata['id'])
 
     on_progress(100, 'Done')
     return {
@@ -424,8 +462,9 @@ def import_spotify_playlist(url, music_path, on_progress=None, conflict_mode='ad
                     # Deduped download: enable on the importer's account.
                     _grant_import(owner_user_id, song_id)
             else:
+                from utils.scanner import enqueue_song_analysis
                 scanner = MusicScanner(music_path)
-                metadata = scanner.scan_single_file(file_path)
+                metadata = scanner.scan_single_file(file_path, analysis=False)
                 if metadata and metadata.get('id'):
                     song_id = metadata['id']
                     # Cross-source dedupe: reuse an existing song row (and
@@ -436,13 +475,12 @@ def import_spotify_playlist(url, music_path, on_progress=None, conflict_mode='ad
                         duration=metadata.get('duration'))
                     if dup:
                         song_id = dup[0]
+                        _cleanup_unused_cover(music_path, song_result.get('cover_path'))
                         _grant_import(owner_user_id, song_id)
                     else:
                         _grant_import(owner_user_id, song_id)
-                        if song_result.get('cover_path') and metadata:
-                            SongModel.update_song_metadata(
-                                metadata['path'], {'cover_path': song_result['cover_path']}
-                            )
+                        _apply_cover_update(music_path, metadata, song_result.get('cover_path'))
+                        enqueue_song_analysis(song_id)
 
             if song_id:
                 PlaylistModel.add_song_to_playlist(created_playlist_id, song_id)

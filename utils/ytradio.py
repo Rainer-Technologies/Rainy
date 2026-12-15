@@ -817,12 +817,13 @@ def _move_into_library(song, music_path):
     Database.execute_query(
         "UPDATE songs SET transient = 0, file_path = %s WHERE id = %s", (rel, song['id']))
     from models.lyrics_job import LyricsJobModel
-    from utils import lightshow_worker, lyrics_worker
-    lightshow_worker.enqueue_song(song['id'])
+    from utils.scanner import enqueue_song_analysis
     # A kept song gets a second chance at lyrics: a lookup that found
     # nothing is dropped so the job searches again.
     LyricsJobModel.forget_missing(song['id'])
-    lyrics_worker.enqueue_song(song['id'])
+    # Now that the song is permanent in the library, queue full analysis
+    # (enrichment + light show + lyrics) that was skipped while transient.
+    enqueue_song_analysis(song['id'])
 
 
 def promote(song_id, user_id, music_path=None):

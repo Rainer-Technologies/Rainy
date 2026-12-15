@@ -405,7 +405,9 @@ def test_prefetch_refetches_a_track_whose_song_was_cleaned_up(radio):
     assert states['gonevideo01']['status'] == 'queued'
 
 
-def test_failed_downloads_stop_being_retried(radio):
+def test_failed_downloads_stop_being_retried(radio, monkeypatch):
+    from models import radio as radio_model
+    monkeypatch.setattr(radio_model, 'RETRY_COOLDOWN_SECONDS', 0)
     track = _track('failvideo01', 'Broken', 'Nobody')
     for _ in range(5):
         RadioTrackModel.request([track])
@@ -498,10 +500,11 @@ def test_keeping_a_song_leaves_found_lyrics_alone(radio):
 
 
 def test_a_downloaded_track_is_analysed_under_its_youtube_music_name(radio, monkeypatch):
-    """Lyrics and enrichment are looked up by title/artist, so they are
-    queued only once the song carries the names YouTube Music lists."""
+    """Transient radio downloads store the YouTube Music title/artist/album
+    immediately but defer heavy ML analysis (enrichment, lightshow, lyrics)
+    until the listener actually keeps the track."""
     from models.enrichment_job import EnrichmentJobModel
-    from utils import dedupe, enrichment_worker, lyrics_worker
+    from utils import dedupe, enrichment_worker, lightshow_worker, lyrics_worker
     path = os.path.join(radio['music_path'], Config.RADIO_DIR, 'regvideo001.m4a')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'wb') as f:
@@ -523,13 +526,27 @@ def test_a_downloaded_track_is_analysed_under_its_youtube_music_name(radio, monk
     monkeypatch.setattr(dedupe, 'finalize_new_song', lambda *a, **k: None)
     monkeypatch.setattr(EnrichmentJobModel, 'enqueue_song', staticmethod(names('enrichment')))
     monkeypatch.setattr(enrichment_worker, 'notify', lambda: None)
+    monkeypatch.setattr(lightshow_worker, 'enqueue_song', names('lightshow'))
     monkeypatch.setattr(lyrics_worker, 'enqueue_song', names('lyrics'))
 
     sid = radio_worker._register({'video_id': 'regvideo001'}, path, radio['music_path'])
     radio['track_song'](sid)
 
-    assert seen == [('enrichment', 'Real Title', 'Real Artist'),
-                    ('lyrics', 'Real Title', 'Real Artist')]
+    # Transient radio downloads must NOT trigger heavy ML analysis yet.
+    assert seen == []
+    row = Database.execute_query(
+        "SELECT title, artist, album, transient FROM songs WHERE id = %s", (sid,), fetch_one=True)
+    assert row['transient'] == 1
+    assert (row['title'], row['artist'], row['album']) == ('Real Title', 'Real Artist', 'Real Album')
+
+    # Once a listener keeps the track, full analysis runs under its YouTube Music name.
+    RadioAccessModel.grant(radio['alice'], sid)
+    assert ytradio.promote(sid, radio['alice'])
+    assert seen == [
+        ('enrichment', 'Real Title', 'Real Artist'),
+        ('lightshow', 'Real Title', 'Real Artist'),
+        ('lyrics', 'Real Title', 'Real Artist'),
+    ]
 
 
 # ── Cleanup ─────────────────────────────────────────────────────────────

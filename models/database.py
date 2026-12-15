@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import threading
 
 import mysql.connector
 from mysql.connector import errorcode, pooling
@@ -29,7 +31,9 @@ def is_lock_timeout(err):
 
 class Database:
     _pool = None
+    _pool_lock = threading.Lock()
     _sqlite_ready = False
+    _sqlite_ready_path = None
 
     @staticmethod
     def is_sqlite():
@@ -38,27 +42,41 @@ class Database:
     @classmethod
     def get_pool(cls):
         if cls._pool is None:
-            cls._pool = pooling.MySQLConnectionPool(
-                pool_name="rainy_pool",
-                pool_size=32,
-                host=Config.MYSQL_HOST,
-                port=Config.MYSQL_PORT,
-                user=Config.MYSQL_USER,
-                password=Config.MYSQL_PASSWORD,
-                database=Config.MYSQL_DATABASE
-            )
+            with cls._pool_lock:
+                if cls._pool is None:
+                    cls._pool = pooling.MySQLConnectionPool(
+                        pool_name="rainy_pool",
+                        pool_size=32,
+                        host=Config.MYSQL_HOST,
+                        port=Config.MYSQL_PORT,
+                        user=Config.MYSQL_USER,
+                        password=Config.MYSQL_PASSWORD,
+                        database=Config.MYSQL_DATABASE
+                    )
         return cls._pool
-    
+
+    @classmethod
+    def _ensure_sqlite_ready(cls):
+        resolved = os.path.abspath(Config.SQLITE_PATH)
+        if not cls._sqlite_ready or cls._sqlite_ready_path != resolved:
+            sqlite_backend.prepare_database(Config.SQLITE_PATH)
+            cls._sqlite_ready = True
+            cls._sqlite_ready_path = resolved
+        return resolved
+
     @classmethod
     def get_connection(cls):
         if cls.is_sqlite():
-            # One short-lived connection per caller: opening a SQLite file is
-            # cheap, and it keeps threads from sharing a transaction.
-            if not cls._sqlite_ready:
-                sqlite_backend.prepare_database(Config.SQLITE_PATH)
-                cls._sqlite_ready = True
+            cls._ensure_sqlite_ready()
             return sqlite_backend.connect(Config.SQLITE_PATH)
         return cls.get_pool().get_connection()
+
+    @classmethod
+    def close_all(cls):
+        """Close cached thread-local SQLite connections and reset ready state."""
+        sqlite_backend.close_all_connections()
+        cls._sqlite_ready = False
+        cls._sqlite_ready_path = None
 
     @classmethod
     def _column_exists(cls, cursor, table, column):
@@ -77,6 +95,24 @@ class Database:
         if cls._column_exists(cursor, table, column):
             return False
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        return True
+
+    @classmethod
+    def _ensure_index(cls, cursor, table, index_name, columns):
+        """Migration helper: create a non-unique index unless it already exists."""
+        if cls.is_sqlite():
+            cursor.execute(
+                f"CREATE INDEX IF NOT EXISTS {table}_{index_name} ON {table} ({columns})"
+            )
+            return True
+        cursor.execute("""
+            SELECT COUNT(*) FROM information_schema.statistics
+            WHERE table_schema = %s AND table_name = %s AND index_name = %s
+        """, (Config.MYSQL_DATABASE, table, index_name))
+        result = cursor.fetchone()
+        if result and result[0]:
+            return False
+        cursor.execute(f"ALTER TABLE {table} ADD INDEX {index_name} ({columns})")
         return True
 
     @classmethod
@@ -191,6 +227,7 @@ class Database:
     def init_db(cls):
         """Initialize the database and create tables if they don't exist."""
         if cls.is_sqlite():
+            sqlite_backend.close_thread_connection()
             print(f"Using SQLite database at {Config.SQLITE_PATH}")
         else:
             cls._create_mysql_database()
@@ -1260,6 +1297,40 @@ class Database:
         """)
         cls._add_column(cursor, 'chat_messages', 'listen_session_id', 'INT NULL')
 
+        # ── Performance & queue-polling indexes ──────────────────────
+        # Idempotent across fresh installs and upgrades (MySQL + SQLite).
+        for table, index_name, columns in (
+            ('radio_tracks', 'idx_radio_claim', 'claim_token'),
+            ('radio_tracks', 'idx_radio_song', 'song_id'),
+            ('radio_tracks', 'idx_radio_status_updated', 'status, updated_at'),
+            ('lightshow_jobs', 'idx_song_id', 'song_id'),
+            ('lightshow_jobs', 'idx_claim', 'claim_token'),
+            ('lyrics_jobs', 'idx_song_id', 'song_id'),
+            ('lyrics_jobs', 'idx_claim', 'claim_token'),
+            ('enrichment_jobs', 'idx_song_id', 'song_id'),
+            ('enrichment_jobs', 'idx_claim', 'claim_token'),
+            ('import_jobs', 'idx_claim', 'claim_token'),
+            ('songs', 'idx_transient', 'transient'),
+            ('songs', 'idx_youtube_id', 'youtube_id'),
+            ('songs', 'idx_enriched_at', 'enriched_at'),
+            ('songs', 'idx_published', 'published'),
+            ('song_fingerprints', 'idx_sha256', 'sha256'),
+            ('song_fingerprints', 'idx_fp_duration', 'fp_duration'),
+            ('song_ratings', 'idx_song_id', 'song_id'),
+        ):
+            cls._ensure_index(cursor, table, index_name, columns)
+
+        # SQLite does not auto-index FOREIGN KEY columns (MySQL InnoDB does).
+        if cls.is_sqlite():
+            for table, index_name, columns in (
+                ('playlist_entries', 'idx_playlist_id', 'playlist_id'),
+                ('playlist_entries', 'idx_track_id', 'track_id'),
+                ('radio_access', 'idx_song_id', 'song_id'),
+                ('library_access', 'idx_song_id', 'song_id'),
+                ('play_history', 'idx_song_id', 'song_id'),
+            ):
+                cls._ensure_index(cursor, table, index_name, columns)
+
     @classmethod
     def _create_mysql_database(cls):
         # First connect without database to create it if needed
@@ -1291,17 +1362,24 @@ class Database:
                 conn.close()
 
     @classmethod
-    def execute_query(cls, query, params=None, fetch_one=False, fetch_all=False):
+    def execute_query(cls, query, params=None, fetch_one=False, fetch_all=False,
+                      return_rowcount=False):
         """Execute a query and return results."""
         conn = None
         cursor = None
         should_close = True
+        using_thread_sqlite = False
 
         if has_app_context():
             if 'db_conn' not in g:
                 g.db_conn = cls.get_connection()
             conn = g.db_conn
             should_close = False
+        elif cls.is_sqlite():
+            cls._ensure_sqlite_ready()
+            conn = sqlite_backend.get_thread_connection(Config.SQLITE_PATH)
+            should_close = False
+            using_thread_sqlite = True
         else:
             conn = cls.get_connection()
 
@@ -1315,7 +1393,7 @@ class Database:
                 result = cursor.fetchall()
             else:
                 conn.commit()
-                result = cursor.lastrowid
+                result = cursor.rowcount if return_rowcount else cursor.lastrowid
 
             return result
         except Exception:
@@ -1324,7 +1402,8 @@ class Database:
             try:
                 conn.rollback()
             except Exception:  # noqa: BLE001
-                pass
+                if using_thread_sqlite:
+                    sqlite_backend.close_thread_connection()
             raise
         finally:
             if cursor is not None:

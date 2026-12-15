@@ -94,6 +94,8 @@ def _load():
             _classes = json.load(f)['classes']
         opts = ort.SessionOptions()
         opts.enable_cpu_mem_arena = False
+        opts.intra_op_num_threads = max(1, int(os.environ.get('RAINY_ORT_THREADS', '2')))
+        opts.inter_op_num_threads = 1
         _session = ort.InferenceSession(
             MODEL_PATH, sess_options=opts, providers=['CPUExecutionProvider'])
 
@@ -106,6 +108,8 @@ def unload_session():
             return False
         _session = None
     gc.collect()
+    from utils.mem_utils import trim_malloc
+    trim_malloc()
     return True
 
 
@@ -151,7 +155,6 @@ def classify_file(path, top_n=_TOP_GENRES):
         bands[i:i + PATCH_SIZE][None, ...]
         for i in range(0, bands.shape[0] - PATCH_SIZE + 1, PATCH_HOP)
     ]
-    del bands
     try:
         act_sum = np.zeros(len(classes), dtype=np.float32)
         for p in patches:
@@ -160,6 +163,9 @@ def classify_file(path, top_n=_TOP_GENRES):
     except Exception as e:  # noqa: BLE001
         print(f"[genre-classifier] inference failed for {os.path.basename(path)}: {e}")
         return []
+    finally:
+        del patches
+        del bands
 
     order = np.argsort(acts)[::-1]
     out = []

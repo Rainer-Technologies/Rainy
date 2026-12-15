@@ -37,18 +37,16 @@ def resize_google_cover(url, size=544):
     return f"{url}=w{size}-h{size}-rj"
 
 
-_ytm_client = None
-_ytm_lock = threading.Lock()
+_ytm_local = threading.local()
 
 
 def _get_ytm():
-    """Return a process-wide YTMusic client (it does a network call on init)."""
-    global _ytm_client
-    if _ytm_client is None:
-        with _ytm_lock:
-            if _ytm_client is None:
-                _ytm_client = YTMusic()
-    return _ytm_client
+    """Return a thread-local YTMusic client so concurrent threads never share a Session."""
+    client = getattr(_ytm_local, 'client', None)
+    if client is None:
+        client = YTMusic()
+        _ytm_local.client = client
+    return client
 
 
 class MetadataSearcher:
@@ -182,7 +180,7 @@ class MetadataSearcher:
                     'source_url': f"https://music.youtube.com/channel/{channel_id}",
                 }
                 try:
-                    page = ytm.get_artist(channel_id) or {}
+                    page = _get_ytm().get_artist(channel_id) or {}
                     desc = (page.get('description') or '').strip()
                     if desc:
                         paras = [p.strip() for p in desc.split('\n') if p.strip()]

@@ -227,6 +227,10 @@ export class LightShowEngine {
         if (!this.active) return;
         this._suspended = true;
         this.closeEnvMenu();
+        this._clearPoll();
+        // Cancel any in-flight loadScript response so it cannot schedule a poll while suspended.
+        this._loadToken++;
+        if (this.status === 'loading') this.status = 'idle';
         if (this._raf) {
             cancelAnimationFrame(this._raf);
             this._raf = null;
@@ -260,6 +264,12 @@ export class LightShowEngine {
         this.clock.reset();
         this._lastTs = 0;
         if (this.live && this.live.graph) this.live.graph.resume();
+        const targetId = this.track ? (this.track.transient ? null : this.track.id) : this.songId;
+        if (targetId && (targetId !== this.songId || (!this.score && this.status !== 'live'))) {
+            this.loadScript(targetId, this.songId === targetId && !this.score);
+        } else if (this.track && !targetId && this.songId) {
+            this.clearScript();
+        }
         this._renderHud(true);
         this.hardware.refresh().then(() => {
             if (this.active) this._syncHwBgLoop();
@@ -298,7 +308,7 @@ export class LightShowEngine {
      * @param {number} songId
      */
     async prefetchScript(songId) {
-        if (!songId || this._scoreCache.has(songId) || this._prefetching === songId) return;
+        if (!this.active || this._suspended || !songId || this._scoreCache.has(songId) || this._prefetching === songId) return;
         this._prefetching = songId;
         try {
             const res = await useLightshowService().get(songId);
@@ -317,7 +327,7 @@ export class LightShowEngine {
      * @param {boolean} [force] refetch even if this song is already loaded
      */
     async loadScript(songId, force = false) {
-        if (!songId) return;
+        if (!songId || this._suspended) return;
         if (force) this._scoreCache.delete(songId);
         if (!force && this.songId === songId && (this.score || this.status === 'loading' || this._pollTimer)) return;
         if (!force && this._scoreCache.has(songId)) {
@@ -390,9 +400,10 @@ export class LightShowEngine {
 
     _schedulePoll(songId, token) {
         this._clearPoll();
+        if (!this.active || this._suspended) return;
         this._pollTimer = setTimeout(() => {
             this._pollTimer = null;
-            if (!this.active || token !== this._loadToken || this.songId !== songId) return;
+            if (!this.active || this._suspended || token !== this._loadToken || this.songId !== songId) return;
             this.loadScript(songId, true);
         }, POLL_MS);
     }

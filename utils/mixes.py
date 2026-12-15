@@ -1144,7 +1144,8 @@ def load_context(user_id):
 
     rows = Database.execute_query(
         "SELECT id, file_path, title, artist, album, duration, track_number, "
-        "year, genre, cover_path, scanned_at, youtube_id FROM songs", fetch_all=True) or []
+        "year, genre, cover_path, scanned_at, youtube_id FROM songs "
+        "WHERE transient = 0", fetch_all=True) or []
     visible = LibraryAccessModel.visible_song_ids(user_id)
     songs = {}
     for r in rows:
@@ -1183,8 +1184,9 @@ def load_context(user_id):
     # energy" should mean high for their collection, not across the server.
     try:
         feat_rows = [r for r in (Database.execute_query(
-            "SELECT song_id, tempo_bpm, danceability, energy, loudness_db "
-            "FROM song_features", fetch_all=True) or []) if r['song_id'] in songs]
+            "SELECT sf.song_id, sf.tempo_bpm, sf.danceability, sf.energy, sf.loudness_db "
+            "FROM song_features sf JOIN songs s ON s.id = sf.song_id "
+            "WHERE s.transient = 0", fetch_all=True) or []) if r['song_id'] in songs]
         mood_pct = build_mood_percentiles(feat_rows)
     except Exception as e:  # noqa: BLE001
         print(f"[mixes] mood features failed: {e}")

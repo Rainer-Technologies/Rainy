@@ -78,6 +78,12 @@ class EnrichmentJobModel:
         """Atomically claim the oldest queued job, marking it running.
 
         Token-stamped so concurrent server processes never share a job."""
+        queued = Database.execute_query(
+            "SELECT id FROM enrichment_jobs WHERE status = 'queued' LIMIT 1",
+            fetch_one=True,
+        )
+        if not queued:
+            return None
         token = str(uuid.uuid4())
         update = """
             UPDATE enrichment_jobs

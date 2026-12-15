@@ -14,13 +14,18 @@ import numpy as np
 # Containers libsndfile has no decoder for; these skip straight to ffmpeg.
 _FFMPEG_ONLY = {'.m4a', '.mp4', '.aac', '.wma', '.mkv', '.webm'}
 FFMPEG_TIMEOUT = 120
+MAX_DECODE_SECONDS = int(os.environ.get('RAINY_MAX_ANALYSIS_SECONDS', '900'))
 
 
 def _ffmpeg_load(file_path, sr, channels=1):
+    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-threads', '1', '-i', file_path]
+    if MAX_DECODE_SECONDS > 0:
+        cmd.extend(['-t', str(MAX_DECODE_SECONDS)])
+    cmd.extend(['-vn', '-f', 'f32le', '-acodec', 'pcm_f32le',
+                '-ac', str(channels), '-ar', str(sr), '-'])
     try:
         proc = subprocess.run(
-            ['ffmpeg', '-nostdin', '-v', 'error', '-i', file_path, '-vn',
-             '-f', 'f32le', '-acodec', 'pcm_f32le', '-ac', str(channels), '-ar', str(sr), '-'],
+            cmd,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             timeout=FFMPEG_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
@@ -50,7 +55,10 @@ def load_audio(file_path, sr):
     import soundfile
     import librosa
     try:
-        data, native = soundfile.read(file_path, dtype='float32', always_2d=True)
+        with soundfile.SoundFile(file_path) as sf_in:
+            native = sf_in.samplerate
+            max_frames = int(MAX_DECODE_SECONDS * native) if MAX_DECODE_SECONDS > 0 else -1
+            data = sf_in.read(frames=max_frames, dtype='float32', always_2d=True)
     except Exception as e:  # noqa: BLE001
         try:
             return _ffmpeg_load(file_path, sr, channels=1), sr
@@ -74,7 +82,10 @@ def load_audio_stereo(file_path, sr):
     import soundfile
     import librosa
     try:
-        data, native = soundfile.read(file_path, dtype='float32', always_2d=True)
+        with soundfile.SoundFile(file_path) as sf_in:
+            native = sf_in.samplerate
+            max_frames = int(MAX_DECODE_SECONDS * native) if MAX_DECODE_SECONDS > 0 else -1
+            data = sf_in.read(frames=max_frames, dtype='float32', always_2d=True)
     except Exception as e:  # noqa: BLE001
         try:
             st = _ffmpeg_load(file_path, sr, channels=2)

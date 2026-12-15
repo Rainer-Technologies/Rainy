@@ -39,6 +39,12 @@ class ImportJobModel:
         token, so when several server processes poll the queue only one of
         them ever gets a given job.
         """
+        queued = Database.execute_query(
+            "SELECT id FROM import_jobs WHERE status = 'queued' LIMIT 1",
+            fetch_one=True,
+        )
+        if not queued:
+            return None
         token = str(uuid.uuid4())
         update = """
             UPDATE import_jobs

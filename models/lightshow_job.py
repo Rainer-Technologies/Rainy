@@ -60,6 +60,12 @@ class LightshowJobModel:
     def claim_next():
         """Atomically claim the oldest queued job. Single-song jobs go first
         so a freshly imported song isn't stuck behind a long backfill."""
+        queued = Database.execute_query(
+            "SELECT id FROM lightshow_jobs WHERE status = 'queued' LIMIT 1",
+            fetch_one=True,
+        )
+        if not queued:
+            return None
         token = str(uuid.uuid4())
         Database.execute_query(
             """
@@ -225,12 +231,15 @@ class LightshowJobModel:
     @staticmethod
     def songs_needing_analysis(force=False):
         if force:
-            return Database.execute_query("SELECT * FROM songs ORDER BY id ASC", fetch_all=True) or []
+            return Database.execute_query(
+                "SELECT * FROM songs WHERE transient = 0 ORDER BY id ASC",
+                fetch_all=True,
+            ) or []
         return Database.execute_query(
             """
             SELECT s.* FROM songs s
             LEFT JOIN song_lightshows l ON l.song_id = s.id
-            WHERE l.song_id IS NULL OR l.version < %s
+            WHERE s.transient = 0 AND (l.song_id IS NULL OR l.version < %s)
             ORDER BY s.id ASC
             """,
             (ANALYZER_VERSION,), fetch_all=True,
@@ -243,6 +252,7 @@ class LightshowJobModel:
             """
             SELECT s.id, (l.version >= %s) AS ok FROM songs s
             LEFT JOIN song_lightshows l ON l.song_id = s.id
+            WHERE s.transient = 0
             """,
             (ANALYZER_VERSION,), fetch_all=True,
         ) or []

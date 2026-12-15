@@ -216,44 +216,95 @@ export class AddMusicModal extends Component {
     };
 
     async uploadFiles(files) {
+        const fileList = Array.from(files || []);
+        if (!fileList.length || this._uploading) return;
+
         const dropzone = this._dropzone.value;
         const progress = this._uploadProgress.value;
         const progressFill = this._uploadProgressFill.value;
         const statusText = this._uploadStatus.value;
 
+        this._uploading = true;
         dropzone.classList.add('hidden');
         progress.classList.remove('hidden');
         progressFill.style.width = '0%';
 
-        const formData = new FormData();
-        for (const file of files) {
-            formData.append('files', file);
-        }
+        const total = fileList.length;
+        let uploaded = 0;
+        let duplicates = 0;
+        let failed = 0;
 
         try {
-            statusText.textContent = t('Uploading {count} files...', { count: files.length });
+            for (let i = 0; i < total; i++) {
+                const file = fileList[i];
+                statusText.textContent = total === 1
+                    ? t('Uploading {name}...', { name: file.name })
+                    : t('Uploading {current} / {total}: {name}', { current: i + 1, total, name: file.name });
+                progressFill.style.width = `${Math.round((i / total) * 100)}%`;
 
-            const response = await fetch('/api/music/upload', {
-                method: 'POST',
-                body: formData
-            });
+                const formData = new FormData();
+                formData.append('files', file);
 
-            if (!response.ok) {
-                throw new Error('Upload failed');
+                try {
+                    const response = await fetch('/api/music/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (response.status === 401 || response.status === 403) {
+                        failed += total - i;
+                        break;
+                    }
+                    if (!response.ok) {
+                        failed += 1;
+                    } else {
+                        const result = await response.json();
+                        const fileUploaded = Number(result.uploaded) || 0;
+                        const fileDuplicates = Number(result.duplicates) || (result.duplicate ? 1 : 0);
+                        const fileErrors = Array.isArray(result.errors) ? result.errors.length : 0;
+
+                        uploaded += fileUploaded;
+                        duplicates += fileDuplicates;
+                        if (fileErrors > 0) {
+                            failed += fileErrors;
+                        } else if (fileUploaded === 0 && fileDuplicates === 0) {
+                            failed += 1;
+                        }
+                    }
+                } catch (error) {
+                    Logger.error('Upload error:', file.name, error);
+                    failed += 1;
+                }
+
+                progressFill.style.width = `${Math.round(((i + 1) / total) * 100)}%`;
             }
 
-            const result = await response.json();
-            progressFill.style.width = '100%';
-            statusText.textContent = t('Successfully uploaded {count} files!', { count: result.uploaded || files.length });
+            if (this._fileInput.value) this._fileInput.value.value = '';
 
-            setTimeout(() => {
-                this.hide();
-                window.app?.loadLibrary();
-            }, 1500);
+            if (uploaded === 0 && duplicates === 0 && failed > 0) {
+                statusText.textContent = t('Upload failed. Please try again.');
+            } else {
+                progressFill.style.width = '100%';
+                if (duplicates === 0 && failed === 0) {
+                    statusText.textContent = t('Successfully uploaded {count} files!', { count: uploaded });
+                } else {
+                    const parts = [];
+                    if (uploaded > 0) parts.push(t('{count} uploaded', { count: uploaded }));
+                    if (duplicates > 0) parts.push(t('{count} duplicate', { count: duplicates }));
+                    if (failed > 0) parts.push(t('{count} failed', { count: failed }));
+                    statusText.textContent = parts.join(', ');
+                }
+
+                setTimeout(() => {
+                    this.hide();
+                    window.app?.loadLibrary();
+                }, 1500);
+            }
         } catch (error) {
             Logger.error('Upload error:', error);
             statusText.textContent = t('Upload failed. Please try again.');
         } finally {
+            this._uploading = false;
             setTimeout(() => {
                 dropzone.classList.remove('hidden');
                 progress.classList.add('hidden');

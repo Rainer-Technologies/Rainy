@@ -131,7 +131,7 @@ def clear_history(user_id):
 
 # --- Cross-device playback state ---
 
-from models.playback_state import PlaybackStateModel
+from models.playback_state import MAX_QUEUE_ITEMS, PlaybackStateModel
 
 
 @playback_bp.route('/state', methods=['POST'])
@@ -142,12 +142,24 @@ def save_state(user_id):
     if not data:
         return jsonify({'error': 'No data provided'}), 400
 
+    queue = data.get('queue', [])
+    queue_index = data.get('queue_index', 0)
+    if isinstance(queue, list) and len(queue) > MAX_QUEUE_ITEMS:
+        try:
+            idx = max(0, int(queue_index or 0))
+        except (TypeError, ValueError):
+            idx = 0
+        half = MAX_QUEUE_ITEMS // 2
+        start = max(0, min(idx - half, len(queue) - MAX_QUEUE_ITEMS))
+        queue = queue[start:start + MAX_QUEUE_ITEMS]
+        queue_index = max(0, min(idx - start, MAX_QUEUE_ITEMS - 1))
+
     PlaybackStateModel.save_state(
         user_id,
         data.get('song_id'),
         data.get('position', 0),
-        data.get('queue', []),
-        data.get('queue_index', 0),
+        queue,
+        queue_index,
         data.get('is_playing', False)
     )
     return jsonify({'success': True})

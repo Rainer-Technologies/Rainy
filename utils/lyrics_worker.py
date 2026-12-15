@@ -7,7 +7,7 @@
 Same lifecycle as the light show worker: one daemon thread per process,
 started lazily from the first request; start_worker() is idempotent.
 """
-import gc
+import contextlib
 import json
 import os
 import threading
@@ -15,20 +15,45 @@ import time
 
 from models.database import Database
 from models.lyrics_job import LyricsJobModel
-from utils import lyrics_align
+from utils import lyrics_align, ml_runner
 from utils.lyrics_align import ALIGN_VERSION
+from utils.mem_utils import release_memory
 
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
-POLL_INTERVAL = 2.0
+POLL_INTERVAL = 5.0
 IDLE_UNLOAD_SECONDS = float(os.environ.get('RAINY_LYRICS_IDLE_UNLOAD', '300'))
+STALE_RECOVERY_MINUTES = 20
+HEARTBEAT_INTERVAL = 60.0
 MAX_REPORTED_FAILURES = 5
 
 
 def _release_memory():
-    gc.collect()
-    lyrics_align._clear_cuda_cache()
+    release_memory()
+
+
+@contextlib.contextmanager
+def _job_heartbeat(job_id, interval=HEARTBEAT_INTERVAL):
+    """Periodically bump heartbeat_at while a long alignment job is running."""
+    stop = threading.Event()
+
+    def _beat():
+        while not stop.wait(interval):
+            try:
+                Database.execute_query(
+                    "UPDATE lyrics_jobs SET heartbeat_at = NOW() WHERE id = %s AND status = 'running'",
+                    (job_id,),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+    t = threading.Thread(target=_beat, name=f'lyrics-hb-{job_id}', daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 def notify():
@@ -95,7 +120,10 @@ def analyse_song(song, music_path, force=False, progress=None):
     if not os.path.isfile(full):
         raise FileNotFoundError(f"Audio file missing: {song['file_path']}")
 
-    out = lyrics_align.align_synced_lyrics(full, synced, progress=progress)
+    if ml_runner.use_subprocess():
+        out = ml_runner.run_align_lyrics(full, synced, on_progress=progress)
+    else:
+        out = lyrics_align.align_synced_lyrics(full, synced, progress=progress)
     LyricsJobModel.save_words(song['id'], out['words'], out['language'])
     summary.update(out['stats'])
     summary['language'] = out['language']
@@ -117,7 +145,8 @@ def _process_song_job(job, music_path):
             job_id, 5 + int(90 * done / max(total, 1)), f"{label} · line {done}/{total}")
 
     try:
-        summary = analyse_song(song, music_path, force=bool(job.get('force_full')), progress=progress)
+        with _job_heartbeat(job_id):
+            summary = analyse_song(song, music_path, force=bool(job.get('force_full')), progress=progress)
         LyricsJobModel.complete(job_id, summary)
     except Exception as e:  # noqa: BLE001
         print(f"[lyrics-worker] song job {job_id} failed: {e}")
@@ -152,7 +181,8 @@ def _process_backfill_job(job, music_path):
 
         LyricsJobModel.update_progress(job_id, int(base * 100), f"[{i + 1}/{total}] {label}")
         try:
-            summary = analyse_song(song, music_path, force=force, progress=progress)
+            with _job_heartbeat(job_id):
+                summary = analyse_song(song, music_path, force=force, progress=progress)
             if summary.get('fetched'):
                 result['fetched'] += 1
             if summary.get('skipped') == 'no synced lyrics':
@@ -211,10 +241,11 @@ def _worker_loop():
         try:
             if time.time() - last_recover > 60:
                 last_recover = time.time()
-                LyricsJobModel.recover_stale()
+                LyricsJobModel.recover_stale(STALE_RECOVERY_MINUTES)
             music_path = SettingsModel.get_music_path()
             job = LyricsJobModel.claim_next() if music_path else None
             if job is None:
+                ml_runner.shutdown_if_idle()
                 if not model_unloaded and (time.monotonic() - last_work) >= IDLE_UNLOAD_SECONDS:
                     lyrics_align.unload_model()
                     model_unloaded = True
@@ -229,7 +260,8 @@ def _worker_loop():
                 LyricsJobModel.fail(job['id'], str(e))
             finally:
                 last_work = time.monotonic()
-                model_unloaded = False
+                if lyrics_align._model is not None:
+                    model_unloaded = False
                 _release_memory()
         except Exception as e:  # noqa: BLE001
             print(f"[lyrics-worker] loop error: {e}")

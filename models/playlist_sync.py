@@ -51,10 +51,11 @@ class PlaylistSyncModel:
 
     @staticmethod
     def list_due(limit=10):
-        """Return syncs that are due (enabled and next_sync_at <= now)."""
+        """Return syncs that are due (enabled, not already running, and next_sync_at <= now)."""
         query = """
             SELECT * FROM playlist_syncs
             WHERE enabled = 1 AND next_sync_at <= NOW()
+              AND (last_status IS NULL OR last_status != 'running')
             ORDER BY next_sync_at ASC
             LIMIT %s
         """
@@ -99,10 +100,37 @@ class PlaylistSyncModel:
         return Database.execute_query(query, (playlist_id,))
 
     @staticmethod
+    def claim_for_run(sync_id):
+        """Atomically mark a sync as running if it is not already running.
+
+        Returns True if this caller claimed the sync, False otherwise.
+        """
+        query = """
+            UPDATE playlist_syncs
+            SET last_status = 'running', last_message = 'Syncing...', updated_at = NOW()
+            WHERE id = %s AND (last_status IS NULL OR last_status != 'running')
+        """
+        affected = Database.execute_query(query, (sync_id,), return_rowcount=True)
+        return bool(affected)
+
+    @staticmethod
+    def recover_stale(max_minutes=60):
+        """Reset sync rows stuck in 'running' beyond max_minutes (e.g. after a crash)."""
+        query = """
+            UPDATE playlist_syncs
+            SET last_status = 'error',
+                last_message = 'Interrupted before completion',
+                updated_at = NOW()
+            WHERE last_status = 'running'
+              AND updated_at < NOW() - INTERVAL %s MINUTE
+        """
+        return Database.execute_query(query, (int(max_minutes),), return_rowcount=True)
+
+    @staticmethod
     def mark_running(sync_id):
         query = """
             UPDATE playlist_syncs
-            SET last_status = 'running', last_message = 'Syncing...'
+            SET last_status = 'running', last_message = 'Syncing...', updated_at = NOW()
             WHERE id = %s
         """
         return Database.execute_query(query, (sync_id,))

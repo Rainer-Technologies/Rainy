@@ -143,7 +143,17 @@ def _load_model():
             _log(f'loading whisper model "{_MODEL_NAME}" (device={dev}, compute={compute}) '
                  f'— downloads the model on first use')
             t0 = time.time()
-            model = stable_whisper.load_faster_whisper(_MODEL_NAME, device=dev, compute_type=compute)
+            if dev == 'cpu':
+                cpu_threads = max(1, int(os.environ.get('RAINY_WHISPER_THREADS', '2')))
+                try:
+                    model = stable_whisper.load_faster_whisper(
+                        _MODEL_NAME, device=dev, compute_type=compute, cpu_threads=cpu_threads)
+                except TypeError:
+                    model = stable_whisper.load_faster_whisper(
+                        _MODEL_NAME, device=dev, compute_type=compute)
+            else:
+                model = stable_whisper.load_faster_whisper(
+                    _MODEL_NAME, device=dev, compute_type=compute)
             _smoke_test(model)
             _log(f'whisper model ready in {time.time() - t0:.1f}s ({dev}/{compute})')
             return model
@@ -184,6 +194,8 @@ def unload_model():
             _model = None
     gc.collect()
     _clear_cuda_cache()
+    from utils.mem_utils import trim_malloc
+    trim_malloc()
     _log('unloaded idle whisper model')
     return True
 

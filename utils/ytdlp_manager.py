@@ -47,6 +47,8 @@ _OUTDATED_PATTERNS = re.compile(
 _state_lock = threading.Lock()
 _update_lock = threading.Lock()
 _reload_lock = threading.Lock()
+_reload_cond = threading.Condition(_reload_lock)
+_active_ydl = 0
 _worker_lock = threading.Lock()
 _status = {
     'latest': None,
@@ -125,11 +127,16 @@ def base_opts():
 
 
 def _fresh_module():
-    """Import yt_dlp, reloading it if pip replaced it since it was loaded."""
-    with _reload_lock:
+    """Import yt_dlp, reloading it if pip replaced it since it was loaded.
+
+    Never deletes ``sys.modules['yt_dlp.*']`` while another thread holds an
+    active ``YoutubeDL`` context; the reload runs on the next call once
+    in-flight downloads complete.
+    """
+    with _reload_cond:
         disk = installed_version()
         loaded = loaded_version()
-        if loaded and disk and _norm(disk) != _norm(loaded):
+        if loaded and disk and _norm(disk) != _norm(loaded) and _active_ydl == 0:
             for name in list(sys.modules):
                 if name == 'yt_dlp' or name.startswith('yt_dlp.') or name == 'yt_dlp_ejs' or name.startswith('yt_dlp_ejs.'):
                     del sys.modules[name]
@@ -140,11 +147,49 @@ def _fresh_module():
         return yt_dlp
 
 
+class _ManagedYoutubeDL:
+    """Thin context proxy around ``yt_dlp.YoutubeDL`` that tracks active usage
+    so hot-reload never removes ``yt_dlp`` from ``sys.modules`` mid-download."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._entered = False
+
+    def __enter__(self):
+        global _active_ydl
+        with _reload_cond:
+            _active_ydl += 1
+            self._entered = True
+        try:
+            return self._inner.__enter__()
+        except Exception:
+            with _reload_cond:
+                if self._entered:
+                    self._entered = False
+                    _active_ydl = max(0, _active_ydl - 1)
+                    _reload_cond.notify_all()
+            raise
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        global _active_ydl
+        try:
+            return self._inner.__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            with _reload_cond:
+                if self._entered:
+                    self._entered = False
+                    _active_ydl = max(0, _active_ydl - 1)
+                    _reload_cond.notify_all()
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 def YoutubeDL(opts=None):  # noqa: N802 — mirrors yt_dlp.YoutubeDL
     """Drop-in for ``yt_dlp.YoutubeDL`` with runtime + freshness handled."""
     yt_dlp = _fresh_module()
     merged = {**base_opts(), **(opts or {})}
-    return yt_dlp.YoutubeDL(merged)
+    return _ManagedYoutubeDL(yt_dlp.YoutubeDL(merged))
 
 
 # -------------------------------------------------------------------- update

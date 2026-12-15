@@ -18,7 +18,12 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    MALLOC_ARENA_MAX=2 \
+    OMP_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    NUMEXPR_NUM_THREADS=2
 
 WORKDIR /app
 
@@ -81,4 +86,4 @@ ENTRYPOINT ["/app/docker-entrypoint.sh"]
 # Threads: every Rainy Connect device holds one request open (its command
 # stream) and so does every chat client, on top of the audio streams, so a
 # handful per worker is not enough.
-CMD ["gunicorn", "--bind", "0.0.0.0:6969", "--workers", "2", "--threads", "32", "--timeout", "120", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:6969", "--workers", "1", "--threads", "32", "--timeout", "120", "app:app"]

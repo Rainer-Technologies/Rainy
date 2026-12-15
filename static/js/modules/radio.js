@@ -19,6 +19,9 @@ const BATCH = 12;
 const LOW_WATER = 4;     // top the queue up when this few songs remain
 const AHEAD = 3;         // pending tracks kept downloading ahead of playback
 const POLL_MS = 2000;
+const MAX_POLL_MS = 30000;
+const MAX_QUIET_POLLS = 90;
+const MAX_ERROR_POLLS = 10;
 const SKIP_SECONDS = 30; // leaving a song sooner than this counts as a skip
 const MAX_PLAYED_HISTORY = 50;
 const MAX_VIDEOS_HISTORY = 500;
@@ -35,8 +38,26 @@ export class SongRadio {
         this.player = player;
         this.hooks = hooks;
         this._session = null;
+        this._sessionGen = 0;
+        this._stopGen = 0;
         this._pollTimer = null;
+        this._pollToken = 0;
         this._polling = false;
+        this._quietPolls = 0;
+        this._errorPolls = 0;
+    }
+
+    /** Stop any running radio session and cancel pending prefetch polls. */
+    stop() {
+        clearTimeout(this._pollTimer);
+        this._pollTimer = null;
+        this._pollToken++;
+        this._polling = false;
+        this._session = null;
+        this._sessionGen++;
+        this._stopGen++;
+        this._quietPolls = 0;
+        this._errorPolls = 0;
     }
 
     /**
@@ -56,9 +77,14 @@ export class SongRadio {
             return;
         }
 
+        clearTimeout(this._pollTimer);
+        this._pollTimer = null;
+        this._quietPolls = 0;
+        this._errorPolls = 0;
+        const gen = ++this._sessionGen;
         const queue = [song];
         const session = {
-            ctx, queue, seedId: song.id,
+            gen, ctx, queue, seedId: song.id,
             videos: new Set(), skipped: [], failed: new Set(), keep: new Set(),
             pending: null, exhausted: false,
         };
@@ -89,6 +115,8 @@ export class SongRadio {
     extend() {
         const session = this._session;
         if (!this._alive(session)) return Promise.resolve();
+        this._quietPolls = 0;
+        this._errorPolls = 0;
         this._poll();
         if (session.pending) return session.pending;
         if (session.exhausted) return Promise.resolve();
@@ -137,6 +165,8 @@ export class SongRadio {
         if (session.failed.has(song.videoId)) return 'failed';
         session.keep.add(song.videoId);
         song.keepRequested = true;
+        this._quietPolls = 0;
+        this._errorPolls = 0;
         this._poll();
         return 'queued';
     }
@@ -153,18 +183,23 @@ export class SongRadio {
         if (song.keepRequested) return 'queued';
         song.keepRequested = true;
         const index = player.playlist.indexOf(song);
+        const stopGen = this._stopGen;
         const attempt = async (tries) => {
+            if (this._stopGen !== stopGen) return;
             let state = null;
+            let authFailed = false;
             try {
                 const res = await fetch('/api/radio/prefetch', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ tracks: [song] }),
                 });
-                if (res.ok) state = ((await res.json()).tracks || {})[song.videoId];
+                if (res.status === 401 || res.status === 403) authFailed = true;
+                else if (res.ok) state = ((await res.json()).tracks || {})[song.videoId];
             } catch (err) {
                 Logger.warn('Mix track prefetch failed:', err);
             }
+            if (this._stopGen !== stopGen || authFailed) return;
             if (state?.status === 'ready' && state.song) {
                 const i = player.playlist.indexOf(song);
                 if (i >= 0) {
@@ -187,6 +222,7 @@ export class SongRadio {
 
     _alive(session) {
         return !!session && this._session === session
+            && session.gen === this._sessionGen
             && this.player.playlist === session.queue
             && this.player.playbackContext === session.ctx;
     }
@@ -232,6 +268,8 @@ export class SongRadio {
                 if (!activeVideos.has(vid)) session.videos.delete(vid);
             }
         }
+        this._quietPolls = 0;
+        this._errorPolls = 0;
         this._refreshQueueView();
     }
 
@@ -255,35 +293,88 @@ export class SongRadio {
         const session = this._session;
         if (!this._alive(session) || this._polling) return;
         clearTimeout(this._pollTimer);
+        this._pollTimer = null;
         const tracks = this._upcoming(session);
-        if (!tracks.length) return;
+        if (!tracks.length) {
+            this._quietPolls = 0;
+            this._errorPolls = 0;
+            return;
+        }
 
+        const pollToken = ++this._pollToken;
         this._polling = true;
-        let states = {};
+        let states = null;
+        let authFailed = false;
+        let errored = false;
         try {
             const res = await fetch('/api/radio/prefetch', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ tracks }),
             });
-            if (res.ok) states = (await res.json()).tracks || {};
+            if (res.status === 401 || res.status === 403) {
+                authFailed = true;
+            } else if (res.ok) {
+                states = (await res.json()).tracks || {};
+            } else {
+                errored = true;
+            }
         } catch (err) {
+            errored = true;
             Logger.warn('Radio prefetch failed:', err);
         } finally {
-            this._polling = false;
+            if (this._pollToken === pollToken) this._polling = false;
         }
         if (!this._alive(session)) return;
+        if (authFailed) return;
 
+        if (errored) {
+            this._errorPolls += 1;
+            if (this._errorPolls > MAX_ERROR_POLLS) {
+                Logger.warn('Radio prefetch stopped after consecutive errors');
+                return;
+            }
+            const delay = Math.min(POLL_MS * Math.pow(2, this._errorPolls - 1), MAX_POLL_MS);
+            if (this._upcoming(session).length) {
+                this._pollTimer = setTimeout(() => this._poll(), delay);
+            }
+            return;
+        }
+
+        this._errorPolls = 0;
+
+        let progressed = false;
         let swapped = false;
-        for (const [videoId, state] of Object.entries(states)) {
-            if (state.status === 'failed') { this._fail(session, videoId); continue; }
+        for (const [videoId, state] of Object.entries(states || {})) {
+            if (state.status === 'failed') {
+                this._fail(session, videoId);
+                progressed = true;
+                continue;
+            }
             if (state.status !== 'ready' || !state.song) continue;
-            swapped = this._swap(session, videoId, state.song) || swapped;
+            if (this._swap(session, videoId, state.song)) {
+                swapped = true;
+                progressed = true;
+            }
         }
         if (swapped) this._refreshQueueView();
-        if (this._upcoming(session).length) {
-            this._pollTimer = setTimeout(() => this._poll(), POLL_MS);
+
+        if (!this._upcoming(session).length) {
+            this._quietPolls = 0;
+            return;
         }
+
+        if (progressed) {
+            this._quietPolls = 0;
+        } else {
+            this._quietPolls += 1;
+            if (this._quietPolls >= MAX_QUIET_POLLS) {
+                Logger.warn('Radio prefetch paused after reaching quiet poll limit');
+                return;
+            }
+        }
+
+        this._pollTimer = setTimeout(() => this._poll(), POLL_MS);
     }
 
     /** A download gave up: the track stays playable through the preview

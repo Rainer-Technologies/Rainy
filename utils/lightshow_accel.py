@@ -15,7 +15,7 @@ reflect padding, same soft masks), so scores do not change.
 
 Environment:
   RAINY_LIGHTSHOW_DEVICE   auto (default) | cpu | cuda | cuda:N
-  RAINY_LIGHTSHOW_THREADS  CPU worker threads (default: cores, max 8)
+  RAINY_HPSS_THREADS       CPU worker threads (default: min(2, cpu_count))
 """
 import os
 import re
@@ -40,17 +40,19 @@ def _log(msg):
 # --------------------------------------------------------------- CPU path
 
 def _cpu_threads():
+    raw = os.environ.get('RAINY_HPSS_THREADS') or os.environ.get('RAINY_LIGHTSHOW_THREADS') or ''
+    if raw.strip():
+        try:
+            n = int(raw.strip())
+            if n > 0:
+                return max(1, min(n, os.cpu_count() or 2))
+        except ValueError:
+            pass
     try:
-        n = int(os.environ.get('RAINY_LIGHTSHOW_THREADS', ''))
-        if n > 0:
-            return n
-    except ValueError:
-        pass
-    try:
-        n = len(os.sched_getaffinity(0))
+        avail = len(os.sched_getaffinity(0))
     except AttributeError:
-        n = os.cpu_count() or 1
-    return max(1, min(8, n))
+        avail = os.cpu_count() or 2
+    return max(1, min(2, avail))
 
 
 def _slabs(n, parts):

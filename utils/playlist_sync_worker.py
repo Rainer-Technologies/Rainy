@@ -1,5 +1,6 @@
 """Background worker that periodically syncs linked playlists."""
 
+import gc
 import threading
 import time
 from datetime import datetime
@@ -11,6 +12,23 @@ _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
 POLL_INTERVAL = 60  # seconds between checks for due syncs
+STALE_RECOVERY_INTERVAL = 600  # seconds between stale-'running' sweeps
+
+
+def _release_memory():
+    try:
+        from utils.mem_utils import release_memory
+        release_memory()
+    except Exception:  # noqa: BLE001
+        gc.collect()
+
+
+def _recover_stale_safe():
+    if hasattr(PlaylistSyncModel, 'recover_stale'):
+        try:
+            PlaylistSyncModel.recover_stale()
+        except Exception as e:  # noqa: BLE001
+            print(f"[sync-worker] recover_stale failed: {e}")
 
 
 def notify():
@@ -26,7 +44,12 @@ def _run_single_sync(sync_row, music_path):
     interval_hours = sync_row.get('interval_hours') or 24
 
     print(f"[sync-worker] syncing playlist {playlist_id} ({source}) id={sync_id}")
-    PlaylistSyncModel.mark_running(sync_id)
+    if hasattr(PlaylistSyncModel, 'claim_for_run'):
+        if not PlaylistSyncModel.claim_for_run(sync_id):
+            print(f"[sync-worker] sync {sync_id} already claimed/running, skipping")
+            return
+    else:
+        PlaylistSyncModel.mark_running(sync_id)
     try:
         from utils.playlist_sync import sync_playlist
         # Downloaded songs go to the playlist owner's library; without a
@@ -67,13 +90,21 @@ def _run_single_sync(sync_row, music_path):
             PlaylistSyncModel.add_history(sync_id, playlist_id, status='failed', message=str(e))
         except Exception:
             pass
+    finally:
+        _release_memory()
 
 
 def _worker_loop():
     from models.settings import SettingsModel
     print("[sync-worker] started")
+    _recover_stale_safe()
+    last_stale_check = time.time()
     while True:
         try:
+            now = time.time()
+            if now - last_stale_check >= STALE_RECOVERY_INTERVAL:
+                last_stale_check = now
+                _recover_stale_safe()
             music_path = SettingsModel.get_music_path()
             if not music_path:
                 _wakeup.wait(POLL_INTERVAL)

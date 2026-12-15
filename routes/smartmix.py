@@ -81,7 +81,7 @@ def _legacy_radio(seed_song_id, limit, disliked_ids, params):
                    s.track_number, s.year, s.genre, s.cover_path,
                    ({score_expr}) as similarity
             FROM songs s
-            WHERE s.id != %s{disliked_filter}
+            WHERE s.transient = 0 AND s.id != %s{disliked_filter}
         ) scored
         WHERE similarity > 0
         ORDER BY similarity DESC, RAND()
@@ -101,7 +101,7 @@ def _legacy_radio(seed_song_id, limit, disliked_ids, params):
             SELECT s.id, s.file_path, s.title, s.artist, s.album, s.duration,
                    s.track_number, s.year, s.genre, s.cover_path, 0 as similarity
             FROM songs s
-            WHERE s.id NOT IN ({fill_placeholders}){disliked_filter}
+            WHERE s.transient = 0 AND s.id NOT IN ({fill_placeholders}){disliked_filter}
             ORDER BY RAND()
             LIMIT %s
         """
@@ -310,7 +310,7 @@ def generate_mix(user_id):
                 SELECT s.id, s.file_path, s.title, s.artist, s.album, s.duration,
                        s.track_number, s.year, s.genre, s.cover_path
                 FROM songs s
-                WHERE s.id NOT IN (
+                WHERE s.transient = 0 AND s.id NOT IN (
                     SELECT DISTINCT song_id FROM play_history
                     WHERE user_id = %s AND song_id IS NOT NULL
                 ){disliked_filter}
@@ -383,7 +383,7 @@ def generate_mix(user_id):
                 query = f"""
                     SELECT s.id, s.file_path, s.title, s.artist, s.album, s.duration,
                            s.track_number, s.year, s.genre, s.cover_path
-                    FROM songs s WHERE 1=1{disliked_filter}
+                    FROM songs s WHERE s.transient = 0{disliked_filter}
                     ORDER BY RAND() LIMIT %s
                 """
                 results = Database.execute_query(query, tuple(params + [limit]), fetch_all=True)

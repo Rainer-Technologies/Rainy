@@ -834,3 +834,258 @@ class TestPlaylistDownloadTempCleanup:
         resp2.close()
         assert len(created_paths) == 2
         assert not os.path.exists(created_paths[1])
+
+
+# ---------------------------------------------------------------------------
+# 11. ML subprocess isolation, memory helpers, and Dockerfile/runtime guards
+# ---------------------------------------------------------------------------
+
+class TestMLSubprocessAndRuntimeGuards:
+    def test_dockerfile_single_worker_and_native_thread_caps(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "Dockerfile"), "r", encoding="utf-8") as f:
+            text = f.read()
+        assert '"--workers", "1"' in text
+        assert "MALLOC_ARENA_MAX=2" in text
+        assert "OMP_NUM_THREADS=2" in text
+        assert "OPENBLAS_NUM_THREADS=2" in text
+
+    def test_mem_utils_release_and_trim_safe(self):
+        from utils import mem_utils
+        mem_utils.trim_malloc()
+        mem_utils.clear_cuda_cache()
+        mem_utils.release_memory()
+
+    def test_ml_runner_use_subprocess_env_gating(self, monkeypatch):
+        from utils import ml_runner
+
+        monkeypatch.delenv("RAINY_ML_SUBPROCESS", raising=False)
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "dummy")
+        assert ml_runner.use_subprocess() is False
+
+        monkeypatch.setenv("RAINY_ML_SUBPROCESS", "1")
+        assert ml_runner.use_subprocess() is True
+
+        monkeypatch.setenv("RAINY_ML_SUBPROCESS", "0")
+        assert ml_runner.use_subprocess() is False
+
+    def test_ml_runner_spawn_isolation_and_max_jobs_recycle(self):
+        from utils.ml_runner import MLSubprocessRunner
+
+        runner = MLSubprocessRunner(idle_seconds=30, max_jobs=1)
+        try:
+            # Running an unknown task exercises the real spawned child + clean error propagation
+            with pytest.raises(ValueError):
+                runner.run("nonexistent_task", ())
+            # Triggering a valid no-op enrich_audio(need_audio=False, need_tags=False)
+            res1 = runner.run("enrich_audio", ("dummy.mp3", False, False))
+            assert res1["audio"] is None and res1["tags"] is None
+            # With max_jobs=1, the child exits right after completing the job
+            assert runner._proc is None or not runner._proc.is_alive()
+            res2 = runner.run("enrich_audio", ("dummy.mp3", False, False))
+            assert res2["audio"] is None and res2["tags"] is None
+        finally:
+            runner.shutdown()
+
+    def test_audio_load_caps_ffmpeg_threads_and_duration(self, monkeypatch):
+        import subprocess as sp
+        from utils import audio_load
+
+        seen_cmd = []
+
+        class _FakeProc:
+            returncode = 0
+            stdout = b"\x00\x00\x00\x00" * 16
+            stderr = b""
+
+        def fake_run(cmd, **kwargs):
+            seen_cmd.append(cmd)
+            return _FakeProc()
+
+        monkeypatch.setattr(sp, "run", fake_run)
+        arr = audio_load._ffmpeg_load("fake.m4a", 22050, channels=1)
+        assert arr.size == 16
+        assert "-threads" in seen_cmd[0]
+        assert seen_cmd[0][seen_cmd[0].index("-threads") + 1] == "1"
+        assert "-t" in seen_cmd[0]
+        assert int(seen_cmd[0][seen_cmd[0].index("-t") + 1]) == audio_load.MAX_DECODE_SECONDS
+
+
+# ---------------------------------------------------------------------------
+# 12. Dedupe single-pass, Radio transient ML skip, Preview single-flight, DB
+# ---------------------------------------------------------------------------
+
+class TestRadioImportAndStorageOptimizations:
+    def test_dedupe_finalize_computes_sha_and_fingerprint_once(self, monkeypatch):
+        from utils import dedupe
+
+        calls = {"sha": 0, "fp": 0, "stored": []}
+
+        def fake_sha(path):
+            calls["sha"] += 1
+            return "a" * 64
+
+        def fake_fp(path):
+            calls["fp"] += 1
+            return [1, 2, 3], 180.0
+
+        monkeypatch.setattr(dedupe, "sha256_of", fake_sha)
+        monkeypatch.setattr(dedupe, "fingerprint_of", fake_fp)
+        monkeypatch.setattr(
+            dedupe.Database,
+            "execute_query",
+            staticmethod(lambda sql, params=None, **kw: [] if kw.get("fetch_all") else None),
+        )
+        monkeypatch.setattr(
+            dedupe,
+            "store",
+            lambda song_id, sha=None, fingerprint=None, duration=None: calls["stored"].append(
+                (song_id, sha, fingerprint, duration)
+            ),
+        )
+
+        dup = dedupe.finalize_new_song("track.m4a", 42, duration=180.0)
+        assert dup is None
+        assert calls["sha"] == 1
+        assert calls["fp"] == 1
+        assert len(calls["stored"]) == 1
+        assert calls["stored"][0][0] == 42
+
+    def test_transient_radio_song_skips_lightshow_and_lyrics_words_enqueue(self, app, monkeypatch):
+        from models import session as sess_mod
+        from models.library_access import LibraryAccessModel
+        from models.lightshow_job import LightshowJobModel
+        from models.lyrics_job import LyricsJobModel
+        from models.song import SongModel
+        from utils import lightshow_worker, lyrics_worker
+
+        enqueued = []
+        monkeypatch.setattr(sess_mod.SessionModel, "validate", staticmethod(lambda tok, lifetime=3600: 1))
+        monkeypatch.setattr(LibraryAccessModel, "can_play", staticmethod(lambda uid, sid: True))
+        monkeypatch.setattr(
+            SongModel,
+            "get_song_by_id",
+            staticmethod(lambda sid: {"id": sid, "title": "Radio Track", "artist": "Art", "transient": 1}),
+        )
+        monkeypatch.setattr(LightshowJobModel, "get_score", staticmethod(lambda sid: None))
+        monkeypatch.setattr(LyricsJobModel, "get_words", staticmethod(lambda sid: None))
+        monkeypatch.setattr(lightshow_worker, "enqueue_song", lambda sid, **kw: enqueued.append(("lightshow", sid)))
+        monkeypatch.setattr(lyrics_worker, "enqueue_song", lambda sid, **kw: enqueued.append(("lyrics", sid)))
+
+        c = app.test_client()
+        with c.session_transaction() as sess:
+            sess["user_id"] = 1
+            sess["sid"] = "fake-tok"
+
+        r1 = c.get("/api/music/song/77/lightshow")
+        assert r1.status_code == 200
+        assert r1.get_json().get("pending") is False
+
+        r2 = c.get("/api/music/song/77/lyrics-words")
+        assert r2.status_code == 200
+        assert r2.get_json().get("pending") is False
+        assert enqueued == []
+
+    def test_discover_preview_retries_403_with_range_and_single_flight(self, app, monkeypatch):
+        import routes.music as rm
+        from models import session as sess_mod
+        from utils import ytdlp_manager
+        import requests
+
+        monkeypatch.setattr(sess_mod.SessionModel, "validate", staticmethod(lambda tok, lifetime=3600: 1))
+
+        extract_calls = []
+
+        class _FakeYDL:
+            def __init__(self, opts):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def extract_info(self, url, download=False):
+                extract_calls.append(url)
+                return {"url": f"https://cdn.example/vid?n={len(extract_calls)}"}
+
+        monkeypatch.setattr(ytdlp_manager, "YoutubeDL", _FakeYDL)
+
+        class _FakeResp:
+            def __init__(self, status, body=b"abc"):
+                self.status_code = status
+                self.headers = {"Content-Type": "audio/mp4", "Content-Length": str(len(body))}
+                self._body = body
+                self.closed = False
+
+            def iter_content(self, chunk_size=65536):
+                yield self._body
+
+            def close(self):
+                self.closed = True
+
+        seen_urls = []
+
+        def fake_get(url, headers=None, stream=True, timeout=15):
+            seen_urls.append(url)
+            if url.endswith("?n=1"):
+                return _FakeResp(403)
+            return _FakeResp(206, b"audio")
+
+        monkeypatch.setattr(requests, "get", fake_get)
+
+        with rm._PREVIEW_URL_CACHE_LOCK:
+            rm._PREVIEW_URL_CACHE.clear()
+
+        c = app.test_client()
+        with c.session_transaction() as sess:
+            sess["user_id"] = 1
+            sess["sid"] = "fake-tok"
+
+        resp = c.get("/api/music/discover/preview/dQw4w9WgXcQ", headers={"Range": "bytes=0-4"})
+        assert resp.status_code == 206
+        assert resp.get_data() == b"audio"
+        resp.close()
+        assert len(extract_calls) == 2
+        assert len(seen_urls) == 2
+
+    def test_playback_state_caps_queue_length(self, monkeypatch):
+        from models.playback_state import PlaybackStateModel, MAX_QUEUE_ITEMS
+
+        captured = {}
+
+        def fake_exec(sql, params=None, **kw):
+            captured["params"] = params
+            return None
+
+        monkeypatch.setattr("models.playback_state.Database.execute_query", staticmethod(fake_exec))
+        big_queue = list(range(MAX_QUEUE_ITEMS + 250))
+        PlaybackStateModel.save_state(1, 10, 12.0, big_queue, MAX_QUEUE_ITEMS + 100, False)
+        import json as _json
+        stored_q = _json.loads(captured["params"][3])
+        assert len(stored_q) == MAX_QUEUE_ITEMS
+        assert 0 <= captured["params"][4] < MAX_QUEUE_ITEMS
+
+    def test_radio_retry_cooldown_blocks_immediate_requeue(self, tmp_path, monkeypatch):
+        from models.database import Database
+        from models.radio import RadioTrackModel, RETRY_COOLDOWN_SECONDS
+        from config import Config
+
+        assert RETRY_COOLDOWN_SECONDS >= 15
+        db_file = str(tmp_path / "cooldown.db")
+        monkeypatch.setattr(Config, "DB_BACKEND", "sqlite")
+        monkeypatch.setattr(Config, "SQLITE_PATH", db_file)
+        Database.close_all()
+        try:
+            Database.init_db()
+            track = {"videoId": "coolvid0001", "title": "T", "artist": "A", "album": "", "duration": 100}
+            RadioTrackModel.request([track])
+            claimed = RadioTrackModel.claim_next()
+            assert claimed is not None and claimed["attempts"] == 1
+            RadioTrackModel.fail("coolvid0001", "403")
+            # Immediate second request during cooldown must NOT re-queue
+            RadioTrackModel.request([track])
+            assert RadioTrackModel.claim_next() is None
+            row = RadioTrackModel.get_many(["coolvid0001"])["coolvid0001"]
+            assert row["status"] == "failed" and row["attempts"] == 1
+        finally:
+            Database.close_all()
+

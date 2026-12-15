@@ -26,6 +26,8 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
+import weakref
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
@@ -366,9 +368,15 @@ class SQLiteCursor:
 class SQLiteConnection:
     def __init__(self, path):
         self._conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+        self._closed = False
         self._conn.execute('PRAGMA foreign_keys = ON')
         self._conn.execute('PRAGMA busy_timeout = 30000')
         self._conn.execute('PRAGMA synchronous = NORMAL')
+        self._conn.execute('PRAGMA cache_size = -32000')
+        try:
+            self._conn.execute('PRAGMA mmap_size = 268435456')
+        except sqlite3.Error:
+            pass
         _register_functions(self._conn)
 
     def cursor(self, dictionary=False, **_kwargs):
@@ -381,11 +389,86 @@ class SQLiteConnection:
         self._conn.rollback()
 
     def close(self):
-        self._conn.close()
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._conn.close()
+        except sqlite3.Error:
+            pass
+
+
+_thread_local = threading.local()
+_tracked_lock = threading.Lock()
+_tracked_conns = weakref.WeakSet()
+_pool_generation = 0
 
 
 def connect(path):
     return SQLiteConnection(path)
+
+
+def get_thread_connection(path):
+    """Return a persistent thread-local SQLiteConnection for `path`.
+
+    Keyed by resolved path and reset generation so swapping Config.SQLITE_PATH
+    (e.g. in tests) or calling close_all_connections() cleanly closes the old
+    connection and opens one for the new path.
+    """
+    resolved = os.path.abspath(path)
+    conn = getattr(_thread_local, 'conn', None)
+    conn_path = getattr(_thread_local, 'path', None)
+    conn_gen = getattr(_thread_local, 'gen', -1)
+    if (
+        conn is not None
+        and not conn._closed
+        and conn_path == resolved
+        and conn_gen == _pool_generation
+    ):
+        return conn
+
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    new_conn = SQLiteConnection(resolved)
+    with _tracked_lock:
+        gen = _pool_generation
+        _tracked_conns.add(new_conn)
+    _thread_local.conn = new_conn
+    _thread_local.path = resolved
+    _thread_local.gen = gen
+    return new_conn
+
+
+def close_thread_connection():
+    """Close and discard the calling thread's cached SQLite connection, if any."""
+    conn = getattr(_thread_local, 'conn', None)
+    _thread_local.conn = None
+    _thread_local.path = None
+    _thread_local.gen = -1
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def close_all_connections():
+    """Close all tracked thread-local SQLite connections across threads."""
+    global _pool_generation
+    with _tracked_lock:
+        _pool_generation += 1
+        conns = list(_tracked_conns)
+        _tracked_conns.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    close_thread_connection()
 
 
 def prepare_database(path):

@@ -71,6 +71,7 @@ if os.getenv('RAINY_TRUST_PROXY', '').lower() in ('1', 'true', 'yes'):
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(
     days=int(os.getenv('SESSION_LIFETIME_DAYS', '30')))
 app.config['SESSION_REFRESH_EACH_REQUEST'] = True
+app.config['MAX_CONTENT_LENGTH'] = int(os.environ.get('RAINY_MAX_UPLOAD_MB', '512')) * 1024 * 1024
 
 # Cross-origin access is off by default (the UI is served by this app, so it
 # is same-origin). List trusted extra origins in RAINY_CORS_ORIGINS
@@ -206,10 +207,34 @@ def init_app():
     from models.lyrics_job import LyricsJobModel
     LyricsJobModel.recover_stale()
     print("Background lyrics worker ready.")
+
+    # Recover any library scans or playlist syncs left 'running' by a crash/restart.
+    try:
+        Database.execute_query(
+            "UPDATE scan_history SET status = 'failed', "
+            "error_message = COALESCE(error_message, 'Interrupted by server restart'), "
+            "completed_at = NOW() WHERE status = 'running'"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        Database.execute_query(
+            "UPDATE playlist_syncs SET last_status = 'failed', "
+            "last_message = 'Interrupted by server restart' "
+            "WHERE last_status = 'running'"
+        )
+    except Exception:  # noqa: BLE001
+        pass
     print("=" * 40)
 
 
 _worker_start_lock = threading.Lock()
+_worker_leader_lock = threading.Lock()
+_worker_leader_fd = None
+_worker_leader_pid = None
+_worker_leader_state = None
+
 _import_worker_started = False
 _enrichment_worker_started = False
 _sync_worker_started = False
@@ -220,6 +245,49 @@ _radio_worker_started = False
 _wrapped_worker_started = False
 
 
+def _is_worker_leader():
+    """Elect a single process across multi-worker Gunicorn deployments to run
+    background worker threads via non-blocking POSIX ``fcntl.flock``.
+
+    Always returns True on Windows and under pytest so local dev and tests are
+    unaffected. The lock fd stays open for the lifetime of the leader process;
+    if the leader exits, the kernel releases the lock automatically.
+    """
+    global _worker_leader_fd, _worker_leader_pid, _worker_leader_state
+    if os.name == 'nt' or os.environ.get('PYTEST_CURRENT_TEST'):
+        return True
+    pid = os.getpid()
+    if _worker_leader_pid == pid and _worker_leader_state is not None:
+        return _worker_leader_state
+    with _worker_leader_lock:
+        if _worker_leader_pid == pid and _worker_leader_state is not None:
+            return _worker_leader_state
+        lock_path = os.environ.get('RAINY_WORKER_LOCK_PATH', '/tmp/rainy-bg-workers.lock')
+        try:
+            import fcntl
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, OSError):
+                os.close(fd)
+                _worker_leader_pid = pid
+                _worker_leader_state = False
+                return False
+            try:
+                os.ftruncate(fd, 0)
+                os.write(fd, f"{pid}\n".encode('ascii'))
+            except OSError:
+                pass
+            _worker_leader_fd = fd
+            _worker_leader_pid = pid
+            _worker_leader_state = True
+            return True
+        except Exception:  # noqa: BLE001
+            _worker_leader_pid = pid
+            _worker_leader_state = True
+            return True
+
+
 @app.before_request
 def _ensure_import_worker():
     """Start the background import worker once, in the request-serving process."""
@@ -228,8 +296,9 @@ def _ensure_import_worker():
         with _worker_start_lock:
             if not _import_worker_started:
                 _import_worker_started = True
-                from utils import job_worker
-                job_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import job_worker
+                    job_worker.start_worker()
 
 
 @app.before_request
@@ -240,8 +309,9 @@ def _ensure_enrichment_worker():
         with _worker_start_lock:
             if not _enrichment_worker_started:
                 _enrichment_worker_started = True
-                from utils import enrichment_worker
-                enrichment_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import enrichment_worker
+                    enrichment_worker.start_worker()
 
 
 @app.before_request
@@ -252,8 +322,9 @@ def _ensure_lightshow_worker():
         with _worker_start_lock:
             if not _lightshow_worker_started:
                 _lightshow_worker_started = True
-                from utils import lightshow_worker
-                lightshow_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import lightshow_worker
+                    lightshow_worker.start_worker()
 
 
 @app.before_request
@@ -264,8 +335,9 @@ def _ensure_lyrics_worker():
         with _worker_start_lock:
             if not _lyrics_worker_started:
                 _lyrics_worker_started = True
-                from utils import lyrics_worker
-                lyrics_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import lyrics_worker
+                    lyrics_worker.start_worker()
 
 
 @app.before_request
@@ -276,8 +348,9 @@ def _ensure_ytdlp_updater():
         with _worker_start_lock:
             if not _ytdlp_worker_started:
                 _ytdlp_worker_started = True
-                from utils import ytdlp_manager
-                ytdlp_manager.start_worker()
+                if _is_worker_leader():
+                    from utils import ytdlp_manager
+                    ytdlp_manager.start_worker()
 
 
 @app.before_request
@@ -288,8 +361,9 @@ def _ensure_sync_worker():
         with _worker_start_lock:
             if not _sync_worker_started:
                 _sync_worker_started = True
-                from utils import playlist_sync_worker
-                playlist_sync_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import playlist_sync_worker
+                    playlist_sync_worker.start_worker()
 
 
 @app.before_request
@@ -300,8 +374,9 @@ def _ensure_radio_worker():
         with _worker_start_lock:
             if not _radio_worker_started:
                 _radio_worker_started = True
-                from utils import radio_worker
-                radio_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import radio_worker
+                    radio_worker.start_worker()
 
 
 @app.before_request
@@ -312,8 +387,9 @@ def _ensure_wrapped_worker():
         with _worker_start_lock:
             if not _wrapped_worker_started:
                 _wrapped_worker_started = True
-                from utils import wrapped_worker
-                wrapped_worker.start_worker()
+                if _is_worker_leader():
+                    from utils import wrapped_worker
+                    wrapped_worker.start_worker()
 
 if __name__ == '__main__':
     init_app()

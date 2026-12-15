@@ -138,17 +138,19 @@ def candidates(user_id, ctx, mood_id=None, want=PER_MIX, budget=BUDGET_S,
     pools = {}
     left = budget - (time.time() - t0)
     if left > 0.2:
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        ex = ThreadPoolExecutor(max_workers=WORKERS)
+        try:
             futs = {ex.submit(_radio_tracks, vid, left): vid for _sid, vid in videos}
-            try:
-                for fut in futs:
-                    remaining = max(0.05, budget - (time.time() - t0))
-                    try:
-                        pools[futs[fut]] = fut.result(timeout=remaining)
-                    except (FutureTimeout, Exception):  # noqa: BLE001
-                        pools[futs[fut]] = []
-            except Exception:  # noqa: BLE001
-                pass
+            for fut in futs:
+                remaining = max(0.05, budget - (time.time() - t0))
+                try:
+                    pools[futs[fut]] = fut.result(timeout=remaining)
+                except (FutureTimeout, Exception):  # noqa: BLE001
+                    pools[futs[fut]] = []
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     # Merge the seeds' radios, keeping YouTube's own order as the base signal.
     merged, seen = [], set()
@@ -263,7 +265,8 @@ class Session:
         left = self.budget - (time.time() - self.t0)
         if left <= 0.2:
             return
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        ex = ThreadPoolExecutor(max_workers=WORKERS)
+        try:
             futs = {ex.submit(_radio_tracks, vid, left): vid for vid in seed_set}
             for fut in futs:
                 remaining = max(0.05, self.budget - (time.time() - self.t0))
@@ -271,6 +274,8 @@ class Session:
                     self.pools[futs[fut]] = fut.result(timeout=remaining)
                 except Exception:  # noqa: BLE001
                     self.pools[futs[fut]] = []
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     def _cooc(self):
         if self._counts is None:

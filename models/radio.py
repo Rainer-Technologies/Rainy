@@ -13,6 +13,7 @@ import uuid
 from models.database import Database
 
 MAX_ATTEMPTS = 3
+RETRY_COOLDOWN_SECONDS = 30
 
 
 def _in(values):
@@ -43,13 +44,25 @@ class RadioTrackModel:
             )
         ids = [t['videoId'] for t in tracks]
         if ids:
-            Database.execute_query(
-                f"""
-                UPDATE radio_tracks SET status = 'queued', claim_token = NULL, updated_at = NOW()
-                WHERE status = 'failed' AND attempts < %s AND video_id IN ({_in(ids)})
-                """,
-                (MAX_ATTEMPTS, *ids),
-            )
+            cooldown = max(0, int(RETRY_COOLDOWN_SECONDS))
+            if cooldown > 0:
+                Database.execute_query(
+                    f"""
+                    UPDATE radio_tracks SET status = 'queued', claim_token = NULL, updated_at = NOW()
+                    WHERE status = 'failed' AND attempts < %s
+                      AND updated_at < NOW() - INTERVAL %s SECOND
+                      AND video_id IN ({_in(ids)})
+                    """,
+                    (MAX_ATTEMPTS, cooldown, *ids),
+                )
+            else:
+                Database.execute_query(
+                    f"""
+                    UPDATE radio_tracks SET status = 'queued', claim_token = NULL, updated_at = NOW()
+                    WHERE status = 'failed' AND attempts < %s AND video_id IN ({_in(ids)})
+                    """,
+                    (MAX_ATTEMPTS, *ids),
+                )
 
     @staticmethod
     def get_many(video_ids):
@@ -64,6 +77,12 @@ class RadioTrackModel:
     @staticmethod
     def claim_next():
         """Atomically claim the oldest queued download."""
+        queued = Database.execute_query(
+            "SELECT video_id FROM radio_tracks WHERE status = 'queued' LIMIT 1",
+            fetch_one=True,
+        )
+        if not queued:
+            return None
         token = str(uuid.uuid4())
         Database.execute_query(
             """

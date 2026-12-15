@@ -197,3 +197,32 @@ test('answers for a radio the listener left are ignored', async () => {
     h.stop();
     assert.deepEqual(h.player.playlist.map(s => s.id), [9]);
 });
+
+test('stop() clears active session and poll timer cleanly', async () => {
+    const h = harness({
+        queue: [pending('aaaaaaaaaa1')],
+        prefetch: () => ({ aaaaaaaaaa1: { status: 'queued' } }),
+    });
+    await h.radio.start(SEED);
+    assert.ok(h.radio._session);
+    h.radio.stop();
+    assert.equal(h.radio._session, null);
+    assert.equal(h.radio._pollTimer, null);
+});
+
+test('poll stops immediately on 401/403 instead of spinning forever', async () => {
+    const h = harness({ queue: [pending('aaaaaaaaaa1')] });
+    const origFetch = globalThis.fetch;
+    try {
+        await h.radio.start(SEED);
+        await h.settle();
+        h.stop();
+        h.radio._pollTimer = null;
+        globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
+        await h.radio._poll();
+        assert.equal(h.radio._pollTimer, null);
+    } finally {
+        h.stop();
+        globalThis.fetch = origFetch;
+    }
+});

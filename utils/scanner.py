@@ -128,6 +128,59 @@ def _matroska_cover(file_path):
     return data, mime
 
 
+def enqueue_song_analysis(song_id):
+    """Queue background enrichment, light show, and lyrics analysis for a permanent song.
+
+    Best-effort: never raises.
+    """
+    try:
+        from models.enrichment_job import EnrichmentJobModel
+        from utils import enrichment_worker
+        EnrichmentJobModel.enqueue_song(song_id)
+        enrichment_worker.notify()
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue enrichment for song {song_id}: {e}")
+
+    try:
+        from utils import lightshow_worker
+        lightshow_worker.enqueue_song(song_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue lightshow for song {song_id}: {e}")
+
+    try:
+        from utils import lyrics_worker
+        lyrics_worker.enqueue_song(song_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue lyrics for song {song_id}: {e}")
+
+
+def _enqueue_backfill_analysis():
+    """Queue a single backfill job per ML worker after a bulk folder scan."""
+    try:
+        from models.enrichment_job import EnrichmentJobModel
+        from utils import enrichment_worker
+        EnrichmentJobModel.enqueue_backfill()
+        enrichment_worker.notify()
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue enrichment backfill: {e}")
+
+    try:
+        from models.lightshow_job import LightshowJobModel
+        from utils import lightshow_worker
+        LightshowJobModel.enqueue_backfill()
+        lightshow_worker.notify()
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue lightshow backfill: {e}")
+
+    try:
+        from models.lyrics_job import LyricsJobModel
+        from utils import lyrics_worker
+        LyricsJobModel.enqueue_backfill()
+        lyrics_worker.notify()
+    except Exception as e:  # noqa: BLE001
+        print(f"[scanner] failed to queue lyrics backfill: {e}")
+
+
 class MusicScanner:
     def __init__(self, music_path):
         self.music_path = music_path
@@ -196,6 +249,7 @@ class MusicScanner:
         try:
             existing_songs = SongModel.get_songs_with_file_info()
             found_paths = set()
+            added_song_ids = []
             
             # Scan the music directory
             for root, dirs, files in os.walk(self.music_path):
@@ -273,6 +327,7 @@ class MusicScanner:
                             metadata['file_modified'] = file_modified
                             song_id = SongModel.add_song(metadata)
                             stats['files_added'] += 1
+                            added_song_ids.append(song_id)
                             # Scanned songs go to the admin library; regular
                             # accounts get them once a sysadmin publishes them.
                             try:
@@ -280,22 +335,6 @@ class MusicScanner:
                                 LibraryAccessModel.on_scan_added([song_id])
                             except Exception:
                                 pass
-                            # Queue background enrichment (audio analysis +
-                            # local genre classification + external tags).
-                            # Best-effort — never let it break a scan.
-                            try:
-                                from models.enrichment_job import EnrichmentJobModel
-                                from utils import enrichment_worker
-                                EnrichmentJobModel.enqueue_song(song_id)
-                                enrichment_worker.notify()
-                            except Exception as e:  # noqa: BLE001
-                                print(f"[scanner] failed to queue enrichment for song {song_id}: {e}")
-                            # Light show score (beat grid, sections, drops…).
-                            from utils import lightshow_worker
-                            lightshow_worker.enqueue_song(song_id)
-                            # Lyrics: look them up on LRCLIB and time every word.
-                            from utils import lyrics_worker
-                            lyrics_worker.enqueue_song(song_id)
             
             # Remove songs that no longer exist on disk
             if existing_songs:
@@ -306,6 +345,16 @@ class MusicScanner:
                     if path not in found_paths:
                         SongModel.delete_song(path)
                         stats['files_removed'] += 1
+
+            # Queue background ML analysis after the walk completes. When a bulk
+            # scan adds more than 5 songs, submit 1 backfill job per worker
+            # instead of 3*N individual song jobs mid-walk.
+            if added_song_ids:
+                if len(added_song_ids) > 5:
+                    _enqueue_backfill_analysis()
+                else:
+                    for sid in added_song_ids:
+                        enqueue_song_analysis(sid)
             
             # Mark scan as completed
             ScanHistoryModel.complete_scan(
@@ -507,24 +556,26 @@ class MusicScanner:
             pass
         return default
     
-    def scan_single_file(self, full_path, analysis=True):
+    def scan_single_file(self, file_path, analysis=True, transient=False):
         """Scan a single file and add it to the database.
 
         analysis=False queues no background jobs (enrichment, light show,
-        lyrics); radio downloads queue their own once the song has its
-        final title and artist.
+        lyrics); callers that run dedupe first can call
+        ``enqueue_song_analysis(song_id)`` once the song is confirmed kept.
+        transient=True inserts the song already marked ``transient = 1`` and
+        skips heavy ML analysis until the song is promoted into the library.
         """
         from models.song import SongModel
         
-        if not os.path.isfile(full_path):
+        if not os.path.isfile(file_path):
             return None
         
-        filename = os.path.basename(full_path)
-        relative_path = os.path.relpath(full_path, self.music_path).replace('\\', '/')
+        filename = os.path.basename(file_path)
+        relative_path = os.path.relpath(file_path, self.music_path).replace('\\', '/')
         
         # Get file info
         try:
-            file_stat = os.stat(full_path)
+            file_stat = os.stat(file_path)
             file_size = file_stat.st_size
             file_modified = datetime.fromtimestamp(file_stat.st_mtime)
         except OSError:
@@ -532,37 +583,45 @@ class MusicScanner:
             file_modified = None
         
         # Extract metadata
-        metadata = self._extract_metadata(full_path, filename)
+        metadata = self._extract_metadata(file_path, filename)
         metadata['path'] = relative_path
         metadata['file_size'] = file_size
         metadata['file_modified'] = file_modified
         
-        # Add to database and get the song ID
-        song_id = SongModel.add_song(metadata)
+        # Add to database and get the song ID. Transient radio tracks are
+        # inserted already flagged transient=1 so they never momentarily appear
+        # as permanent library rows.
+        if transient:
+            from models.database import Database
+            raw_artist = normalize_artist(metadata.get('artist', 'Unknown Artist'))
+            song_id = Database.execute_query(
+                """
+                INSERT INTO songs (file_path, title, artist, album, duration,
+                                   track_number, year, genre, cover_path,
+                                   file_size, file_modified, transient)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
+                """,
+                (
+                    metadata['path'],
+                    metadata['title'],
+                    raw_artist,
+                    metadata.get('album', 'Unknown Album'),
+                    metadata.get('duration', 0),
+                    metadata.get('track', 0),
+                    metadata.get('year'),
+                    metadata.get('genre'),
+                    metadata.get('cover_path'),
+                    metadata.get('file_size'),
+                    metadata.get('file_modified'),
+                ),
+            )
+        else:
+            song_id = SongModel.add_song(metadata)
         metadata['id'] = song_id
-        if not analysis:
+        if not analysis or transient:
             return metadata
 
-        # Queue background metadata enrichment (audio analysis + free external
-        # tags). Best-effort — never let enrichment break a scan/import.
-        try:
-            from models.enrichment_job import EnrichmentJobModel
-            from utils import enrichment_worker
-            EnrichmentJobModel.enqueue_song(song_id)
-            enrichment_worker.notify()
-        except Exception as e:  # noqa: BLE001
-            print(f"[scanner] failed to queue enrichment for song {song_id}: {e}")
-
-        # Queue the light show analysis so the show is synced from the first
-        # play. Best-effort (enqueue_song never raises).
-        from utils import lightshow_worker
-        lightshow_worker.enqueue_song(song_id)
-
-        # Same for lyrics: fetch them from LRCLIB and time every word, so
-        # freshly imported / downloaded songs come with synced lyrics.
-        from utils import lyrics_worker
-        lyrics_worker.enqueue_song(song_id)
-
+        enqueue_song_analysis(song_id)
         return metadata
     
     def format_duration(self, seconds):

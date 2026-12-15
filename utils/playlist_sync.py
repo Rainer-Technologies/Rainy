@@ -196,12 +196,21 @@ def sync_youtube_playlist(playlist_id, url, music_path, sync_mode='mirror', on_p
                 if row:
                     song_id = row['id']
             else:
+                from utils import dedupe
+                from utils.import_jobs import _apply_cover_update, _cleanup_unused_cover
+                from utils.scanner import enqueue_song_analysis
                 scanner = MusicScanner(music_path)
-                meta = scanner.scan_single_file(file_path)
+                meta = scanner.scan_single_file(file_path, analysis=False)
                 if meta and meta.get('id'):
                     song_id = meta['id']
-                    if res.get('cover_path') and meta:
-                        SongModel.update_song_metadata(meta['path'], {'cover_path': res['cover_path']})
+                    dup = dedupe.finalize_new_song(
+                        file_path, song_id, duration=meta.get('duration'))
+                    if dup:
+                        song_id = dup[0]
+                        _cleanup_unused_cover(music_path, res.get('cover_path'))
+                    else:
+                        _apply_cover_update(music_path, meta, res.get('cover_path'))
+                        enqueue_song_analysis(song_id)
             if song_id:
                 # Per-account isolation: the user who ran the sync must be
                 # able to play what the sync downloaded — grant access for
@@ -322,12 +331,21 @@ def sync_spotify_playlist(playlist_id, url, music_path, sync_mode='mirror', on_p
                 if row:
                     song_id = row['id']
             else:
+                from utils import dedupe
+                from utils.import_jobs import _apply_cover_update, _cleanup_unused_cover
+                from utils.scanner import enqueue_song_analysis
                 scanner = MusicScanner(music_path)
-                meta = scanner.scan_single_file(file_path)
+                meta = scanner.scan_single_file(file_path, analysis=False)
                 if meta and meta.get('id'):
                     song_id = meta['id']
-                    if res.get('cover_path') and meta:
-                        SongModel.update_song_metadata(meta['path'], {'cover_path': res['cover_path']})
+                    dup = dedupe.finalize_new_song(
+                        file_path, song_id, duration=meta.get('duration'))
+                    if dup:
+                        song_id = dup[0]
+                        _cleanup_unused_cover(music_path, res.get('cover_path'))
+                    else:
+                        _apply_cover_update(music_path, meta, res.get('cover_path'))
+                        enqueue_song_analysis(song_id)
             if song_id:
                 # Per-account isolation: the user who ran the sync must be
                 # able to play what the sync downloaded — grant access for

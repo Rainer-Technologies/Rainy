@@ -178,9 +178,9 @@ def run_sync_now(sync_id):
     music_path = SettingsModel.get_music_path()
     if not music_path:
         return jsonify({'error': 'Music path not configured'}), 400
-    # run synchronously (could be slow) — we run in thread? For now sync call directly
-    # Mark running then execute
-    PlaylistSyncModel.mark_running(sync_id)
+    # Atomically claim the sync so concurrent workers/manual triggers don't overlap.
+    if not PlaylistSyncModel.claim_for_run(sync_id):
+        return jsonify({'error': 'Sync is already running'}), 409
     from utils.playlist_sync import sync_playlist
     try:
         result = sync_playlist(

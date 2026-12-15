@@ -64,6 +64,12 @@ class LyricsJobModel:
     def claim_next():
         """Atomically claim the oldest queued job; single-song jobs go first so
         a song someone is looking at isn't stuck behind a long backfill."""
+        queued = Database.execute_query(
+            "SELECT id FROM lyrics_jobs WHERE status = 'queued' LIMIT 1",
+            fetch_one=True,
+        )
+        if not queued:
+            return None
         token = str(uuid.uuid4())
         Database.execute_query(
             """
@@ -212,10 +218,13 @@ class LyricsJobModel:
         """Songs never looked up on LRCLIB, plus songs with synced lyrics whose
         word timings are missing (or outdated, or — with force — all of them)."""
         if force:
-            where = f"l.song_id IS NULL OR {_HAS_SYNCED}"
+            where = f"s.transient = 0 AND (l.song_id IS NULL OR {_HAS_SYNCED})"
             params = ()
         else:
-            where = (f"l.song_id IS NULL OR ({_HAS_SYNCED} AND (w.song_id IS NULL OR w.version < %s))")
+            where = (
+                f"s.transient = 0 AND "
+                f"(l.song_id IS NULL OR ({_HAS_SYNCED} AND (w.song_id IS NULL OR w.version < %s)))"
+            )
             params = (ALIGN_VERSION,)
         return Database.execute_query(
             f"""
@@ -239,6 +248,7 @@ class LyricsJobModel:
             FROM songs s
             LEFT JOIN song_lyrics l ON l.song_id = s.id
             LEFT JOIN song_lyrics_words w ON w.song_id = s.id
+            WHERE s.transient = 0
             """,
             (ALIGN_VERSION,), fetch_all=True,
         ) or []

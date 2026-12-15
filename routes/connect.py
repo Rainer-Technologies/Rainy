@@ -9,6 +9,7 @@ from functools import wraps
 from flask import Blueprint, Response, jsonify, request
 
 from models.connect import COMMANDS, ConnectModel
+from models.database import Database
 from models.listen import ListenModel
 from routes.auth import get_current_user_id
 from routes.chat import stream_hub as chat_hub
@@ -20,7 +21,7 @@ connect_bp = Blueprint('connect', __name__, url_prefix='/api/connect')
 
 # How often a stream looks for commands when nobody in this process woke it
 # (a command pushed through another worker process).
-STREAM_POLL_SECONDS = 1.0
+STREAM_POLL_SECONDS = 3.0
 # How often an open stream is recorded as presence, and a comment is written
 # so proxies keep the connection and a dead client is noticed.
 STREAM_TOUCH_SECONDS = 10.0
@@ -252,6 +253,7 @@ def stream(user_id):
     # A generator that was never started runs no `finally`: release the slot
     # here too, for a client that left before the first byte.
     response.call_on_close(lambda: stream_hub.close(user_id, device_id, waiter))
+    Database.close_db()
     return response
 
 

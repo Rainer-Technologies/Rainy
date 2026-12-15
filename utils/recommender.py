@@ -132,17 +132,21 @@ def _load_features(force=False):
         if not force and _cache.get('ts') and time.time() - _cache['ts'] < _CACHE_TTL:
             return _cache['data']
     rows = Database.execute_query(
-        "SELECT song_id, mfccs, tempo_bpm, danceability, energy, loudness_db, "
-        "spectral_centroid, spectral_rolloff, spectral_complexity, "
-        "zero_crossing_rate, key_name FROM song_features",
+        "SELECT sf.song_id, sf.mfccs, sf.tempo_bpm, sf.danceability, sf.energy, "
+        "sf.loudness_db, sf.spectral_centroid, sf.spectral_rolloff, "
+        "sf.spectral_complexity, sf.zero_crossing_rate, sf.key_name "
+        "FROM song_features sf JOIN songs s ON s.id = sf.song_id "
+        "WHERE s.transient = 0",
         fetch_all=True,
     ) or []
     if not rows:
         time.sleep(0.5)
         rows = Database.execute_query(
-            "SELECT song_id, mfccs, tempo_bpm, danceability, energy, loudness_db, "
-            "spectral_centroid, spectral_rolloff, spectral_complexity, "
-            "zero_crossing_rate, key_name FROM song_features",
+            "SELECT sf.song_id, sf.mfccs, sf.tempo_bpm, sf.danceability, sf.energy, "
+            "sf.loudness_db, sf.spectral_centroid, sf.spectral_rolloff, "
+            "sf.spectral_complexity, sf.zero_crossing_rate, sf.key_name "
+            "FROM song_features sf JOIN songs s ON s.id = sf.song_id "
+            "WHERE s.transient = 0",
             fetch_all=True,
         ) or []
 
@@ -197,7 +201,7 @@ def _weighted_cosine(a, ma, b, mb):
 def _songs_by_id():
     rows = Database.execute_query(
         "SELECT id, title, artist, album, genre, cover_path, duration, "
-        "file_path FROM songs",
+        "file_path FROM songs WHERE transient = 0",
         fetch_all=True,
     ) or []
     out = {}
@@ -207,7 +211,9 @@ def _songs_by_id():
     return out
 
 
-def _primary_genre(song_id):
+def _primary_genre(song_id, songs=None):
+    if songs is not None:
+        return (songs.get(song_id) or {}).get('genre') or ''
     row = Database.execute_query(
         "SELECT genre FROM songs WHERE id = %s", (song_id,), fetch_one=True)
     return (row or {}).get('genre') or ''
@@ -221,6 +227,18 @@ def _discogs_tags(song_id):
     return {r['tag_name'] for r in rows}
 
 
+def _all_discogs_tags():
+    """Bulk-load all discogs-effnet tags in a single query -> {song_id: set(tag_names)}."""
+    rows = Database.execute_query(
+        "SELECT song_id, tag_name FROM song_tags WHERE source = 'discogs-effnet'",
+        fetch_all=True,
+    ) or []
+    out = {}
+    for r in rows:
+        out.setdefault(r['song_id'], set()).add(r['tag_name'])
+    return out
+
+
 def _artist_count_cap(artist, chosen_artists, cap):
     return chosen_artists.get(artist, 0) >= cap
 
@@ -229,12 +247,15 @@ def _artist_count_cap(artist, chosen_artists, cap):
 
 def _rank_candidates(seed_vec, seed_mask, candidate_ids, songs, weights=None,
                      genre_bonus=0.0, seed_tags=None, artist_cap=99,
-                     tag_bonus=0.0, tag_cap=0.0, exclude_ids=None):
+                     tag_bonus=0.0, tag_cap=0.0, exclude_ids=None,
+                     tags_by_song=None):
     """Score + greedily pick candidates with per-artist diversity."""
     data = _load_features()
     vec_by_id = {sid: (v, m) for sid, v, m in zip(data['ids'], data['vecs'], data['masks'])}
     exclude = set(exclude_ids or ())
     seed_tags = seed_tags or set()
+    if tag_bonus and seed_tags and tags_by_song is None:
+        tags_by_song = _all_discogs_tags()
 
     scored = []
     for sid in candidate_ids:
@@ -248,7 +269,7 @@ def _rank_candidates(seed_vec, seed_mask, candidate_ids, songs, weights=None,
         gb = genre_bonus(sid) if callable(genre_bonus) else genre_bonus
         score = sim + gb + np.random.uniform(0, _EXPLORE_NOISE)
         if tag_bonus and seed_tags:
-            overlap = len(seed_tags & _discogs_tags(sid))
+            overlap = len(seed_tags & tags_by_song.get(sid, set()))
             score += min(overlap * tag_bonus, tag_cap)
         scored.append((score, sid))
 
@@ -274,8 +295,9 @@ def radio(seed_id, limit=30, user_id=None):
     seed_vec, seed_mask = data['vecs'][idx], data['masks'][idx]
 
     songs = _songs_by_id()
-    seed_genre = _primary_genre(seed_id)
-    seed_tags = _discogs_tags(seed_id)
+    tags_by_song = _all_discogs_tags()
+    seed_genre = _primary_genre(seed_id, songs)
+    seed_tags = set(tags_by_song.get(seed_id) or ())
     if not seed_tags:
         # Fall back to top-level genre string as a pseudo-tag
         seed_tags = {seed_genre} if seed_genre else set()
@@ -286,7 +308,7 @@ def radio(seed_id, limit=30, user_id=None):
         disliked = set(SongRatingModel.get_disliked_song_ids(user_id))
 
     def genre_bonus(sid):
-        g = _primary_genre(sid)
+        g = _primary_genre(sid, songs)
         if g and g == seed_genre:
             return _RADIO_GENRE_BONUS
         return 0.0
@@ -299,6 +321,7 @@ def radio(seed_id, limit=30, user_id=None):
         tag_bonus=_RADIO_TAG_BONUS, tag_cap=_RADIO_TAG_CAP,
         artist_cap=_RADIO_ARTIST_CAP,
         exclude_ids=disliked | {seed_id},
+        tags_by_song=tags_by_song,
     )
     return chosen
 
@@ -357,7 +380,7 @@ def discovery(user_id, limit=30):
     songs = _songs_by_id()
 
     def genre_bonus(sid):
-        g = _primary_genre(sid)
+        g = _primary_genre(sid, songs)
         if g in top3:
             return _DISCOVERY_TOP3_GENRE_BONUS
         if g in top6:

@@ -49,6 +49,11 @@ export class AudioPlayer {
         this.playbackContext = { type: 'library', id: null };
         this.lastSaveTime = 0;
         this.saveThrottleMs = 5000; // Save every 5 seconds
+        this._lastServerSync = 0;
+        this._lastServerSyncSig = null;
+        this._lastServerSyncPos = null;
+        this.lightShow = null;
+        this.lightShowActive = false;
         this.queueModified = false; // Track if queue has been manually modified
         this.queueOperations = []; // Track add/remove operations for efficient storage
         this._fsQueueDirty = false;
@@ -687,11 +692,15 @@ export class AudioPlayer {
         this.nowPlayingTitle.textContent = song.title;
 
         // Swap in the choreographed light show for this song, if one exists
-        // (library songs only — preview tracks clear any previous score/lyrics)
+        // (library songs only — preview/transient tracks clear any previous score/lyrics)
         if (this.lightShow) {
             this.lightShow.setTrack(this._lightShowTrack(song));
-            if (song.id != null && !song.videoId) this.lightShow.loadScript(song.id);
-            else this.lightShow.clearScript();
+            if (this._isLightShowRunning()) {
+                if (song.id != null && !song.videoId && !song.transient) this.lightShow.loadScript(song.id);
+                else this.lightShow.clearScript();
+            } else if (song.id == null || song.videoId || song.transient) {
+                this.lightShow.clearScript();
+            }
         }
 
         // Render clickable artist links in player bar (deduplicated)
@@ -1185,14 +1194,15 @@ export class AudioPlayer {
 
         // Prefetch the next track's light show score ~10s before the end so
         // track changes land in 'synced' without a network dip.
-        if (this.lightShow?.active && !this.isShuffle && this.repeatMode !== 'one'
+        if (this.lightShow?.active && this.lightShowActive && !this.lightShow._suspended
+            && !this.isShuffle && this.repeatMode !== 'one'
             && Number.isFinite(this.audio.duration) && this.audio.duration > 12) {
             const rem = (this.audio.duration - this.audio.currentTime) / (this.audio.playbackRate || 1);
             if (rem > 0 && rem <= 10) {
                 let nextIdx = this.currentIndex + 1;
                 if (nextIdx >= this.playlist.length && this.repeatMode === 'all') nextIdx = 0;
                 const next = this.playlist[nextIdx];
-                if (next && next.id != null && !next.videoId && nextIdx !== this.currentIndex) {
+                if (next && next.id != null && !next.videoId && !next.transient && nextIdx !== this.currentIndex) {
                     this.lightShow.prefetchScript?.(next.id);
                 }
             }
@@ -1220,15 +1230,7 @@ export class AudioPlayer {
     }
 
     async ensureLikedDataInitialized() {
-        if (this.likedInitDone) {
-            // If already initialized but Sets are empty, reload (edge case)
-            if (this.likedSongIds.size === 0 && this.dislikedSongIds.size === 0) {
-                Logger.log('ensureLikedDataInitialized: Sets are empty, reloading...');
-                this.likedInitDone = false;
-            } else {
-                return;
-            }
-        }
+        if (this.likedInitDone) return;
         try {
             Logger.log('ensureLikedDataInitialized: Loading from API...');
             
@@ -2061,6 +2063,15 @@ export class AudioPlayer {
         }
     }
 
+    /** True when the light show is actively running (not stopped or suspended). */
+    _isLightShowRunning() {
+        if (!this.lightShow) return false;
+        if (this.lightShow._suspended) return false;
+        if (this.lightShowActive === false || this.lightShow.active === false) return false;
+        return this.lightShowActive === true || this.lightShow.active === true
+            || (this.lightShowActive === undefined && this.lightShow.active === undefined);
+    }
+
     /** What the light show's environments may show of a song (cover, title). */
     _lightShowTrack(song) {
         return {
@@ -2068,6 +2079,7 @@ export class AudioPlayer {
             title: song.title || '',
             artist: song.artist || '',
             cover: this._coverUrl(song) || song.cover_url || null,
+            transient: !!song.transient,
         };
     }
 
@@ -2088,7 +2100,7 @@ export class AudioPlayer {
             this.lightShow.start(this.audio);
             if (this.currentSong) {
                 this.lightShow.setTrack(this._lightShowTrack(this.currentSong));
-                if (this.currentSong.id != null && !this.currentSong.videoId) {
+                if (this.currentSong.id != null && !this.currentSong.videoId && !this.currentSong.transient) {
                     this.lightShow.loadScript(this.currentSong.id);
                 } else {
                     this.lightShow.clearScript();
@@ -2480,10 +2492,12 @@ export class AudioPlayer {
             try {
                 // Best: server-side forced alignment (Whisper). Fallback: client envelope.
                 Logger.log(`[lyrics] song ${id}: requesting server word-times (effect=${this.lyricsEffect})`);
-                const ok = await this._fetchServerWordTimes(id);
-                if (ok) {
+                const status = await this._fetchServerWordTimes(id);
+                if (status === 'ready') {
                     Logger.log(`[lyrics] song ${id}: using server (Whisper) word-times`);
-                } else {
+                } else if (status === 'pending') {
+                    Logger.log(`[lyrics] song ${id}: server alignment pending — waiting for Whisper word-times`);
+                } else if (status === 'unavailable' && this.currentSong?.id === id) {
                     Logger.log(`[lyrics] song ${id}: server word-times unavailable — falling back to client envelope analyzer`);
                     await this._fetchEnvelopeAnalysis(id);
                 }
@@ -2495,34 +2509,35 @@ export class AudioPlayer {
     }
 
     async _fetchServerWordTimes(id, attempt = 0) {
-        if (this.currentSong?.id !== id) return false;
+        if (this.currentSong?.id !== id) return 'aborted';
         try {
             const res = await fetch(`/api/music/song/${id}/lyrics-words`);
             if (!res.ok) {
                 Logger.log(`[lyrics] song ${id}: /lyrics-words HTTP ${res.status}`);
-                return false;
+                return 'unavailable';
             }
             const data = await res.json();
             const words = data && data.words;
             const lines = this.lyricsData && this.lyricsData.synced;
-            if (this.currentSong?.id !== id) return false;
+            if (this.currentSong?.id !== id) return 'aborted';
             if (data && data.pending) {
                 // The server is aligning this song right now: keep the estimate
-                // running and swap the exact times in when they land.
+                // running and swap the exact times in when they land (do not
+                // download the full audio a second time for envelope analysis).
                 this._pollServerWordTimes(id, attempt);
-                return false;
+                return 'pending';
             }
             if (!Array.isArray(words) || !Array.isArray(lines) || words.length !== lines.length) {
                 Logger.log(`[lyrics] song ${id}: server shape mismatch (words=${Array.isArray(words) ? words.length : 'n/a'}, lines=${Array.isArray(lines) ? lines.length : 'n/a'})`);
-                return false;
+                return 'unavailable';
             }
             this._ingestWordTimes(words);
             this._lyricsAnalysis = { source: 'whisper' };
             if (attempt > 0) Logger.log(`[lyrics] song ${id}: exact word-times arrived — switching from the estimate`);
-            return true;
+            return 'ready';
         } catch (err) {
             Logger.log(`[lyrics] song ${id}: /lyrics-words fetch error:`, err && err.message ? err.message : err);
-            return false;
+            return 'unavailable';
         }
     }
 
@@ -3856,8 +3871,8 @@ export class AudioPlayer {
             startPosition: outgoing.currentTime, span: 1, progress: 0,
             lightshowSwapped: false,
         };
-        if (nextSong.id != null && !nextSong.videoId) {
-            this.lightShow?.prefetchScript?.(nextSong.id);
+        if (this._isLightShowRunning() && nextSong.id != null && !nextSong.videoId && !nextSong.transient) {
+            this.lightShow.prefetchScript?.(nextSong.id);
         }
         this._crossfading = true;
         this._crossfadeTriggered = true;
@@ -3898,9 +3913,9 @@ export class AudioPlayer {
             session.lightshowSwapped = true;
             this.lightShow.setAudioElement(this.crossfadeAudio);
             this.lightShow.setTrack(this._lightShowTrack(session.nextSong));
-            if (session.nextSong.id != null && !session.nextSong.videoId) {
+            if (this._isLightShowRunning() && session.nextSong.id != null && !session.nextSong.videoId && !session.nextSong.transient) {
                 this.lightShow.loadScript(session.nextSong.id);
-            } else {
+            } else if (session.nextSong.id == null || session.nextSong.videoId || session.nextSong.transient) {
                 this.lightShow.clearScript();
             }
         }
@@ -3962,9 +3977,9 @@ export class AudioPlayer {
             this.lightShow.setAudioElement(this.audio);
             if (this.currentSong) {
                 this.lightShow.setTrack(this._lightShowTrack(this.currentSong));
-                if (this.currentSong.id != null && !this.currentSong.videoId) {
+                if (this._isLightShowRunning() && this.currentSong.id != null && !this.currentSong.videoId && !this.currentSong.transient) {
                     this.lightShow.loadScript(this.currentSong.id);
-                } else {
+                } else if (this.currentSong.id == null || this.currentSong.videoId || this.currentSong.transient) {
                     this.lightShow.clearScript();
                 }
             }
@@ -4679,6 +4694,14 @@ export class AudioPlayer {
         }
         this._stopLyricsFillLoop();
         this._cancelCrossfade();
+        this.radio?.stop?.();
+        this.playlist = [];
+        this.currentIndex = -1;
+        this.currentSong = null;
+        this.playbackContext = null;
+        this._lastServerSync = 0;
+        this._lastServerSyncSig = null;
+        this._lastServerSyncPos = null;
         if (this.lightShow) {
             this.lightShow.stop();
         }
@@ -5148,21 +5171,46 @@ export class AudioPlayer {
 
     /**
      * Push current playback state to the server for cross-device sync.
-     * Throttled to avoid excessive requests.
+     * Throttled and deduped to avoid re-uploading unchanged queues/objects.
      */
     _syncStateToServer() {
         if (this.currentIndex < 0 || !this.playlist.length) return;
-        const now = Date.now();
-        if (this._lastServerSync && now - this._lastServerSync < 5000) return;
-        this._lastServerSync = now;
-
         const song = this.playlist[this.currentIndex];
-        if (!song) return;
+        if (!song || song.id == null) return;
+
+        const now = Date.now();
+        const queueSig = this.playlist.map(s => (s ? (s.id ?? s.videoId ?? '') : '')).join(',');
+        const stateSig = `${song.id}|${this.currentIndex}|${this.isPlaying ? 1 : 0}|${queueSig}`;
+        const changed = stateSig !== this._lastServerSyncSig;
+        const pos = Math.floor(this.audio.currentTime || 0);
+
+        if (!changed) {
+            if (!this.isPlaying && pos === this._lastServerSyncPos) return;
+            if (this._lastServerSync && now - this._lastServerSync < 15000) return;
+        }
+
+        this._lastServerSync = now;
+        this._lastServerSyncSig = stateSig;
+        this._lastServerSyncPos = pos;
+
+        const compactQueue = this.playlist.map(s => {
+            if (!s) return s;
+            if (s.id != null) return s.id;
+            return {
+                videoId: s.videoId,
+                title: s.title,
+                artist: s.artist,
+                album: s.album,
+                duration: s.duration,
+                cover_url: s.cover_url,
+            };
+        });
+
         try {
             usePlaybackService().saveState(
                 song.id,
                 this.audio.currentTime || 0,
-                this.playlist,
+                compactQueue,
                 this.currentIndex,
                 this.isPlaying
             );

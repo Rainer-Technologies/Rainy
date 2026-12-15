@@ -6,7 +6,6 @@
 Same lifecycle as the enrichment worker: one daemon thread per process,
 started lazily from the first request; start_worker() is idempotent.
 """
-import gc
 import json
 import os
 import threading
@@ -14,18 +13,18 @@ import time
 
 from models.database import Database
 from models.lightshow_job import LightshowJobModel
-from utils import lightshow_accel
+from utils import lightshow_accel, ml_runner
 from utils.lightshow_analyzer import ANALYZER_VERSION
+from utils.mem_utils import release_memory
 
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
-POLL_INTERVAL = 2.0
+POLL_INTERVAL = 5.0
 
 
 def _release_memory():
-    gc.collect()
-    lightshow_accel.release_accelerator_cache()
+    release_memory()
 
 
 def notify():
@@ -117,12 +116,15 @@ def _song_tags(song):
 
 def analyse_song(song, music_path):
     """Analyse + store one song. Returns a short summary dict."""
-    from utils import lightshow_analyzer
-
     full = os.path.normpath(os.path.join(music_path, song['file_path']))
     if not os.path.isfile(full):
         raise FileNotFoundError(f"Audio file missing: {song['file_path']}")
-    score = lightshow_analyzer.analyze_file(full, tags=_song_tags(song))
+    tags = _song_tags(song)
+    if ml_runner.use_subprocess():
+        score = ml_runner.run_analyse_lightshow(full, tags=tags)
+    else:
+        from utils import lightshow_analyzer
+        score = lightshow_analyzer.analyze_file(full, tags=tags)
     if not score:
         raise ValueError('Audio too short or unreadable')
     LightshowJobModel.save_score(song['id'], score)
@@ -227,6 +229,7 @@ def _worker_loop():
             music_path = SettingsModel.get_music_path()
             job = LightshowJobModel.claim_next() if music_path else None
             if job is None:
+                ml_runner.shutdown_if_idle()
                 if not idle_cleaned:
                     _release_memory()
                     idle_cleaned = True

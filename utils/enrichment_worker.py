@@ -7,7 +7,6 @@ A single daemon thread processes enrichment jobs one at a time:
 Only one worker runs per process; start_worker() is idempotent and
 reloader-safe (call it from app startup, guarded like the import worker).
 """
-import gc
 import os
 import threading
 import time
@@ -15,14 +14,19 @@ import time
 from models.database import Database
 from models.enrichment_job import EnrichmentJobModel
 from models.song_metadata import SongFeaturesModel, SongMetadataModel, SongTagsModel
-from utils import audio_analyzer, lastfm
+from utils import audio_analyzer, lastfm, ml_runner
+from utils.mem_utils import release_memory
 
 _worker_thread = None
 _worker_lock = threading.Lock()
 _wakeup = threading.Event()
-POLL_INTERVAL = 2.0
+POLL_INTERVAL = 5.0
 IDLE_UNLOAD_SECONDS = float(os.environ.get('RAINY_GENRE_IDLE_UNLOAD', '300'))
 _GC_INTERVAL = 5
+
+
+def _release_memory():
+    release_memory()
 
 
 def notify():
@@ -55,30 +59,47 @@ def _enrich_one_song(song, music_path, on_progress, force=False):
     """
     song_id = song['id']
 
-    # 1. Local audio analysis (librosa) — skip if we already have it,
-    #    unless this is a forced re-analysis.
-    on_progress(5, 'Analysing audio (tempo, key, timbre)…')
+    # 1 & 2. Local audio analysis (librosa) + genre classification (Discogs-EffNet).
     existing = SongFeaturesModel.get(song_id)
-    if force or not existing:
-        full = _full_path(music_path, song['file_path'])
-        if os.path.isfile(full):
-            features = audio_analyzer.analyze_file(full)
-            if features:
-                SongFeaturesModel.upsert(song_id, features)
-
-    # 2. Local genre classification (Discogs-EffNet, on-device — no API key).
-    on_progress(15, 'Classifying genre…')
+    need_audio = bool(force or not existing)
     full = _full_path(music_path, song['file_path'])
     if os.path.isfile(full):
-        from utils.genre_classifier import classify_file, top_level_genre
-        results = classify_file(full)
-        if results:
-            # Fill songs.genre (replacing junk ID3 placeholders like 'Music')
-            # and store the top labels as tag chips.
-            SongMetadataModel.set_genre_if_placeholder(
-                song_id, top_level_genre(results))
-            SongTagsModel.replace_for_song(
-                song_id, results, source='discogs-effnet')
+        if ml_runner.use_subprocess():
+            ml_res = ml_runner.run_enrich_audio(
+                full, need_audio=need_audio, need_tags=True, on_progress=on_progress,
+            )
+            if need_audio:
+                features = ml_res.get('audio')
+                if features:
+                    SongFeaturesModel.upsert(song_id, features)
+                elif ml_res.get('audio_err'):
+                    print(f"[enrich-worker] audio analysis failed for song {song_id}: {ml_res['audio_err']}")
+            results = ml_res.get('tags')
+            if results:
+                from utils.genre_classifier import top_level_genre
+                SongMetadataModel.set_genre_if_placeholder(
+                    song_id, top_level_genre(results))
+                SongTagsModel.replace_for_song(
+                    song_id, results, source='discogs-effnet')
+            elif ml_res.get('tags_err'):
+                print(f"[enrich-worker] genre classification failed for song {song_id}: {ml_res['tags_err']}")
+        else:
+            on_progress(5, 'Analysing audio (tempo, key, timbre)…')
+            if need_audio:
+                features = audio_analyzer.analyze_file(full)
+                if features:
+                    SongFeaturesModel.upsert(song_id, features)
+
+            on_progress(15, 'Classifying genre…')
+            from utils.genre_classifier import classify_file, top_level_genre
+            results = classify_file(full)
+            if results:
+                # Fill songs.genre (replacing junk ID3 placeholders like 'Music')
+                # and store the top labels as tag chips.
+                SongMetadataModel.set_genre_if_placeholder(
+                    song_id, top_level_genre(results))
+                SongTagsModel.replace_for_song(
+                    song_id, results, source='discogs-effnet')
 
     # 3. External metadata (Last.fm + MusicBrainz).
     summary = lastfm.enrich_song(
@@ -187,9 +208,9 @@ def _process_backfill_job(job, music_path):
                 print(f"[enrich-worker] backfill song {song['id']} failed: {e}")
             done += 1
             if done % _GC_INTERVAL == 0:
-                gc.collect()
+                _release_memory()
 
-        gc.collect()
+        _release_memory()
         EnrichmentJobModel.complete(job_id, {
             'total': total, 'enriched': enriched, 'failed': failed,
             'forced': force,
@@ -217,6 +238,7 @@ def _worker_loop():
             music_path = SettingsModel.get_music_path()
             job = EnrichmentJobModel.claim_next() if music_path else None
             if job is None:
+                ml_runner.shutdown_if_idle()
                 if not session_unloaded and (time.monotonic() - last_work) >= IDLE_UNLOAD_SECONDS:
                     from utils.genre_classifier import unload_session
                     unload_session()
@@ -230,8 +252,9 @@ def _worker_loop():
                 _process_job(job, music_path)
             finally:
                 last_work = time.monotonic()
-                session_unloaded = False
-                gc.collect()
+                if not ml_runner.use_subprocess():
+                    session_unloaded = False
+                _release_memory()
         except Exception as e:  # noqa: BLE001
             print(f"[enrich-worker] loop error: {e}")
             time.sleep(POLL_INTERVAL)

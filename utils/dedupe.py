@@ -100,12 +100,12 @@ def store(song_id, sha=None, fingerprint=None, duration=None):
         print(f"[dedupe] store failed (song {song_id}): {e}")
 
 
-def find_duplicate(file_path, new_song_id=None):
-    """Check a just-created file for an existing duplicate song.
+def _find_duplicate_and_features(file_path, new_song_id=None):
+    """Compute SHA-256 and Chromaprint once while checking for duplicates.
 
-    Returns (existing_song_id, kind, score) or None, where kind is
-    'sha256' (byte-identical) or 'audio' (acoustic fingerprint match).
-    new_song_id is excluded from matching when re-checking a fresh row.
+    Returns ``(dup, sha, ints, fp_duration)`` where ``dup`` is
+    ``(existing_song_id, kind, score)`` or ``None``. Short-circuits before
+    invoking ``fpcalc`` when a byte-identical SHA-256 duplicate is found.
     """
     sha = sha256_of(file_path)
     if sha:
@@ -114,14 +114,14 @@ def find_duplicate(file_path, new_song_id=None):
             "WHERE sha256 = %s AND song_id <> %s",
             (sha, new_song_id or 0), fetch_all=True) or []
         if rows:
-            return rows[0]['song_id'], 'sha256', 1.0
+            return (rows[0]['song_id'], 'sha256', 1.0), sha, None, None
 
-    ints, duration = fingerprint_of(file_path)
+    ints, fp_duration = fingerprint_of(file_path)
     if ints is None or len(ints) == 0:
-        return None
-    duration = float(duration or 0.0)
-    if duration > 0:
-        lo, hi = duration - DURATION_TOLERANCE, duration + DURATION_TOLERANCE
+        return None, sha, ints, fp_duration
+    dur = float(fp_duration or 0.0)
+    if dur > 0:
+        lo, hi = dur - DURATION_TOLERANCE, dur + DURATION_TOLERANCE
         rows = Database.execute_query(
             "SELECT song_id, fingerprint FROM song_fingerprints "
             "WHERE fingerprint IS NOT NULL AND fp_duration IS NOT NULL "
@@ -145,25 +145,73 @@ def find_duplicate(file_path, new_song_id=None):
         if score < best_score:
             best_score, best_id = score, row['song_id']
     if best_id is not None:
-        return best_id, 'audio', 1.0 - best_score
-    return None
+        return (best_id, 'audio', 1.0 - best_score), sha, ints, fp_duration
+    return None, sha, ints, fp_duration
+
+
+def find_duplicate(file_path, new_song_id=None):
+    """Check a just-created file for an existing duplicate song.
+
+    Returns (existing_song_id, kind, score) or None, where kind is
+    'sha256' (byte-identical) or 'audio' (acoustic fingerprint match).
+    new_song_id is excluded from matching when re-checking a fresh row.
+    """
+    dup, _sha, _ints, _dur = _find_duplicate_and_features(
+        file_path, new_song_id=new_song_id)
+    return dup
 
 
 def remove_song_and_file(song_id, file_path):
     """Remove a just-created duplicate: song row (cascades access + fp),
-    queued enrichment job, and the redundant file from disk."""
+    queued analysis jobs, the redundant audio file, and its cover if unused."""
+    cover_path = None
     try:
-        Database.execute_query(
-            "DELETE FROM enrichment_jobs WHERE song_id = %s", (song_id,))
+        row = Database.execute_query(
+            "SELECT cover_path FROM songs WHERE id = %s",
+            (song_id,), fetch_one=True)
+        if row:
+            cover_path = row.get('cover_path')
+    except Exception as e:  # noqa: BLE001
+        print(f"[dedupe] cover lookup failed (song {song_id}): {e}")
+
+    for table in ('enrichment_jobs', 'lightshow_jobs', 'lyrics_jobs'):
+        try:
+            Database.execute_query(
+                f"DELETE FROM {table} WHERE song_id = %s", (song_id,))
+        except Exception as e:  # noqa: BLE001
+            print(f"[dedupe] {table} cleanup failed (song {song_id}): {e}")
+
+    try:
         Database.execute_query(
             "DELETE FROM songs WHERE id = %s", (song_id,))
     except Exception as e:  # noqa: BLE001
         print(f"[dedupe] row cleanup failed (song {song_id}): {e}")
+
     try:
         if file_path and os.path.isfile(file_path):
             os.remove(file_path)
     except Exception as e:  # noqa: BLE001
         print(f"[dedupe] file cleanup failed for {file_path}: {e}")
+
+    if cover_path:
+        try:
+            ref = Database.execute_query(
+                "SELECT 1 FROM songs WHERE cover_path = %s "
+                "UNION SELECT 1 FROM playlists WHERE cover_path = %s",
+                (cover_path, cover_path), fetch_one=True)
+            if not ref:
+                from models.settings import SettingsModel
+                music_path = SettingsModel.get_music_path()
+                if music_path:
+                    root = os.path.realpath(music_path)
+                    full = os.path.realpath(
+                        os.path.join(root, cover_path.replace('\\', '/')))
+                    if (full != root
+                            and os.path.commonpath([root, full]) == root
+                            and os.path.isfile(full)):
+                        os.remove(full)
+        except Exception as e:  # noqa: BLE001
+            print(f"[dedupe] cover cleanup failed for {cover_path}: {e}")
 
 
 def finalize_new_song(file_path, song_id, duration=None):
@@ -173,14 +221,13 @@ def finalize_new_song(file_path, song_id, duration=None):
     removes the redundant row+file and returns (existing_id, kind, score).
     Otherwise stores the new song's own fingerprint and returns None.
     """
-    dup = find_duplicate(file_path, new_song_id=song_id)
+    dup, sha, ints, fp_duration = _find_duplicate_and_features(
+        file_path, new_song_id=song_id)
     if dup is not None:
         existing_id, kind, score = dup
         remove_song_and_file(song_id, file_path)
         return existing_id, kind, score
-    sha = sha256_of(file_path)
-    ints, fp_duration = fingerprint_of(file_path)
-    if ints is not None:
+    if ints is not None and len(ints) > 0:
         store(song_id, sha=sha,
               fingerprint=' '.join(str(int(v)) for v in ints),
               duration=fp_duration or duration)

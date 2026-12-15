@@ -23,6 +23,7 @@ from collections import defaultdict
 from flask import Blueprint, Response, jsonify, request
 
 from models.chat import KINDS, MAX_NOTE, MAX_TEXT, ChatModel
+from models.database import Database
 from models.friendship import FriendshipModel
 from models.library_access import LibraryAccessModel
 from models.listen import ListenModel
@@ -35,7 +36,7 @@ from utils import ratelimit
 chat_bp = Blueprint('chat', __name__, url_prefix='/api/chat')
 
 # How often a stream looks for new messages when nobody in this process woke it.
-STREAM_POLL_SECONDS = 1.0
+STREAM_POLL_SECONDS = 3.0
 # How often it re-reads presence, typing and read marks of the user's friends.
 STREAM_PRESENCE_SECONDS = 3.0
 # How often an open stream counts as presence, and writes a comment so proxies
@@ -381,4 +382,5 @@ def stream():
     # A generator that was never started runs no `finally`: release the slot
     # here too, for a client that left before the first byte.
     response.call_on_close(lambda: stream_hub.close(user_id, waiter))
+    Database.close_db()
     return response

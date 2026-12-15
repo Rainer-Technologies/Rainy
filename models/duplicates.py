@@ -43,6 +43,7 @@ class DuplicateModel:
                    (SELECT COUNT(*) FROM play_history ph
                       WHERE ph.song_id = s.id AND ph.counted = 1) AS play_count
             FROM songs s
+            WHERE s.transient = 0
         """
         rows = Database.execute_query(query, fetch_all=True) or []
 
