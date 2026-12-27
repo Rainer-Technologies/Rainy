@@ -24,15 +24,13 @@ export class MediaSessionController {
         ms.setActionHandler('previoustrack', () => p.playPrevious());
         ms.setActionHandler('nexttrack', () => p.playNext());
         ms.setActionHandler('seekto', (details) => {
-            if (details.seekTime != null && p.audio) {
-                p.audio.currentTime = details.seekTime;
-            }
+            if (details.seekTime != null) p.seekTo(details.seekTime);
         });
         ms.setActionHandler('seekbackward', (details) => {
-            if (p.audio) p.audio.currentTime = Math.max(0, p.audio.currentTime - (details.seekOffset || 10));
+            p.seekBy(-(details.seekOffset || 10));
         });
         ms.setActionHandler('seekforward', (details) => {
-            if (p.audio) p.audio.currentTime = Math.min(p.audio.duration || 0, p.audio.currentTime + (details.seekOffset || 10));
+            p.seekBy(details.seekOffset || 10);
         });
         ms.setActionHandler('stop', () => { if (p.isPlaying) p.togglePlayPause(); });
     }

@@ -71,11 +71,11 @@ export class KeyboardShortcuts {
                 break;
             case 'ArrowRight':
                 if (e.shiftKey) { p.playNext(); }
-                else if (p.audio) { p.audio.currentTime = Math.min(p.audio.duration || 0, p.audio.currentTime + 10); }
+                else { p.seekBy(10); }
                 break;
             case 'ArrowLeft':
                 if (e.shiftKey) { p.playPrevious(); }
-                else if (p.audio) { p.audio.currentTime = Math.max(0, p.audio.currentTime - 10); }
+                else { p.seekBy(-10); }
                 break;
             case 'ArrowUp':
                 e.preventDefault();

@@ -384,50 +384,15 @@ export class AudioPlayer {
         if (this.fsNextBtn) this.fsNextBtn.addEventListener('click', () => this.playNext());
         if (this.fsShuffleBtn) this.fsShuffleBtn.addEventListener('click', () => this.toggleShuffle());
         if (this.fsRepeatBtn) this.fsRepeatBtn.addEventListener('click', () => this.toggleRepeat());
-        const startDrag = (e, bar) => {
-            if (!this.audio.duration) return;
-            this.isDraggingProgress = true;
-            this.activeProgressBar = bar;
-            bar.classList.add('dragging');
-            updateDrag(e);
-            e.preventDefault();
-        };
-
-        const updateDrag = (e) => {
-            if (!this.isDraggingProgress || !this.activeProgressBar || !this.audio.duration) return;
-            const percent = this.getProgressPercent(e, this.activeProgressBar);
-            const dragTime = percent * this.audio.duration;
-            this.lastDisplayedTime = dragTime;
-
-            const fill = this.activeProgressBar.querySelector('.progress-fill') || 
-                         this.activeProgressBar.querySelector('.fs-progress-fill');
-            if (fill) fill.style.width = `${percent * 100}%`;
-
-            const timeEl = this.activeProgressBar === this.fsProgressBar ? this.fsCurrentTimeEl : this.currentTimeEl;
-            if (timeEl) timeEl.textContent = this.formatTime(dragTime);
-        };
-
-        const endDrag = (e) => {
-            if (!this.isDraggingProgress || !this.activeProgressBar || !this.audio.duration) return;
-            const percent = this.getProgressPercent(e, this.activeProgressBar);
-            this.audio.currentTime = percent * this.audio.duration;
-            this.activeProgressBar.classList.remove('dragging');
-            this.isDraggingProgress = false;
-            this.activeProgressBar = null;
-        };
-
-        this.progressBar.addEventListener('mousedown', (e) => startDrag(e, this.progressBar));
-        this.progressBar.addEventListener('touchstart', (e) => startDrag(e, this.progressBar));
-
-        if (this.fsProgressBar) {
-            this.fsProgressBar.addEventListener('mousedown', (e) => startDrag(e, this.fsProgressBar));
-            this.fsProgressBar.addEventListener('touchstart', (e) => startDrag(e, this.fsProgressBar));
+        for (const bar of [this.progressBar, this.fsProgressBar]) {
+            if (!bar) continue;
+            bar.addEventListener('mousedown', (e) => this._startProgressDrag(e, bar));
+            bar.addEventListener('touchstart', (e) => this._startProgressDrag(e, bar));
         }
-
-        window.addEventListener('mousemove', updateDrag);
-        window.addEventListener('touchmove', updateDrag);
-        window.addEventListener('mouseup', endDrag);
-        window.addEventListener('touchend', endDrag);
+        window.addEventListener('mousemove', (e) => this._moveProgressDrag(e));
+        window.addEventListener('touchmove', (e) => this._moveProgressDrag(e));
+        window.addEventListener('mouseup', () => this._endProgressDrag());
+        window.addEventListener('touchend', () => this._endProgressDrag());
 
         if (this.fsVolumeBtn) this.fsVolumeBtn.addEventListener('click', () => this.toggleFsVolumePopover());
         if (this.fsVolumeSlider) this.fsVolumeSlider.addEventListener('input', (e) => this.handleFsVolumeChange(e));
@@ -1877,29 +1842,69 @@ export class AudioPlayer {
         return Math.max(0, Math.min(1, offset / rect.width));
     }
 
-    handleProgressClick(e, progressBarElement) {
+    /** Length of the song on the progress bar: the controlled device's while there is one. */
+    get _progressDuration() {
+        return (this.isControllerMode ? this._controllerState?.duration : this.audio?.duration) || 0;
+    }
+
+    /** Go to a position, on the controlled device while there is one. */
+    seekTo(seconds) {
+        const duration = this._progressDuration;
+        const position = Math.max(0, duration ? Math.min(duration, seconds) : seconds);
         if (this.isControllerMode) {
-            const bar = progressBarElement || this.progressBar;
-            const rect = bar.getBoundingClientRect();
-            const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const duration = this._controllerState?.duration || 0;
-            if (duration > 0) {
-                const position = Math.floor(percent * duration);
-                this._controllerEcho({ position, state_age: 0 });
-                this._controllerCommand('seek', { position });
-            }
-            return;
+            if (!duration) return;
+            const whole = Math.floor(position);
+            this._controllerEcho({ position: whole, state_age: 0 });
+            this._controllerCommand('seek', { position: whole });
+        } else if (this.audio) {
+            this.audio.currentTime = position;
         }
-        if (!this.audio.duration) return;
+    }
 
-        // Manual seek cancels any in-progress crossfade — the user is
-        // taking control of the timeline.
-        if (this._crossfading) this._cancelCrossfade();
+    /** Skip forward or, with a negative number, back. */
+    seekBy(seconds) {
+        const now = this.isControllerMode
+            ? connectLivePosition(this._controllerState, this._controllerStateAt)
+            : this.audio?.currentTime || 0;
+        this.seekTo(now + seconds);
+    }
 
-        const bar = progressBarElement || this.progressBar;
-        const rect = bar.getBoundingClientRect();
-        const percent = (e.clientX - rect.left) / rect.width;
-        this.audio.currentTime = percent * this.audio.duration;
+    _startProgressDrag(e, bar) {
+        if (!this._progressDuration) return;
+        this.isDraggingProgress = true;
+        this._progressDragRemote = this.isControllerMode;
+        this.activeProgressBar = bar;
+        bar.classList.add('dragging');
+        this._moveProgressDrag(e);
+        e.preventDefault();
+    }
+
+    _moveProgressDrag(e) {
+        const bar = this.activeProgressBar;
+        if (!this.isDraggingProgress || !bar) return;
+        const percent = this.getProgressPercent(e, bar);
+        this._progressDragPercent = percent;
+        const dragTime = percent * this._progressDuration;
+        this.lastDisplayedTime = dragTime;
+
+        const fill = bar.querySelector('.progress-fill') || bar.querySelector('.fs-progress-fill');
+        if (fill) fill.style.width = `${percent * 100}%`;
+
+        const timeEl = bar === this.fsProgressBar ? this.fsCurrentTimeEl : this.currentTimeEl;
+        if (timeEl) timeEl.textContent = this.formatTime(dragTime);
+    }
+
+    /** Seek to where the drag got to (a touch that ends carries no position). */
+    _endProgressDrag() {
+        if (!this.isDraggingProgress) return;
+        this.isDraggingProgress = false;
+        this.activeProgressBar?.classList.remove('dragging');
+        this.activeProgressBar = null;
+        // Taking or losing control meanwhile put another song on the bar.
+        const duration = this._progressDuration;
+        if (duration && this._progressDragRemote === this.isControllerMode) {
+            this.seekTo(this._progressDragPercent * duration);
+        }
     }
 
     handleVolumeChange(e) {
@@ -2252,8 +2257,9 @@ export class AudioPlayer {
                     const line = this.lyricsData.synced[Number(el.dataset.index)];
                     const t = line ? (line.on ?? line.time) : parseFloat(el.dataset.time);
                     if (!isNaN(t)) {
-                        this.audio.currentTime = t;
-                        this.audio.play().catch(() => {});
+                        this.seekTo(t);
+                        if (!this.isControllerMode) this.audio.play().catch(() => {});
+                        else if (!this.isPlaying) this.togglePlayPause();
                     }
                 });
             });
@@ -5054,7 +5060,9 @@ export class AudioPlayer {
         this._updatePlayPauseIcon();
 
         // Progress bar + time labels
-        this._paintProgress(connectLivePosition(device, this._controllerStateAt), device.duration || 0);
+        if (!this.isDraggingProgress) {
+            this._paintProgress(connectLivePosition(device, this._controllerStateAt), device.duration || 0);
+        }
 
         // Volume (not while the user is holding the slider)
         const vol = Math.max(0, Math.min(100, device.volume ?? 80));
