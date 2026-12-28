@@ -37,7 +37,12 @@ def _enqueue_song_analysis(song_id):
 @music_bp.route('/library', methods=['GET'])
 @require_auth
 def get_library():
-    """Get all songs in the music library from database, organized by sections."""
+    """Get all songs in the music library from database, organized by sections.
+
+    ``?sections=0`` leaves the sections out: they repeat every song of
+    ``all_songs``, and clients that build their own shelves (the mobile app)
+    would download the library twice.
+    """
     try:
         music_path = SettingsModel.get_music_path()
         
@@ -72,6 +77,17 @@ def get_library():
             resp.headers['Cache-Control'] = 'no-store'
             return resp
         
+        if request.args.get('sections') == '0':
+            resp = jsonify({
+                'success': True,
+                'all_songs': all_songs,
+                'total': len(all_songs),
+                'version': version,
+                'playlists_version': playlists_version
+            })
+            resp.headers['Cache-Control'] = 'no-store'
+            return resp
+
         # Get recently added songs (last 20)
         recently_added = SongModel.get_recently_added(20, user_id=user_id)
         

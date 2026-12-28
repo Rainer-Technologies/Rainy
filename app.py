@@ -23,6 +23,7 @@ from routes.radio import radio_bp
 from routes.environments import environments_bp
 from routes.themes import themes_bp
 from routes.insights import insights_bp
+from utils.compact_json import compact_json
 
 # Static files are served by the explicit catch-all below so frontend routes
 # such as /albums can fall back to index.html instead of Flask's built-in
@@ -151,6 +152,9 @@ def _check_origin_and_session():
         from routes.auth import validate_session
         validate_session()
     return None
+
+
+app.after_request(compact_json)
 
 
 @app.errorhandler(Exception)

@@ -177,7 +177,7 @@ if [ "${RAINY_USE_GUNICORN:-0}" = "1" ] || [ "${1:-}" = "--gunicorn" ]; then
     # per worker is not enough.
     THREADS="${RAINY_GUNICORN_THREADS:-32}"
     TIMEOUT="${RAINY_GUNICORN_TIMEOUT:-120}"
-    exec "$VENV_DIR/bin/gunicorn" --bind "0.0.0.0:${PORT}" --workers "${WORKERS}" --threads "${THREADS}" --timeout "${TIMEOUT}" "app:app" "$@"
+    exec "$VENV_DIR/bin/gunicorn" --bind "0.0.0.0:${PORT}" --workers "${WORKERS}" --threads "${THREADS}" --timeout "${TIMEOUT}" --keep-alive 20 "app:app" "$@"
 else
     echo "[INFO] Starting Rainy Music Server..."
     echo ""

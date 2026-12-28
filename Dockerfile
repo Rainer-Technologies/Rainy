@@ -86,4 +86,4 @@ ENTRYPOINT ["/app/docker-entrypoint.sh"]
 # Threads: every Rainy Connect device holds one request open (its command
 # stream) and so does every chat client, on top of the audio streams, so a
 # handful per worker is not enough.
-CMD ["gunicorn", "--bind", "0.0.0.0:6969", "--workers", "1", "--threads", "32", "--timeout", "120", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:6969", "--workers", "1", "--threads", "32", "--timeout", "120", "--keep-alive", "20", "app:app"]
