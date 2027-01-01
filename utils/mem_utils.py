@@ -52,6 +52,31 @@ def clear_cuda_cache():
     return False
 
 
+def is_cuda_oom(err):
+    """True when a PyTorch or CTranslate2 error means the GPU has no memory left."""
+    return 'out of memory' in str(err).lower()
+
+
+def gpus_by_free_memory(indices):
+    """Order CUDA device indices by free VRAM, most first.
+
+    Other programs may be filling one of the GPUs, so total memory says little.
+    A GPU that cannot be queried goes last. Without a CUDA build of PyTorch
+    already imported the order is left as it is.
+    """
+    indices = list(indices)
+    torch = sys.modules.get('torch')
+    if torch is None or len(indices) < 2:
+        return indices
+
+    def free(index):
+        try:
+            return torch.cuda.mem_get_info(index)[0]
+        except Exception:  # noqa: BLE001
+            return -1
+    return sorted(indices, key=free, reverse=True)
+
+
 def release_memory():
     """Run Python GC, empty PyTorch CUDA cache (if loaded), and trim glibc."""
     gc.collect()

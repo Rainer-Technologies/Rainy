@@ -226,7 +226,7 @@ def test_rejects_missing_audio_or_unsorted_lyrics(song, tmp_path):
 def test_broken_cuda_falls_straight_back_to_cpu(monkeypatch):
     loads = []
 
-    def load_faster_whisper(name, device, compute_type):
+    def load_faster_whisper(name, device, compute_type, device_index=0):
         loads.append((device, compute_type))
         if device == 'cuda':
             raise RuntimeError('Library cublas64_12.dll is not found or cannot be loaded')

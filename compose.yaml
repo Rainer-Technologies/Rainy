@@ -2,6 +2,9 @@ services:
   app:
     build:
       context: .
+      args:
+        # PyTorch build: cu130 (NVIDIA GPU), cu126 (older GPUs) or cpu.
+        RAINY_TORCH: ${RAINY_TORCH:-cu130}
     ports:
       - "${RAINY_PORT:-6969}:6969"
     environment:

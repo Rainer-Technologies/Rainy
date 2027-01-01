@@ -32,6 +32,8 @@ import time
 
 import numpy as np
 
+from utils.mem_utils import gpus_by_free_memory, is_cuda_oom
+
 # Bump when the algorithm changes in a way that should re-align stored songs.
 ALIGN_VERSION = 2
 
@@ -61,6 +63,10 @@ class AlignmentError(Exception):
     """The audio/lyrics pair could not be aligned reliably."""
 
 
+class _GpuOutOfMemory(Exception):
+    """The GPU holding the model filled up in the middle of a song."""
+
+
 def _log(msg):
     print(f'{_LOG_PREFIX} {msg}', flush=True)
 
@@ -68,6 +74,8 @@ def _log(msg):
 # --------------------------------------------------------------------- model
 
 _model = None
+_model_gpu = None      # CUDA index the model runs on; None on the CPU
+_full_gpus = set()     # GPUs that filled up mid-song; skipped until the model is unloaded
 _model_lock = threading.Lock()
 _infer_lock = threading.Lock()
 
@@ -102,6 +110,16 @@ def _detect_device():
     return 'cpu'
 
 
+def _gpu_candidates():
+    """CUDA devices to try, the one with the most free memory first."""
+    try:
+        import ctranslate2
+        count = ctranslate2.get_cuda_device_count()
+    except Exception:  # noqa: BLE001
+        count = 1
+    return gpus_by_free_memory(i for i in range(max(1, count)) if i not in _full_gpus)
+
+
 def _compute_candidates(device):
     """Ordered compute types to try; GPUs differ in what they support."""
     if device == 'cuda':
@@ -127,20 +145,23 @@ def _clear_cuda_cache():
 
 
 def _load_model():
+    global _model_gpu
     import stable_whisper
     _register_cuda_dlls()
     device = _detect_device()
-    attempts = [(device, c) for c in _compute_candidates(device)]
-    if device != 'cpu':
-        attempts.append(('cpu', 'int8'))
+    gpus = _gpu_candidates() if device == 'cuda' else []
+    attempts = [('cuda', gpu, c) for gpu in gpus for c in _compute_candidates('cuda')]
+    attempts.append(('cpu', None, 'int8'))
     last_err = None
     gpu_broken = False
-    for dev, compute in attempts:
-        if dev == 'cuda' and gpu_broken:
+    full = set()
+    for dev, gpu, compute in attempts:
+        if dev == 'cuda' and (gpu_broken or gpu in full):
             continue
+        label = dev if gpu is None else f'{dev}:{gpu}'
         model = None
         try:
-            _log(f'loading whisper model "{_MODEL_NAME}" (device={dev}, compute={compute}) '
+            _log(f'loading whisper model "{_MODEL_NAME}" (device={label}, compute={compute}) '
                  f'— downloads the model on first use')
             t0 = time.time()
             if dev == 'cpu':
@@ -153,9 +174,10 @@ def _load_model():
                         _MODEL_NAME, device=dev, compute_type=compute)
             else:
                 model = stable_whisper.load_faster_whisper(
-                    _MODEL_NAME, device=dev, compute_type=compute)
+                    _MODEL_NAME, device=dev, device_index=gpu, compute_type=compute)
             _smoke_test(model)
-            _log(f'whisper model ready in {time.time() - t0:.1f}s ({dev}/{compute})')
+            _log(f'whisper model ready in {time.time() - t0:.1f}s ({label}/{compute})')
+            _model_gpu = gpu
             return model
         except Exception as e:  # noqa: BLE001
             last_err = e
@@ -164,9 +186,11 @@ def _load_model():
                 model = None
             gc.collect()
             _clear_cuda_cache()
-            _log(f'{dev}/{compute} unusable ({e})')
+            _log(f'{label}/{compute} unusable ({e})')
             msg = str(e).lower()
-            if dev == 'cuda' and any(k in msg for k in ('cublas', 'cudnn', 'cuda', 'dll', '.so')):
+            if dev == 'cuda' and is_cuda_oom(e):
+                full.add(gpu)   # another GPU may have room
+            elif dev == 'cuda' and any(k in msg for k in ('cublas', 'cudnn', 'cuda', 'dll', '.so')):
                 # Missing runtime libraries: retrying other GPU compute types
                 # can hang instead of failing, so go straight to CPU.
                 gpu_broken = True
@@ -186,18 +210,36 @@ def _get_model():
 
 def unload_model():
     """Release the cached Whisper model to reclaim RAM/VRAM when idle."""
-    global _model
+    global _model, _model_gpu
     with _infer_lock:
         with _model_lock:
             if _model is None:
                 return False
-            _model = None
+            _model = _model_gpu = None
+            _full_gpus.clear()
     gc.collect()
     _clear_cuda_cache()
     from utils.mem_utils import trim_malloc
     trim_malloc()
     _log('unloaded idle whisper model')
     return True
+
+
+def _drop_model_from_full_gpu():
+    """Forget the model and its GPU, so the next load goes somewhere else.
+    The caller holds ``_infer_lock``."""
+    global _model, _model_gpu
+    with _model_lock:
+        _log(f'cuda:{_model_gpu} ran out of memory; starting the song again on another device')
+        _full_gpus.add(_model_gpu)
+        _model = _model_gpu = None
+    gc.collect()
+    _clear_cuda_cache()
+
+
+def _raise_if_gpu_full(err):
+    if _model_gpu is not None and is_cuda_oom(err):
+        raise _GpuOutOfMemory(str(err)) from err
 
 
 # --------------------------------------------------------------------- audio
@@ -238,6 +280,7 @@ def _detect_language(model, wf, lyric_start, lyric_end, latin_lyrics):
         try:
             _lang, _p, probs = model.detect_language(audio=seg)
         except Exception as e:  # noqa: BLE001
+            _raise_if_gpu_full(e)
             _log(f'language probe failed: {e}')
             continue
         probes += 1
@@ -364,6 +407,7 @@ def _run_align(model, wf, w0, w1, text, language):
         with contextlib.redirect_stderr(io.StringIO()):
             res = model.align(audio, text, language=language, original_split=True, verbose=None)
     except Exception as e:  # noqa: BLE001
+        _raise_if_gpu_full(e)
         _log(f'align() failed on {w0:.1f}-{w1:.1f}s: {e}')
         return None
     return list(res.segments) if res and getattr(res, 'segments', None) else None
@@ -530,9 +574,20 @@ def align_synced_lyrics(audio_path, synced, progress=None):
         duration = len(wf) / SR
         try:
             t0 = time.time()
-            language = _detect_language(
-                model, wf, sung[0].time, sung[-1].time, _is_latin([ln.text for ln in sung]))
-            unreliable, redone = _align_lines(model, wf, lines, language, progress)
+            while True:
+                try:
+                    language = _detect_language(
+                        model, wf, sung[0].time, sung[-1].time, _is_latin([ln.text for ln in sung]))
+                    unreliable, redone = _align_lines(model, wf, lines, language, progress)
+                    break
+                except _GpuOutOfMemory:
+                    pass
+                # Each round rules out one GPU and the CPU never raises this, so it ends.
+                model = None
+                _drop_model_from_full_gpu()
+                for ln in lines:
+                    ln.starts = ln.ends = ln.how = None
+                model = _get_model()
             _log(f'aligned in {time.time() - t0:.1f}s')
         finally:
             del wf

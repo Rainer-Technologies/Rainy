@@ -27,9 +27,16 @@ A GPU is used only if it passes both checks:
 2. **Self-test.** HPSS is run on a small probe array on the GPU and compared with
    the CPU result. A GPU that loads but fails or returns different numbers is skipped.
 
-If several GPUs pass, the one with the most memory is used. At runtime, an
-out-of-memory error falls back to CPU for that track only; any other GPU error
-turns the GPU off for the rest of the process. Either way analysis continues.
+With several GPUs, Rainy uses the one with the most **free** memory, so a GPU
+that other programs are filling is avoided. At runtime, an out-of-memory error
+moves the analysis to the next GPU, and to the CPU for that track only if none
+has room; any other GPU error turns the GPU off for the rest of the process.
+Either way analysis continues. Analysis runs in a separate process that closes
+after about three minutes without work, and the GPU is chosen again when it
+restarts.
+
+Lyrics alignment (Whisper) picks its GPU the same way. Comparing free memory
+needs a CUDA build of PyTorch; without one it tries the GPUs in order.
 
 ## Setup (any NVIDIA GPU)
 
@@ -82,11 +89,17 @@ startup log line is the authoritative confirmation.
 ## Docker
 
 `compose.yaml` already reserves all NVIDIA GPUs for the `app` service, which
-needs the NVIDIA Container Toolkit on the host. The image does **not** include
-`torch` by default, so add a CUDA build to the image (for example
-`pip install torch --index-url https://download.pytorch.org/whl/cu126` in the
-Dockerfile) to use the GPU; without it Rainy uses the CPU. On a host without
-the toolkit, remove the `deploy:` block from `compose.yaml`.
+needs the NVIDIA Container Toolkit on the host. The image includes PyTorch;
+`RAINY_TORCH` in `.env` picks which build:
+
+| `RAINY_TORCH` | Use it for |
+| --- | --- |
+| `cu130` (default) | Current NVIDIA GPUs |
+| `cu126` | Tesla V100 and other Volta GPUs, or an older driver |
+| `cpu` | Hosts without an NVIDIA GPU: about 3 GB less to download and a much faster build |
+
+Run `docker compose up --build -d` after changing it. On a host without the
+toolkit, also remove the `deploy:` block from `compose.yaml`.
 
 ## CPU-only servers
 
@@ -101,7 +114,7 @@ Set in `.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RAINY_LIGHTSHOW_DEVICE` | `auto` | `auto`, `cpu` (never use the GPU), `cuda` (first usable GPU), or `cuda:N` (a specific GPU) |
+| `RAINY_LIGHTSHOW_DEVICE` | `auto` | `auto`, `cpu` (never use the GPU), `cuda` (the usable GPU with the most free memory), or `cuda:N` (a specific GPU) |
 | `RAINY_LIGHTSHOW_THREADS` | cores, max 8 | CPU worker threads for the CPU path |
 
 ## Troubleshooting
@@ -112,4 +125,5 @@ Set in `.env`:
 | `PyTorch unavailable` | `torch` not installed (optional) |
 | `… is sm_XX but this PyTorch build only has …` | The torch build lacks kernels for that GPU; install a build that lists its `sm_XX` |
 | `failed the self-test` | Kernel or driver problem on that GPU; update the driver or try another torch build |
-| `GPU out of memory on this track` | Very long track; that track used CPU. Nothing to do |
+| `GPU out of memory, switching to …` | That GPU filled up; another one took over. Nothing to do |
+| `GPU out of memory on this track` | No GPU had room (very long track or busy GPUs); that track used CPU. Nothing to do |
