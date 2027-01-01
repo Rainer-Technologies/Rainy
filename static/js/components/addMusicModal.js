@@ -71,54 +71,85 @@ export class AddMusicModal extends Component {
         /** @type {Ref<HTMLInputElement>} */
         this._spotifyBgToggle = useRef(null);
 
+        /** @type {Ref<HTMLButtonElement>} */
+        this._methodUploadBtn = useRef(null);
+        /** @type {Ref<HTMLButtonElement>} */
+        this._methodYoutubeBtn = useRef(null);
+        /** @type {Ref<HTMLButtonElement>} */
+        this._methodSpotifyBtn = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._uploadPane = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._youtubePane = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._spotifyPane = useRef(null);
+
+        /** @type {Ref<HTMLButtonElement>} */
+        this._ytSongTab = useRef(null);
+        /** @type {Ref<HTMLButtonElement>} */
+        this._ytPlaylistTab = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._ytSongContent = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._ytPlaylistContent = useRef(null);
+
+        /** @type {Ref<HTMLButtonElement>} */
+        this._spSongTab = useRef(null);
+        /** @type {Ref<HTMLButtonElement>} */
+        this._spPlaylistTab = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._spSongContent = useRef(null);
+        /** @type {Ref<HTMLDivElement>} */
+        this._spPlaylistContent = useRef(null);
+
         this.set('current-method', 'upload', { silent: true });
         this.set('youtube-tab', 'song', { silent: true });
         this.set('spotify-tab', 'song', { silent: true });
 
         this.watch('current-method', (_path, _oldValue, methodName) => {
-            const methods = this.root.querySelectorAll('.add-music-method');
-            methods.forEach(method => {
-                method.classList.toggle('active', method.dataset.method === methodName);
-            });
-
-            const contents = this.root.querySelectorAll('.add-music-content');
-            contents.forEach(content => content.classList.remove('active'));
-            const active = this.root.querySelector(`#${methodName}-content`);
-            if (active) active.classList.add('active');
+            const methods = [
+                ['upload', this._methodUploadBtn, this._uploadPane],
+                ['youtube', this._methodYoutubeBtn, this._youtubePane],
+                ['spotify', this._methodSpotifyBtn, this._spotifyPane],
+            ];
+            for (const [name, btn, pane] of methods) {
+                const active = name === methodName;
+                if (btn.value) {
+                    btn.value.classList.toggle('active', active);
+                    btn.value.setAttribute('aria-pressed', active ? 'true' : 'false');
+                }
+                if (pane.value) {
+                    pane.value.classList.toggle('active', active);
+                }
+            }
         });
 
         this.watch('youtube-tab', (_path, _oldValue, tabName) => {
-            const songTab = this.root.querySelector('.youtube-tab-song');
-            const playlistTab = this.root.querySelector('.youtube-tab-playlist');
-            const songContent = this.root.querySelector('.youtube-song-content');
-            const playlistContent = this.root.querySelector('.youtube-playlist-content');
-
-            if (songTab && playlistTab) {
-                songTab.classList.toggle('active', tabName === 'song');
-                playlistTab.classList.toggle('active', tabName === 'playlist');
+            const isSong = tabName === 'song';
+            if (this._ytSongTab.value) {
+                this._ytSongTab.value.classList.toggle('active', isSong);
+                this._ytSongTab.value.setAttribute('aria-selected', isSong ? 'true' : 'false');
             }
-
-            if (songContent && playlistContent) {
-                songContent.classList.toggle('hidden', tabName !== 'song');
-                playlistContent.classList.toggle('hidden', tabName !== 'playlist');
+            if (this._ytPlaylistTab.value) {
+                this._ytPlaylistTab.value.classList.toggle('active', !isSong);
+                this._ytPlaylistTab.value.setAttribute('aria-selected', !isSong ? 'true' : 'false');
             }
+            this._ytSongContent.value?.classList.toggle('hidden', !isSong);
+            this._ytPlaylistContent.value?.classList.toggle('hidden', isSong);
         });
 
         this.watch('spotify-tab', (_path, _oldValue, tabName) => {
-            const songTab = this.root.querySelector('.spotify-tab-song');
-            const playlistTab = this.root.querySelector('.spotify-tab-playlist');
-            const songContent = this.root.querySelector('.spotify-song-content');
-            const playlistContent = this.root.querySelector('.spotify-playlist-content');
-
-            if (songTab && playlistTab) {
-                songTab.classList.toggle('active', tabName === 'song');
-                playlistTab.classList.toggle('active', tabName === 'playlist');
+            const isSong = tabName === 'song';
+            if (this._spSongTab.value) {
+                this._spSongTab.value.classList.toggle('active', isSong);
+                this._spSongTab.value.setAttribute('aria-selected', isSong ? 'true' : 'false');
             }
-
-            if (songContent && playlistContent) {
-                songContent.classList.toggle('hidden', tabName !== 'song');
-                playlistContent.classList.toggle('hidden', tabName !== 'playlist');
+            if (this._spPlaylistTab.value) {
+                this._spPlaylistTab.value.classList.toggle('active', !isSong);
+                this._spPlaylistTab.value.setAttribute('aria-selected', !isSong ? 'true' : 'false');
             }
+            this._spSongContent.value?.classList.toggle('hidden', !isSong);
+            this._spPlaylistContent.value?.classList.toggle('hidden', isSong);
         });
     }
 
@@ -137,8 +168,8 @@ export class AddMusicModal extends Component {
         this._playlistStatus.value?.classList.add('hidden');
         this._spotifySongStatus.value?.classList.add('hidden');
         this._spotifyPlaylistStatus.value?.classList.add('hidden');
-        if (this._youtubeBgToggle.value) this._youtubeBgToggle.value.checked = false;
-        if (this._spotifyBgToggle.value) this._spotifyBgToggle.value.checked = false;
+        if (this._youtubeBgToggle.value) this._youtubeBgToggle.value.checked = true;
+        if (this._spotifyBgToggle.value) this._spotifyBgToggle.value.checked = true;
     }
 
     hide() {
@@ -180,19 +211,16 @@ export class AddMusicModal extends Component {
     };
 
     _onDropzoneClick = () => {
-        const fileInput = this.root.querySelector('#file-upload-input');
-        fileInput?.click();
+        this._fileInput.value?.click();
     };
 
     _onDragOver = (e) => {
         e.preventDefault();
-        const dropzone = this.root.querySelector('#upload-dropzone');
-        dropzone?.classList.add('dragover');
+        this._dropzone.value?.classList.add('dragover');
     };
 
     _onDragLeave = () => {
-        const dropzone = this.root.querySelector('#upload-dropzone');
-        dropzone?.classList.remove('dragover');
+        this._dropzone.value?.classList.remove('dragover');
     };
 
     _onDrop = (e) => {
@@ -365,31 +393,36 @@ export class AddMusicModal extends Component {
         const name = pre.value.playlist_name;
         return new Promise((resolve) => {
             const overlay = h.div(a.class('modal-overlay'),
-                h.div(a.class('modal-content'),
+                h.div(a.class('modal-content', 'am-conflict-modal'),
                     h.div(a.class('modal-header'),
                         h.div(a.class('modal-header-info'),
                             h.div(a.class('modal-icon'), I.Note()),
                             h.div(a.class('modal-header-title'),
-                                h.div(t('Playlist already exists')),
+                                h.h2(t('Playlist already exists')),
                                 h.p(a.class('modal-subtitle'), t('“{name}” is already in your library', { name }))
                             )
                         )
                     ),
                     h.div(a.class('modal-body'),
-                        h.p(a.style('color:var(--text-secondary);margin:0 0 16px;line-height:1.5'),
+                        h.p(a.class('am-conflict-copy'),
                             t('A playlist with this name already exists. Replace it to update its songs and order, or add only the new songs while keeping the current order.')),
                         h.div(a.class('modal-actions'),
-                            h.button(a.class('btn'), on.click(() => done('new')), t('Create new')),
-                            h.button(a.class('btn', 'btn-danger'), on.click(() => done('override')), t('Replace')),
-                            h.button(a.class('btn', 'btn-primary'), on.click(() => done('add')), t('Add new songs'))
+                            h.button(a.type('button'), a.class('btn'), on.click(() => done('new')), t('Create new')),
+                            h.button(a.type('button'), a.class('btn', 'btn-danger'), on.click(() => done('override')), t('Replace')),
+                            h.button(a.type('button'), a.class('btn', 'btn-primary'), on.click(() => done('add')), t('Add new songs'))
                         )
                     )
                 )
             );
+            const onKeyDown = (ev) => {
+                if (ev.key === 'Escape') done(null);
+            };
             const done = (mode) => {
+                document.removeEventListener('keydown', onKeyDown);
                 overlay.remove();
                 resolve(mode);
             };
+            document.addEventListener('keydown', onKeyDown);
             // Cancel on backdrop click.
             overlay.addEventListener('click', (ev) => {
                 if (ev.target === overlay) done(null);
@@ -468,7 +501,7 @@ export class AddMusicModal extends Component {
         // Check if song already existed
         if (result.already_exists) {
             updateProgress(100, 'Song already in library');
-            window.Utils.showToast(t('"{title}" by {artist} already exists', { title: result.title, artist: result.artist }), 'error', 4000);
+            Utils.showToast(t('"{title}" by {artist} already exists', { title: result.title, artist: result.artist }), 'error', 4000);
             setTimeout(() => {
                 status.classList.add('hidden');
                 progressFill.style.width = '0%';
@@ -724,243 +757,256 @@ export class AddMusicModal extends Component {
             I.Note('currentColor', a.slot('header-icon')),
             h.h2(a.slot('header-title'), t('Add Music')),
             h.p(a.slot('header-subtitle'), a.class('modal-subtitle'), t('Import songs to your library')),
-            h.div(a.slot('body'), a.class('add-music-methods'),
-                h.div(a.class('add-music-method', uploadActive), a.dataMethod('upload'), on.click(() => this.switchMethod('upload')),
-                    h.div(a.class('method-icon'),
-                        I.Upload()
-                    ),
-                    h.div(a.class('method-info'),
+            h.div(a.slot('body'), a.class('am-layout'),
+                h.nav(a.class('am-rail', 'add-music-methods'), a['aria-label'](t('Add Music')),
+                    h.button(this._methodUploadBtn, a.type('button'),
+                        a.class('add-music-method', uploadActive),
+                        a.dataMethod('upload'),
+                        a['aria-pressed'](uploadActive ? 'true' : 'false'),
+                        on.click(() => this.switchMethod('upload')),
+                        h.span(a.class('method-icon'), I.Upload()),
                         h.span(a.class('method-title'), t('Upload Files'))
                     ),
-                    h.div(a.class('method-check'),
-                        I.Check()
-                    )
-                ),
-                h.div(a.class('add-music-method', youtubeActive), a.dataMethod('youtube'), on.click(() => this.switchMethod('youtube')),
-                    h.div(a.class('method-icon', 'youtube'),
-                        I.Yt()
-                    ),
-                    h.div(a.class('method-info'),
+                    h.button(this._methodYoutubeBtn, a.type('button'),
+                        a.class('add-music-method', youtubeActive),
+                        a.dataMethod('youtube'),
+                        a['aria-pressed'](youtubeActive ? 'true' : 'false'),
+                        on.click(() => this.switchMethod('youtube')),
+                        h.span(a.class('method-icon', 'youtube'), I.Yt()),
                         h.span(a.class('method-title'), t('YouTube Import'))
                     ),
-                    h.div(a.class('method-check'),
-                        I.Check()
-                    )
-                ),
-                h.div(a.class('add-music-method', spotifyActive), a.dataMethod('spotify'), on.click(() => this.switchMethod('spotify')),
-                    h.div(a.class('method-icon', 'spotify'),
-                        I.Spotify()
-                    ),
-                    h.div(a.class('method-info'),
+                    h.button(this._methodSpotifyBtn, a.type('button'),
+                        a.class('add-music-method', spotifyActive),
+                        a.dataMethod('spotify'),
+                        a['aria-pressed'](spotifyActive ? 'true' : 'false'),
+                        on.click(() => this.switchMethod('spotify')),
+                        h.span(a.class('method-icon', 'spotify'), I.Spotify()),
                         h.span(a.class('method-title'), t('Spotify Import'))
+                    )
+                ),
+                h.div(a.class('am-stage'),
+                    // Upload Files pane
+                    h.div(this._uploadPane, a.class('add-music-content', uploadActive), a.dataMethod('upload'), a.id('upload-content'),
+                        h.div(this._dropzone, a.class('upload-dropzone-modern'), a.id('upload-dropzone'),
+                            a.role('button'), a.tabindex('0'),
+                            on.click(() => this._onDropzoneClick()),
+                            on.keydown((ev) => {
+                                if (ev.key === 'Enter' || ev.key === ' ') {
+                                    ev.preventDefault();
+                                    this._onDropzoneClick();
+                                }
+                            }),
+                            on.dragover((ev) => this._onDragOver(ev)),
+                            on.dragleave(() => this._onDragLeave()),
+                            on.drop((ev) => this._onDrop(ev)),
+                            h.div(a.class('am-dropzone-badge'),
+                                I.Upload()
+                            ),
+                            h.div(a.class('dropzone-text-group'),
+                                h.p(a.class('dropzone-title'), t('Drop your audio files here')),
+                                h.p(a.class('dropzone-subtitle'),
+                                    `${t('or')} `,
+                                    h.span(a.class('dropzone-browse'), t('browse')),
+                                    ` ${t('to choose files')}`
+                                )
+                            ),
+                            h.div(a.class('dropzone-formats'),
+                                h.span(a.class('format-tag'), 'MP3'),
+                                h.span(a.class('format-tag'), 'FLAC'),
+                                h.span(a.class('format-tag'), 'WAV'),
+                                h.span(a.class('format-tag'), 'OGG'),
+                                h.span(a.class('format-tag'), 'MKV'),
+                            ),
+                            h.input(this._fileInput, a.type('file'), a.id('file-upload-input'), a.accept('audio/*,.mkv'), a.multiple(''), a.hidden(''), on.change((ev) => this._onFileChange(ev)))
+                        ),
+                        h.div(this._uploadProgress, a.class('upload-progress-modern', 'hidden'), a.id('upload-progress'),
+                            h.div(a.class('progress-info'),
+                                I.Refresh('currentColor', a.class('progress-icon', 'spinning')),
+                                h.span(this._uploadStatus, a.id('upload-status'), t('Uploading...'))
+                            ),
+                            h.div(a.class('progress-bar-modern'),
+                                h.div(this._uploadProgressFill, a.class('progress-fill-modern'), a.id('upload-progress-fill'))
+                            )
+                        )
                     ),
-                    h.div(a.class('method-check'),
-                        I.Check()
+
+                    // YouTube Import pane
+                    h.div(this._youtubePane, a.class('add-music-content', youtubeActive), a.dataMethod('youtube'), a.id('youtube-content'),
+                        h.div(a.class('youtube-tabs'), a.role('tablist'),
+                            h.button(this._ytSongTab, a.type('button'), a.role('tab'), a['aria-selected']('true'),
+                                a.class('youtube-tab', 'youtube-tab-song', 'active'),
+                                on.click(() => this.switchYouTubeTab('song')),
+                                I.Note(),
+                                h.span(a.class('tab-label'), t('Song'))
+                            ),
+                            h.button(this._ytPlaylistTab, a.type('button'), a.role('tab'), a['aria-selected']('false'),
+                                a.class('youtube-tab', 'youtube-tab-playlist'),
+                                on.click(() => this.switchYouTubeTab('playlist')),
+                                I.ListWithPlay(),
+                                h.span(a.class('tab-label'), t('Playlist'))
+                            )
+                        ),
+                        h.div(this._ytSongContent, a.class('youtube-song-content'),
+                            h.div(a.class('youtube-input-wrapper'),
+                                h.div(a.class('youtube-input-field'),
+                                    I.Share('currentColor', a.class('input-icon-svg')),
+                                    h.input(this._youtubeInput, a.type('text'), a.id('youtube-url-input'), a.placeholder(t('Paste YouTube or YouTube Music URL...')), on.keydown((ev) => this._onYouTubeKeyPress(ev)))
+                                ),
+                                h.button(this._youtubeImportBtn, a.type('button'), a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('youtube-import-btn'), on.click(() => this.importFromYouTube()),
+                                    I.Import(),
+                                    h.span(t('Import'))
+                                )
+                            ),
+                            h.div(a.class('youtube-tips'),
+                                h.div(a.class('tip-item'),
+                                    I.Info(),
+                                    h.span(t('Supports YouTube and YouTube Music URLs'))
+                                )
+                            ),
+                            h.div(this._youtubeStatus, a.class('youtube-status-modern', 'hidden'), a.id('youtube-status'),
+                                h.div(a.class('status-card'),
+                                    h.div(a.class('status-icon'),
+                                        I.Refresh('currentColor', a.class('spinning'))
+                                    ),
+                                    h.div(a.class('status-info'),
+                                        h.span(this._youtubeStatusText, a.class('status-title'), a.id('youtube-status-text'), t('Importing from YouTube...')),
+                                        h.div(a.class('progress-bar-modern'),
+                                            h.div(this._youtubeProgressFill, a.class('progress-fill-modern'), a.id('youtube-progress-fill'))
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+                        h.div(this._ytPlaylistContent, a.class('youtube-playlist-content', 'hidden'),
+                            h.div(a.class('youtube-input-wrapper'),
+                                h.div(a.class('youtube-input-field'),
+                                    I.Share('currentColor', a.class('input-icon-svg')),
+                                    h.input(this._playlistInput, a.type('text'), a.id('playlist-url-input'), a.placeholder(t('Paste YouTube Music playlist URL...')), on.keydown((ev) => this._onPlaylistKeyPress(ev)))
+                                ),
+                                h.button(this._playlistImportBtn, a.type('button'), a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('playlist-import-btn'), on.click(() => this.importPlaylistFromYouTube()),
+                                    I.Import(),
+                                    h.span(t('Import Playlist'))
+                                )
+                            ),
+                            h.div(a.class('youtube-tips'),
+                                h.div(a.class('tip-item'),
+                                    I.Info(),
+                                    h.span(t('Creates a new playlist with all songs from the YouTube Music playlist'))
+                                )
+                            ),
+                            h.div(this._playlistStatus, a.class('youtube-status-modern', 'hidden'), a.id('playlist-status'),
+                                h.div(a.class('status-card'),
+                                    h.div(a.class('status-icon'),
+                                        I.Refresh('currentColor', a.class('spinning'))
+                                    ),
+                                    h.div(a.class('status-info'),
+                                        h.span(this._playlistStatusText, a.class('status-title'), a.id('playlist-status-text'), t('Importing playlist...')),
+                                        h.div(a.class('progress-bar-modern'),
+                                            h.div(this._playlistProgressFill, a.class('progress-fill-modern'), a.id('playlist-progress-fill'))
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+                        this._bgToggleRow(this._youtubeBgToggle, 'youtube-bg-toggle'),
+                        this._rightsNotice()
+                    ),
+
+                    // Spotify Import pane
+                    h.div(this._spotifyPane, a.class('add-music-content', spotifyActive), a.dataMethod('spotify'), a.id('spotify-content'),
+                        h.div(a.class('youtube-tabs'), a.role('tablist'),
+                            h.button(this._spSongTab, a.type('button'), a.role('tab'), a['aria-selected']('true'),
+                                a.class('youtube-tab', 'spotify-tab-song', 'active'),
+                                on.click(() => this.switchSpotifyTab('song')),
+                                I.Note(),
+                                h.span(a.class('tab-label'), t('Song'))
+                            ),
+                            h.button(this._spPlaylistTab, a.type('button'), a.role('tab'), a['aria-selected']('false'),
+                                a.class('youtube-tab', 'spotify-tab-playlist'),
+                                on.click(() => this.switchSpotifyTab('playlist')),
+                                I.ListWithPlay(),
+                                h.span(a.class('tab-label'), t('Playlist'))
+                            )
+                        ),
+                        h.div(this._spSongContent, a.class('spotify-song-content'),
+                            h.div(a.class('youtube-input-wrapper'),
+                                h.div(a.class('youtube-input-field'),
+                                    I.Share('currentColor', a.class('input-icon-svg')),
+                                    h.input(this._spotifySongInput, a.type('text'), a.id('spotify-song-url-input'), a.placeholder(t('Paste Spotify track URL...')), on.keydown((ev) => this._onSpotifySongKeyPress(ev)))
+                                ),
+                                h.button(this._spotifySongImportBtn, a.type('button'), a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('spotify-song-import-btn'), on.click(() => this.importFromSpotify()),
+                                    I.Import(),
+                                    h.span(t('Import'))
+                                )
+                            ),
+                            h.div(a.class('youtube-tips'),
+                                h.div(a.class('tip-item'),
+                                    I.Info(),
+                                    h.span(t('Imports a single song by matching it on YouTube Music'))
+                                )
+                            ),
+                            h.div(this._spotifySongStatus, a.class('youtube-status-modern', 'hidden'), a.id('spotify-song-status'),
+                                h.div(a.class('status-card'),
+                                    h.div(a.class('status-icon'),
+                                        I.Refresh('currentColor', a.class('spinning'))
+                                    ),
+                                    h.div(a.class('status-info'),
+                                        h.span(this._spotifySongStatusText, a.class('status-title'), a.id('spotify-song-status-text'), t('Importing from Spotify...')),
+                                        h.div(a.class('progress-bar-modern'),
+                                            h.div(this._spotifySongProgressFill, a.class('progress-fill-modern'), a.id('spotify-song-progress-fill'))
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+                        h.div(this._spPlaylistContent, a.class('spotify-playlist-content', 'hidden'),
+                            h.div(a.class('youtube-input-wrapper'),
+                                h.div(a.class('youtube-input-field'),
+                                    I.Share('currentColor', a.class('input-icon-svg')),
+                                    h.input(this._spotifyPlaylistInput, a.type('text'), a.id('spotify-playlist-url-input'), a.placeholder(t('Paste Spotify playlist URL...')), on.keydown((ev) => this._onSpotifyPlaylistKeyPress(ev)))
+                                ),
+                                h.button(this._spotifyPlaylistImportBtn, a.type('button'), a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('spotify-playlist-import-btn'), on.click(() => this.importPlaylistFromSpotify()),
+                                    I.Import(),
+                                    h.span(t('Import Playlist'))
+                                )
+                            ),
+                            h.div(a.class('youtube-tips'),
+                                h.div(a.class('tip-item'),
+                                    I.Info(),
+                                    h.span(t('Creates a new playlist with all songs from the Spotify playlist'))
+                                )
+                            ),
+                            h.div(this._spotifyPlaylistStatus, a.class('youtube-status-modern', 'hidden'), a.id('spotify-playlist-status'),
+                                h.div(a.class('status-card'),
+                                    h.div(a.class('status-icon'),
+                                        I.Refresh('currentColor', a.class('spinning'))
+                                    ),
+                                    h.div(a.class('status-info'),
+                                        h.span(this._spotifyPlaylistStatusText, a.class('status-title'), a.id('spotify-playlist-status-text'), t('Importing playlist...')),
+                                        h.div(a.class('progress-bar-modern'),
+                                            h.div(this._spotifyPlaylistProgressFill, a.class('progress-fill-modern'), a.id('spotify-playlist-progress-fill'))
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+                        this._bgToggleRow(this._spotifyBgToggle, 'spotify-bg-toggle'),
+                        this._rightsNotice()
                     )
                 )
+            )
+        );
+    }
+
+    _bgToggleRow(ref, id) {
+        return h.label(a.class('bg-import-toggle'),
+            h.span(a.class('bg-import-toggle-text'),
+                h.span(a.class('bg-import-toggle-title'), t('Process in background')),
+                h.span(a.class('bg-import-toggle-hint'), t('Queue this import as a job — track it in Settings → Jobs'))
             ),
-            h.div(a.slot('body'), a.class('add-music-content', uploadActive), a.dataMethod('upload'), a.id('upload-content'),
-                h.div(this._dropzone, a.class('upload-dropzone-modern'), a.id('upload-dropzone'),
-                    on.click(() => this._onDropzoneClick()),
-                    on.dragover((ev) => this._onDragOver(ev)),
-                    on.dragleave(() => this._onDragLeave()),
-                    on.drop((ev) => this._onDrop(ev)),
-                    h.div(a.class('dropzone-icon-wrapper'),
-                        I.Note(),
-                        h.div(a.class('dropzone-icon-glow'))
-                    ),
-                    h.div(a.class('dropzone-text-group'),
-                        h.p(a.class('dropzone-title'), t('Drop your audio files here')),
-                        h.p(a.class('dropzone-subtitle'),
-                            `${t('or')} `,
-                            h.span(a.class('dropzone-browse'), t('browse')),
-                            ` ${t('to choose files')}`
-                        )
-                    ),
-                    h.div(a.class('dropzone-formats'),
-                        h.span(a.class('format-tag'), 'MP3'),
-                        h.span(a.class('format-tag'), 'FLAC'),
-                        h.span(a.class('format-tag'), 'WAV'),
-                        h.span(a.class('format-tag'), 'OGG'),
-                        h.span(a.class('format-tag'), 'MKV'),
-                    ),
-                    h.input(this._fileInput, a.type('file'), a.id('file-upload-input'), a.accept('audio/*,.mkv'), a.multiple(''), a.hidden(''), on.change((ev) => this._onFileChange(ev)))
-                ),
-                h.div(this._uploadProgress, a.class('upload-progress-modern', 'hidden'), a.id('upload-progress'),
-                    h.div(a.class('progress-info'),
-                        I.Refresh('currentColor', a.class('progress-icon', 'spinning')),
-                        h.span(this._uploadStatus, a.id('upload-status'), t('Uploading...'))
-                    ),
-                    h.div(a.class('progress-bar-modern'),
-                        h.div(this._uploadProgressFill, a.class('progress-fill-modern'), a.id('upload-progress-fill'))
-                    )
-                )
-            ),
-            h.div(a.slot('body'), a.class('add-music-content', youtubeActive), a.dataMethod('youtube'), a.id('youtube-content'),
-                h.div(a.class('youtube-tabs'),
-                    h.div(a.class('youtube-tab', 'youtube-tab-song', 'active'), on.click(() => this.switchYouTubeTab('song')),
-                        h.span(a.class('tab-label'), t('Song'))
-                    ),
-                    h.div(a.class('youtube-tab', 'youtube-tab-playlist'), on.click(() => this.switchYouTubeTab('playlist')),
-                        h.span(a.class('tab-label'), t('Playlist'))
-                    )
-                ),
-                h.label(a.class('bg-import-toggle'),
-                    h.span(a.class('bg-import-toggle-text'),
-                        h.span(a.class('bg-import-toggle-title'), t('Process in background')),
-                        h.span(a.class('bg-import-toggle-hint'), t('Queue this import as a job — track it in Settings → Jobs'))
-                    ),
-                    h.span(a.class('toggle-switch'),
-                        h.input(this._youtubeBgToggle, a.type('checkbox'), a.id('youtube-bg-toggle'), a.class('bg-import-checkbox')),
-                        h.span(a.class('toggle-slider'))
-                    )
-                ),
-                h.div(a.class('youtube-song-content'),
-                    h.div(a.class('youtube-input-wrapper'),
-                        h.div(a.class('youtube-input-field'),
-                            I.Share('currentColor', a.class('input-icon-svg')),
-                            h.input(this._youtubeInput, a.type('text'), a.id('youtube-url-input'), a.placeholder(t('Paste YouTube or YouTube Music URL...')), on.keypress((ev) => this._onYouTubeKeyPress(ev)))
-                        ),
-                        h.button(this._youtubeImportBtn, a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('youtube-import-btn'), on.click(() => this.importFromYouTube()),
-                            I.Import(),
-                            t('Import')
-                        )
-                    ),
-                    h.div(this._youtubeStatus, a.class('youtube-status-modern', 'hidden'), a.id('youtube-status'),
-                        h.div(a.class('status-card'),
-                            h.div(a.class('status-icon'),
-                                I.Refresh('currentColor', a.class('spinning'))
-                            ),
-                            h.div(a.class('status-info'),
-                                h.span(this._youtubeStatusText, a.class('status-title'), a.id('youtube-status-text'), t('Importing from YouTube...')),
-                                h.div(a.class('progress-bar-modern'),
-                                    h.div(this._youtubeProgressFill, a.class('progress-fill-modern'), a.id('youtube-progress-fill'))
-                                )
-                            )
-                        )
-                    ),
-                    h.div(a.class('youtube-tips'),
-                        h.div(a.class('tip-item'),
-                            I.Info(),
-                            h.span(t('Supports YouTube and YouTube Music URLs'))
-                        )
-                    )
-                ),
-                h.div(a.class('youtube-playlist-content', 'hidden'),
-                    h.div(a.class('youtube-input-wrapper'),
-                        h.div(a.class('youtube-input-field'),
-                            I.Share('currentColor', a.class('input-icon-svg')),
-                            h.input(this._playlistInput, a.type('text'), a.id('playlist-url-input'), a.placeholder(t('Paste YouTube Music playlist URL...')), on.keypress((ev) => this._onPlaylistKeyPress(ev)))
-                        ),
-                        h.button(this._playlistImportBtn, a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('playlist-import-btn'), on.click(() => this.importPlaylistFromYouTube()),
-                            I.Import(),
-                            t('Import Playlist')
-                        )
-                    ),
-                    h.div(this._playlistStatus, a.class('youtube-status-modern', 'hidden'), a.id('playlist-status'),
-                        h.div(a.class('status-card'),
-                            h.div(a.class('status-icon'),
-                                I.Refresh('currentColor', a.class('spinning'))
-                            ),
-                            h.div(a.class('status-info'),
-                                h.span(this._playlistStatusText, a.class('status-title'), a.id('playlist-status-text'), t('Importing playlist...')),
-                                h.div(a.class('progress-bar-modern'),
-                                    h.div(this._playlistProgressFill, a.class('progress-fill-modern'), a.id('playlist-progress-fill'))
-                                )
-                            )
-                        )
-                    ),
-                    h.div(a.class('youtube-tips'),
-                        h.div(a.class('tip-item'),
-                            I.Info(),
-                            h.span(t('Creates a new playlist with all songs from the YouTube Music playlist'))
-                        )
-                    )
-                ),
-                this._rightsNotice()
-            ),
-            h.div(a.slot('body'), a.class('add-music-content', spotifyActive), a.dataMethod('spotify'), a.id('spotify-content'),
-                h.div(a.class('youtube-tabs'),
-                    h.div(a.class('youtube-tab', 'spotify-tab-song', 'active'), on.click(() => this.switchSpotifyTab('song')),
-                        h.span(a.class('tab-label'), t('Song'))
-                    ),
-                    h.div(a.class('youtube-tab', 'spotify-tab-playlist'), on.click(() => this.switchSpotifyTab('playlist')),
-                        h.span(a.class('tab-label'), t('Playlist'))
-                    )
-                ),
-                h.label(a.class('bg-import-toggle'),
-                    h.span(a.class('bg-import-toggle-text'),
-                        h.span(a.class('bg-import-toggle-title'), t('Process in background')),
-                        h.span(a.class('bg-import-toggle-hint'), t('Queue this import as a job — track it in Settings → Jobs'))
-                    ),
-                    h.span(a.class('toggle-switch'),
-                        h.input(this._spotifyBgToggle, a.type('checkbox'), a.id('spotify-bg-toggle'), a.class('bg-import-checkbox')),
-                        h.span(a.class('toggle-slider'))
-                    )
-                ),
-                h.div(a.class('spotify-song-content'),
-                    h.div(a.class('youtube-input-wrapper'),
-                        h.div(a.class('youtube-input-field'),
-                            I.Share('currentColor', a.class('input-icon-svg')),
-                            h.input(this._spotifySongInput, a.type('text'), a.id('spotify-song-url-input'), a.placeholder(t('Paste Spotify track URL...')), on.keypress((ev) => this._onSpotifySongKeyPress(ev)))
-                        ),
-                        h.button(this._spotifySongImportBtn, a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('spotify-song-import-btn'), on.click(() => this.importFromSpotify()),
-                            I.Import(),
-                            t('Import')
-                        )
-                    ),
-                    h.div(this._spotifySongStatus, a.class('youtube-status-modern', 'hidden'), a.id('spotify-song-status'),
-                        h.div(a.class('status-card'),
-                            h.div(a.class('status-icon'),
-                                I.Refresh('currentColor', a.class('spinning'))
-                            ),
-                            h.div(a.class('status-info'),
-                                h.span(this._spotifySongStatusText, a.class('status-title'), a.id('spotify-song-status-text'), t('Importing from Spotify...')),
-                                h.div(a.class('progress-bar-modern'),
-                                    h.div(this._spotifySongProgressFill, a.class('progress-fill-modern'), a.id('spotify-song-progress-fill'))
-                                )
-                            )
-                        )
-                    ),
-                    h.div(a.class('youtube-tips'),
-                        h.div(a.class('tip-item'),
-                            I.Info(),
-                            h.span(t('Imports a single song by matching it on YouTube Music'))
-                        )
-                    )
-                ),
-                h.div(a.class('spotify-playlist-content', 'hidden'),
-                    h.div(a.class('youtube-input-wrapper'),
-                        h.div(a.class('youtube-input-field'),
-                            I.Share('currentColor', a.class('input-icon-svg')),
-                            h.input(this._spotifyPlaylistInput, a.type('text'), a.id('spotify-playlist-url-input'), a.placeholder(t('Paste Spotify playlist URL...')), on.keypress((ev) => this._onSpotifyPlaylistKeyPress(ev)))
-                        ),
-                        h.button(this._spotifyPlaylistImportBtn, a.class('btn', 'btn-primary', 'youtube-import-btn'), a.id('spotify-playlist-import-btn'), on.click(() => this.importPlaylistFromSpotify()),
-                            I.Import(),
-                            t('Import Playlist')
-                        )
-                    ),
-                    h.div(this._spotifyPlaylistStatus, a.class('youtube-status-modern', 'hidden'), a.id('spotify-playlist-status'),
-                        h.div(a.class('status-card'),
-                            h.div(a.class('status-icon'),
-                                I.Refresh('currentColor', a.class('spinning'))
-                            ),
-                            h.div(a.class('status-info'),
-                                h.span(this._spotifyPlaylistStatusText, a.class('status-title'), a.id('spotify-playlist-status-text'), t('Importing playlist...')),
-                                h.div(a.class('progress-bar-modern'),
-                                    h.div(this._spotifyPlaylistProgressFill, a.class('progress-fill-modern'), a.id('spotify-playlist-progress-fill'))
-                                )
-                            )
-                        )
-                    ),
-                    h.div(a.class('youtube-tips'),
-                        h.div(a.class('tip-item'),
-                            I.Info(),
-                            h.span(t('Creates a new playlist with all songs from the Spotify playlist'))
-                        )
-                    )
-                ),
-                this._rightsNotice()
+            h.span(a.class('toggle-switch', 'am-toggle'),
+                h.input(ref, a.type('checkbox'), a.id(id), a.class('bg-import-checkbox'), a.checked('')),
+                h.span(a.class('toggle-slider'))
             )
         );
     }
