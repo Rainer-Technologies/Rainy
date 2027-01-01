@@ -73,6 +73,24 @@
     background-clip: text;
 }
 
+/* Animated only where the wordmark stands in for the logo: moving the gradient
+   repaints the text every frame, so the normal header stays still. */
+.no-anime .header-title {
+    background-size: 200% 200%;
+    animation: headerGradientShift 4s ease infinite;
+}
+
+@keyframes headerGradientShift {
+    0%,
+    100% {
+        background-position: 0% 50%;
+    }
+
+    50% {
+        background-position: 100% 50%;
+    }
+}
+
 /* Right section - actions */
 .header-actions {
     display: flex;
