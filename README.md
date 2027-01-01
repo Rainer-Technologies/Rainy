@@ -55,9 +55,11 @@ docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_
 docker compose up --build -d
 ```
 
-Open <http://localhost:6969> and complete the setup form to create the administrator account. Enter **`/music`** as the library path: this is the container path mapped to `MUSIC_LIBRARY_PATH` on your host.
+Open <http://localhost:6969> and follow the setup: it checks what the server has, asks for the music folder, creates the administrator account and adds your songs. Rainy then gets them ready in the background (missing covers, lyrics, tempo and genre, light shows); you can use it meanwhile. The folder is **`/music`**, already filled in: this is the container path mapped to `MUSIC_LIBRARY_PATH` on your host.
 
-Run **Quick Scan** under **Settings → Maintenance** to index existing files. You can also upload music through the player.
+**Finish the setup before exposing Rainy to the internet.** Until the administrator account exists, whoever opens the page first can create it.
+
+To index files you add later, run **Quick Scan** under **Settings → Maintenance**. You can also upload music through the player.
 
 ### Without Docker (SQLite)
 
@@ -98,7 +100,7 @@ mkdir music
 python app.py
 ```
 
-Open <http://localhost:6969>, create the administrator account and enter the absolute path to your music folder. The folder must already exist. If you created `music` above, use its absolute path. Run **Settings → Maintenance → Quick Scan** to index it.
+Open <http://localhost:6969> and follow the setup: it checks what the server has, lets you browse to your music folder, creates the administrator account and adds your songs. The folder must already exist; if you created `music` above, it is among the suggestions.
 
 For an existing MySQL 8 installation, set `RAINY_DB=mysql` and configure `MYSQL_HOST`, `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE` instead. The database user needs permission to create and migrate tables in that database; provision it beforehand if the user cannot create databases.
 
@@ -141,7 +143,7 @@ MySQL data is stored in the `mysql_data` Docker volume. Music stays in the host 
 
 ## Features
 
-- **Library:** MP3, FLAC, WAV, OGG, M4A, AAC, WMA and MKV; tag and cover extraction, metadata editing and duplicate detection.
+- **Library:** MP3, FLAC, WAV, OGG, M4A, AAC, WMA and MKV; tag and cover extraction, missing covers looked up on YouTube Music, metadata editing and duplicate detection.
 - **Playback:** crossfade, equalizer, playback speed, A–B repeat, sleep timer, keyboard shortcuts and media controls.
 - **Discovery:** personalised mixes, radio, mood mixes and listening history, using local audio analysis.
 - **Imports:** YouTube and YouTube Music downloads, public Spotify playlist imports and scheduled playlist syncs.

@@ -32,4 +32,13 @@ export default {
     "Your {count}-day streak is at risk. Play something today to keep it!": {"one": "Your {count}-day streak is at risk. Play something today to keep it!", "other": "Your {count}-day streak is at risk. Play something today to keep it!"},
     "Your best streak was {count} days. Start a new one today!": {"one": "Your best streak was {count} day. Start a new one today!", "other": "Your best streak was {count} days. Start a new one today!"},
     "Added {count} songs to queue": {"one": "Added {count} song to queue", "other": "Added {count} songs to queue"},
+
+    // First-run setup (js/setup/wizard.js)
+    "{count} songs in this folder": {"one": "{count} song in this folder", "other": "{count} songs in this folder"},
+    "More than {count} songs in this folder": {"one": "More than {count} song in this folder", "other": "More than {count} songs in this folder"},
+    "More than {count} songs": {"one": "More than {count} song", "other": "More than {count} songs"},
+    "{done} of {count} songs": {"one": "{done} of {count} song", "other": "{done} of {count} songs"},
+    "{count} songs in your library.": {"one": "{count} song in your library.", "other": "{count} songs in your library."},
+    "About {count} minutes left": {"one": "About {count} minute left", "other": "About {count} minutes left"},
+    "About {count} hours left": {"one": "About {count} hour left", "other": "About {count} hours left"},
 };

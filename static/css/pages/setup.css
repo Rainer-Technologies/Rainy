@@ -1,47 +1,16 @@
 /* ============================================
-   Setup Wizard Page Styles
+   First-run Setup (js/setup/wizard.js)
+   and the card it shares with the login page
    ============================================ */
 
 .setup-wizard {
     min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--spacing-xl);
+    min-height: 100dvh;
     background: var(--bg-primary);
     position: relative;
-    overflow: hidden;
 }
 
-/* Animated Background */
-.setup-wizard::before {
-    content: '';
-    position: absolute;
-    top: -50%;
-    left: -50%;
-    width: 200%;
-    height: 200%;
-    background:
-        radial-gradient(ellipse at 20% 30%, color-mix(in srgb, var(--accent-primary) 15%, transparent) 0%, transparent 50%),
-        radial-gradient(ellipse at 80% 70%, rgba(138, 43, 226, 0.1) 0%, transparent 50%),
-        radial-gradient(ellipse at 50% 50%, rgba(0, 122, 255, 0.08) 0%, transparent 60%);
-    animation: bgPulse 15s ease-in-out infinite alternate;
-    pointer-events: none;
-}
-
-@keyframes bgPulse {
-    0% {
-        transform: translate(0, 0) rotate(0deg);
-    }
-
-    50% {
-        transform: translate(-2%, -2%) rotate(1deg);
-    }
-
-    100% {
-        transform: translate(2%, 2%) rotate(-1deg);
-    }
-}
+/* ---- The card of the login page ---- */
 
 .setup-container {
     width: 100%;
@@ -100,18 +69,6 @@
 /* No Anime mode: the cloud is a cut-out, without the picture's frame */
 .no-anime .setup-logo { border-radius: 0; box-shadow: none; }
 
-/* "No Anime" switch on the setup form */
-.setup-toggle-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
-}
-
-.setup-toggle-row .form-label { margin-bottom: 2px; }
-
-.setup-toggle-row .toggle-switch { flex-shrink: 0; }
-
 .setup-header h1 {
     font-size: var(--font-size-3xl);
     margin-bottom: var(--spacing-sm);
@@ -124,4 +81,1229 @@
 .setup-header p {
     color: var(--text-secondary);
     font-size: var(--font-size-base);
+}
+
+/* ---- The window ---- */
+
+rainy-setup {
+    display: block;
+}
+
+.setup-scene {
+    --setup-deck-height: var(--player-height);
+    --setup-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+}
+
+.setup-glass {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* Dragging draws on the glass instead of scrolling or selecting. */
+    touch-action: none;
+    cursor: crosshair;
+}
+
+/* No WebGL: the same night, without the glass. */
+.no-glass .setup-glass {
+    display: none;
+}
+
+.setup-scene.no-glass {
+    background:
+        radial-gradient(ellipse 60% 45% at 72% 62%, color-mix(in srgb, var(--accent-primary) 34%, transparent), transparent 70%),
+        radial-gradient(ellipse 40% 30% at 30% 78%, color-mix(in srgb, var(--warning) 14%, transparent), transparent 70%),
+        var(--bg-primary);
+}
+
+.setup-layout {
+    position: relative;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-columns: minmax(0, 468px) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(2rem, 5vw, 5rem);
+    padding: var(--spacing-xl) clamp(1.5rem, 6vw, 6rem) calc(var(--setup-deck-height) + var(--spacing-xl));
+    pointer-events: none;
+}
+
+.setup-writing {
+    grid-column: 2;
+    align-self: stretch;
+    min-height: 200px;
+    margin-block: clamp(1rem, 9vh, 6rem);
+}
+
+/* ---- The opening ---- */
+
+.setup-intro {
+    position: fixed;
+    inset: auto 0 clamp(3rem, 15vh, 9rem);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-lg);
+    padding-inline: var(--spacing-lg);
+    text-align: center;
+    pointer-events: none;
+    animation: fadeIn 1.2s ease 1.3s both;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.setup-intro > p:first-of-type {
+    font-size: var(--font-size-xl);
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+/* The finger writes the name; this is for who cannot see it. */
+.setup-intro h1,
+.setup-live {
+    position: fixed;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.no-glass .setup-intro h1 {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+    font-size: clamp(4rem, 14vw, 9rem);
+    line-height: 1;
+}
+
+.no-glass .setup-doodle-hint {
+    display: none;
+}
+
+.setup-intro.is-leaving {
+    opacity: 0;
+    transform: translateY(12px);
+}
+
+/* Before the first step the writing has the whole window. */
+.setup-scene:not(.is-open) .setup-writing {
+    grid-column: 1 / -1;
+    margin-block: clamp(1rem, 8vh, 5rem) clamp(13rem, 34vh, 22rem);
+}
+
+.setup-scene:not(.is-open) .setup-layout {
+    padding-bottom: 0;
+}
+
+.setup-intro .btn {
+    min-width: 13rem;
+    padding-inline: var(--spacing-2xl);
+    border-radius: var(--radius-full);
+    pointer-events: auto;
+}
+
+.setup-doodle-hint {
+    font-size: var(--font-size-sm);
+    color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+    transition: opacity 0.6s ease;
+}
+
+.setup-doodle-hint.is-done {
+    opacity: 0;
+}
+
+.setup-link {
+    min-height: var(--hit-target);
+    padding: 0 var(--spacing-sm);
+    border: none;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    text-decoration: underline;
+    text-decoration-color: var(--tint-30);
+    text-underline-offset: 0.3em;
+    cursor: pointer;
+    transition: text-decoration-color var(--transition-fast);
+}
+
+.setup-link:hover {
+    text-decoration-color: currentColor;
+}
+
+.setup-link:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* ---- The panel ---- */
+
+.setup-panel {
+    pointer-events: auto;
+    max-height: calc(100dvh - var(--setup-deck-height) - 2 * var(--spacing-xl));
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    background: color-mix(in srgb, var(--bg-primary) 80%, transparent);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
+    animation: setupPanel 0.7s var(--setup-ease) both;
+}
+
+@keyframes setupPanel {
+    from {
+        opacity: 0;
+        transform: translateY(28px);
+    }
+}
+
+.setup-step,
+.setup-play {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.setup-step {
+    position: relative;
+    padding: var(--spacing-xl);
+}
+
+/* Each step comes in line by line, from the side it is on. */
+.setup-panel {
+    --setup-from: 22px;
+}
+
+.setup-panel[data-direction="back"] {
+    --setup-from: -22px;
+}
+
+.setup-step > *,
+.setup-play > * {
+    animation: setupLine 0.5s var(--setup-ease) both;
+}
+
+.setup-step > :nth-child(2) { animation-delay: 60ms; }
+.setup-step > :nth-child(3) { animation-delay: 120ms; }
+.setup-step > :nth-child(4) { animation-delay: 180ms; }
+.setup-step > :nth-child(n + 5) { animation-delay: 240ms; }
+
+@keyframes setupLine {
+    from {
+        opacity: 0;
+        transform: translateX(var(--setup-from));
+    }
+}
+
+.setup-step-head h2 {
+    font-family: var(--font-family-display);
+    font-size: var(--font-size-3xl);
+    font-weight: 700;
+    line-height: 1.15;
+    text-wrap: balance;
+}
+
+.setup-step h2:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+.setup-step-head p {
+    margin-top: var(--spacing-sm);
+    color: var(--text-secondary);
+    text-wrap: pretty;
+}
+
+.setup-step .form-group {
+    margin-bottom: 0;
+}
+
+.setup-step .form-input {
+    background: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+    padding-inline: var(--spacing-md);
+}
+
+.setup-step .form-input[aria-invalid="true"] {
+    border-color: var(--error);
+}
+
+.setup-step .form-hint {
+    display: block;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.setup-field-error {
+    display: block;
+    margin-top: var(--spacing-xs);
+    color: color-mix(in srgb, var(--error) 72%, var(--text-primary));
+    font-size: var(--font-size-sm);
+}
+
+/* Always in reach: when the step is taller than the window, the buttons stay
+   at the bottom of it, over a fade of the panel's own colour. The fade is
+   only there while it has something to cover (.has-more, set by wizard.js). */
+.setup-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    /* Fixed shares, so the buttons stay put whatever the language. */
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: var(--spacing-sm);
+    /* As far from what is above as every other block: the padding is for the fade. */
+    margin: calc(var(--spacing-md) * -1) calc(var(--spacing-xl) * -1) calc(var(--spacing-xl) * -1);
+    padding: var(--spacing-md) var(--spacing-xl) var(--spacing-xl);
+}
+
+.setup-actions::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+    background: linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 99%, transparent) 72%, transparent);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.has-more .setup-actions::before {
+    opacity: 1;
+}
+
+/* Where the step ends: in sight, there is nothing under the buttons. */
+.setup-step-end {
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+}
+
+.setup-actions .btn {
+    min-width: 0;
+    padding: 0 var(--spacing-sm);
+}
+
+.setup-actions .btn-primary:only-child {
+    grid-column: 1 / -1;
+}
+
+/* Language */
+
+.setup-languages {
+    display: grid;
+    gap: var(--spacing-sm);
+}
+
+.setup-language {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 56px;
+    padding: 0 var(--spacing-md);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-lg);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.setup-language input,
+.setup-logo-choice input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.setup-language rainy-icon {
+    width: 22px;
+    height: 22px;
+    color: var(--accent-light);
+    opacity: 0;
+    transform: scale(0.4);
+    transition: opacity var(--transition-fast), transform 0.35s var(--setup-ease);
+}
+
+.setup-language:hover,
+.setup-logo-choice:hover {
+    background: var(--bg-hover);
+}
+
+.setup-language:has(input:checked),
+.setup-logo-choice:has(input:checked) {
+    border-color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+
+.setup-language:has(input:checked) rainy-icon {
+    opacity: 1;
+    transform: none;
+}
+
+.setup-language:has(input:focus-visible),
+.setup-logo-choice:has(input:focus-visible),
+.setup-swatch:has(input:focus-visible) {
+    outline: 2px solid var(--accent-light);
+    outline-offset: 2px;
+}
+
+/* Soundcheck */
+
+.setup-checks {
+    list-style: none;
+    display: grid;
+    align-content: start;
+}
+
+/* Room for what is coming, so the panel does not grow line by line. */
+.setup-checks:has(.is-waiting) {
+    min-height: 18.5rem;
+}
+
+.setup-check.is-coming {
+    visibility: hidden;
+    animation: none;
+}
+
+.setup-check {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: var(--spacing-md);
+    padding-block: 0.7rem;
+    animation: setupLine 0.45s var(--setup-ease) both;
+}
+
+.setup-check + .setup-check {
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* A list is as far from its neighbours as anything else: no padding at its ends. */
+.setup-check:first-child,
+.setup-summary > div:first-child {
+    padding-top: 0;
+}
+
+.setup-check:last-child,
+.setup-summary > div:last-child {
+    padding-bottom: 0;
+}
+
+.setup-check.is-waiting {
+    display: block;
+    color: var(--text-secondary);
+}
+
+.setup-check strong,
+.setup-check span {
+    display: block;
+}
+
+.setup-check strong {
+    font-weight: 600;
+}
+
+.setup-check div span {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    overflow-wrap: anywhere;
+}
+
+.setup-check-mark {
+    width: 24px;
+    height: 24px;
+    padding: 4px;
+    border-radius: var(--radius-full);
+    color: var(--success);
+    background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.setup-check.is-note .setup-check-mark {
+    color: var(--text-secondary);
+}
+
+.setup-check.is-warn .setup-check-mark {
+    color: var(--warning);
+}
+
+.setup-check-mark rainy-icon {
+    width: 16px;
+    height: 16px;
+}
+
+.setup-checks + .setup-link {
+    align-self: flex-start;
+    margin-left: calc(var(--spacing-sm) * -1);
+}
+
+/* Easy to hit, without taking up in the layout more than its text. */
+.setup-checks + .setup-link,
+.setup-summary .setup-link {
+    margin-block: calc((1.5em - var(--hit-target)) / 2);
+}
+
+/* Music folder */
+
+.setup-path {
+    display: flex;
+    gap: var(--spacing-sm);
+}
+
+.setup-path .btn {
+    flex-shrink: 0;
+    padding: 0 var(--spacing-md);
+    font-size: var(--font-size-sm);
+}
+
+.setup-folder-status {
+    min-height: 1.5em;
+    margin-top: var(--spacing-sm);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.setup-folder-status.is-ok {
+    color: var(--text-primary);
+}
+
+.setup-folder-status.is-error {
+    color: color-mix(in srgb, var(--error) 72%, var(--text-primary));
+}
+
+.setup-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.setup-chips:has(> :not([hidden])) {
+    margin-top: var(--spacing-sm);
+}
+
+.setup-chip {
+    max-width: 100%;
+    min-height: 34px;
+    padding: 0 var(--spacing-md);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-full);
+    background: none;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+}
+
+.setup-chip:hover {
+    background: var(--bg-highlight);
+}
+
+.setup-browser {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+
+.setup-browser-path {
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--tint-4);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.setup-browser ul {
+    list-style: none;
+    height: 13rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.setup-browser button {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 100%;
+    min-height: 40px;
+    padding: 0 var(--spacing-md);
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    text-align: left;
+    cursor: pointer;
+}
+
+.setup-browser button:hover {
+    background: var(--bg-hover);
+}
+
+.setup-browser button:focus-visible {
+    outline-offset: -2px;
+    box-shadow: none;
+}
+
+.setup-browser button span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.setup-browser rainy-icon {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    color: var(--text-secondary);
+}
+
+.setup-browser .is-up rainy-icon {
+    transform: rotate(180deg);
+}
+
+.setup-browser-empty {
+    padding: var(--spacing-sm) var(--spacing-md);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.setup-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    cursor: pointer;
+}
+
+.setup-option strong,
+.setup-option small {
+    display: block;
+}
+
+.setup-option strong {
+    font-weight: 500;
+}
+
+.setup-option small {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.setup-option .toggle-switch {
+    flex-shrink: 0;
+}
+
+/* Account */
+
+.setup-password {
+    position: relative;
+}
+
+.setup-password .form-input {
+    padding-right: 6.5rem;
+}
+
+.setup-password .setup-link {
+    position: absolute;
+    inset: 0 var(--spacing-sm) 0 auto;
+}
+
+/* Look */
+
+.setup-fieldset {
+    border: none;
+    min-width: 0;
+}
+
+.setup-swatches {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+    gap: 8px;
+}
+
+.setup-swatch {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    border-radius: var(--radius-full);
+    background: var(--swatch, var(--bg-elevated));
+    cursor: pointer;
+    transition: transform 0.3s var(--setup-ease), box-shadow 0.3s var(--setup-ease);
+}
+
+.setup-swatch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.setup-swatch:hover {
+    transform: scale(1.08);
+}
+
+.setup-swatch:has(input:checked),
+.setup-swatch.is-picked {
+    box-shadow: 0 0 0 3px var(--bg-primary), 0 0 0 5px var(--text-primary), 0 0 26px 2px var(--swatch, var(--accent-primary));
+}
+
+.setup-swatch.is-picked {
+    background: var(--accent-primary);
+}
+
+.setup-swatch rainy-icon {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+}
+
+.setup-colour-name {
+    margin-top: 0.75rem;
+    font-weight: 500;
+}
+
+.setup-logos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--spacing-sm);
+}
+
+.setup-logo-choice {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    text-align: center;
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.setup-logo-choice img {
+    object-fit: cover;
+    border-radius: var(--radius-lg);
+}
+
+/* Play */
+
+.setup-summary > div {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-block: 0.85rem;
+}
+
+.setup-summary > div + div {
+    border-top: 1px solid var(--border-subtle);
+}
+
+.setup-summary dt {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.setup-summary dd {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.setup-working {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-md);
+    text-align: center;
+}
+
+.setup-working h2 {
+    font-family: var(--font-family-display);
+    font-size: var(--font-size-2xl);
+    overflow-wrap: anywhere;
+}
+
+/* The title and its line go together, as at the top of a step. */
+.setup-working h2 + p {
+    margin-top: calc(var(--spacing-sm) * -1);
+}
+
+.setup-working p:empty {
+    display: none;
+}
+
+.setup-working p {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.setup-working .btn {
+    position: sticky;
+    bottom: var(--spacing-md);
+    width: 100%;
+    margin-top: var(--spacing-sm);
+}
+
+.setup-working-hint {
+    font-size: var(--font-size-sm);
+}
+
+.setup-tasks {
+    list-style: none;
+    width: 100%;
+}
+
+.setup-tasks:empty {
+    display: none;
+}
+
+.setup-tasks li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 20px;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: 38px;
+    color: var(--text-secondary);
+    text-align: left;
+}
+
+.setup-tasks li + li {
+    border-top: 1px solid var(--border-subtle);
+}
+
+.setup-tasks .is-active {
+    color: var(--text-primary);
+}
+
+.setup-task-count {
+    font-size: var(--font-size-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+.setup-tasks rainy-icon {
+    width: 18px;
+    height: 18px;
+    color: var(--success);
+    opacity: 0;
+}
+
+.setup-tasks .is-done rainy-icon {
+    opacity: 1;
+}
+
+/* The wheel */
+
+.setup-wheel {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--setup-wheel, 156px);
+    aspect-ratio: 1;
+    margin-bottom: var(--spacing-sm);
+}
+
+.setup-wheel svg {
+    position: absolute;
+    inset: 0;
+    transform: rotate(-90deg);
+}
+
+.setup-wheel strong {
+    font-size: var(--font-size-3xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.setup-wheel circle,
+.setup-wheel path {
+    fill: none;
+    stroke-width: 8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.setup-wheel-track {
+    stroke: var(--tint-10);
+}
+
+.setup-wheel-arc {
+    stroke: var(--accent-primary);
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    filter: drop-shadow(0 0 7px var(--accent-glow));
+    transition: stroke-dashoffset 1.2s var(--setup-ease);
+}
+
+/* A glint that never stops going round: it is alive, however slow the number. */
+.setup-wheel-glint {
+    stroke: color-mix(in srgb, var(--text-primary) 78%, var(--accent-primary));
+    stroke-dasharray: 5 95;
+    transform-origin: 60px 60px;
+    animation: spin 1.9s linear infinite;
+}
+
+.setup-wheel.is-waiting .setup-wheel-glint {
+    stroke: var(--accent-primary);
+    stroke-dasharray: 26 74;
+    animation-duration: 1.1s;
+}
+
+.setup-wheel-check {
+    stroke: var(--text-primary);
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    transform: rotate(90deg);
+    transform-origin: 60px 60px;
+}
+
+.setup-wheel.is-done .setup-wheel-glint {
+    opacity: 0;
+}
+
+.setup-wheel.is-done .setup-wheel-check {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 0.5s var(--setup-ease) 0.3s;
+}
+
+/* ---- The deck, where the player bar will be ---- */
+
+.setup-deck {
+    position: fixed;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: auto minmax(7.5rem, auto) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--spacing-md);
+    height: var(--setup-deck-height);
+    padding: 0 var(--spacing-lg);
+    background: color-mix(in srgb, var(--bg-primary) 92%, transparent);
+    border-top: 1px solid var(--border-color);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition: transform 0.7s var(--setup-ease) 0.1s, visibility 0s 0.8s;
+}
+
+.is-open .setup-deck {
+    transform: none;
+    visibility: visible;
+    transition-delay: 0.1s, 0s;
+}
+
+/* Where the cover of the song will be. */
+.setup-deck-logo {
+    --setup-logo: 76px;
+    align-self: stretch;
+    display: grid;
+    justify-items: center;
+    align-items: center;
+    width: var(--setup-logo);
+}
+
+.setup-deck-logo img {
+    display: block;
+    width: 56px;
+    height: 56px;
+}
+
+/* A cut-out that ends at the shoulders: she leans on the edge of the window. */
+.setup-deck-logo .logo-anime {
+    align-self: end;
+    width: var(--setup-logo);
+    height: var(--setup-logo);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.setup-deck-title strong,
+.setup-deck-title span {
+    display: block;
+}
+
+.setup-deck-title strong {
+    font-weight: 600;
+}
+
+.setup-deck-title span {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.setup-deck ol {
+    list-style: none;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 6px;
+    max-width: 760px;
+    margin-inline: auto;
+}
+
+.setup-deck li button {
+    position: relative;
+    width: 100%;
+    min-height: var(--hit-target);
+    padding: 14px 0 0;
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+    transition: color var(--transition-fast);
+}
+
+.setup-deck li button::before,
+.setup-deck li button::after {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 0;
+    width: 100%;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background: var(--tint-15);
+}
+
+.setup-deck li button::after {
+    background: var(--accent-primary);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.7s var(--setup-ease);
+}
+
+.setup-deck li button.is-done::after {
+    transform: none;
+}
+
+.setup-deck li button[aria-current="step"] {
+    color: var(--text-primary);
+}
+
+.setup-deck li button[aria-current="step"]:not(.is-done)::after {
+    transform: scaleX(0.5);
+}
+
+.setup-deck li button:disabled {
+    cursor: default;
+    color: var(--text-tertiary);
+}
+
+.setup-deck li button:not(:disabled):hover {
+    color: var(--text-primary);
+}
+
+.setup-sound {
+    position: relative;
+    color: var(--text-primary);
+}
+
+.setup-sound rainy-icon {
+    width: 24px;
+    height: 24px;
+}
+
+.setup-sound::after {
+    content: '';
+    position: absolute;
+    width: 26px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    box-shadow: 0 2px 0 var(--bg-primary);
+    transform: rotate(45deg) scaleX(0);
+    transition: transform 0.25s var(--setup-ease);
+}
+
+.setup-sound.is-off {
+    color: var(--text-secondary);
+}
+
+.setup-sound.is-off::after {
+    transform: rotate(45deg);
+}
+
+/* ---- Going in ---- */
+
+.is-leaving .setup-panel,
+.is-leaving .setup-deck {
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 0.6s ease, transform 0.8s var(--setup-ease);
+}
+
+.setup-scene::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: var(--bg-primary);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.setup-scene.is-leaving::after {
+    opacity: 1;
+    transition: opacity 0.9s ease 1s;
+}
+
+/* ---- Small screens: the writing on top, the step under it ---- */
+
+@media (max-width: 900px) {
+    .setup-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: clamp(120px, 22dvh, 190px) auto;
+        align-items: start;
+        justify-items: center;
+        gap: var(--spacing-md);
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--setup-deck-height) + var(--spacing-md));
+    }
+
+    .setup-writing {
+        grid-area: 1 / 1;
+        width: 100%;
+        min-height: 0;
+        margin-block: 0;
+    }
+
+    .setup-panel {
+        grid-area: 2 / 1;
+        width: 100%;
+        max-width: 560px;
+        max-height: none;
+        overflow: visible;
+    }
+
+    .setup-actions {
+        bottom: var(--setup-deck-height);
+    }
+
+    .setup-working {
+        --setup-wheel: 116px;
+        gap: var(--spacing-sm);
+    }
+
+    .setup-working .btn {
+        bottom: calc(var(--setup-deck-height) + var(--spacing-md));
+        margin-top: var(--spacing-md);
+    }
+
+    .setup-wheel strong {
+        font-size: var(--font-size-2xl);
+    }
+
+    .setup-tasks li {
+        min-height: 32px;
+    }
+
+    .setup-scene:not(.is-open) .setup-layout {
+        grid-template-rows: 1fr;
+    }
+
+    .setup-deck {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 0 var(--spacing-md);
+        padding-inline: var(--spacing-md);
+    }
+
+    .setup-deck-logo {
+        --setup-logo: 68px;
+    }
+
+    /* The bars alone, along the top of the deck. */
+    .setup-deck nav {
+        position: absolute;
+        inset: 0 0 auto;
+    }
+
+    .setup-deck ol {
+        gap: 3px;
+        max-width: none;
+    }
+
+    .setup-deck li button {
+        min-height: 12px;
+        padding: 0;
+    }
+
+    .setup-deck li button::before,
+    .setup-deck li button::after {
+        top: 0;
+        height: 3px;
+        border-radius: 0;
+    }
+
+    .setup-deck li button span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+@media (max-width: 480px) {
+    .setup-step {
+        padding: var(--spacing-lg);
+    }
+
+    .setup-actions {
+        margin-inline: calc(var(--spacing-lg) * -1);
+        margin-bottom: calc(var(--spacing-lg) * -1);
+        padding-inline: var(--spacing-lg);
+        padding-bottom: var(--spacing-lg);
+    }
+
+    .setup-path {
+        flex-direction: column;
+    }
+
+    /* The name over its value, which needs the width. */
+    .setup-summary > div {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0 var(--spacing-sm);
+    }
+
+    .setup-summary dd {
+        grid-row: 2;
+    }
+
+    .setup-summary .setup-link {
+        grid-area: 1 / 2 / span 2;
+    }
+
+    .setup-path .btn {
+        min-height: var(--hit-target);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .setup-intro,
+    .setup-step > * {
+        animation-delay: 0s;
+    }
+
+    /* Still a wheel that is waiting, without going round. */
+    .setup-wheel-glint {
+        animation: none;
+    }
 }

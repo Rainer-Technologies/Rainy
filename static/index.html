@@ -149,80 +149,8 @@
         <div class="rs-line" aria-hidden="true"></div>
     </div>
 
-    <!-- Setup Wizard View -->
-    <div data-part="setup" id="setup-view" class="setup-wizard hidden">
-        <div class="setup-container">
-            <div class="setup-card slide-up">
-                <div class="setup-header">
-                    <div class="setup-logo">
-                        <img class="logo-anime" src="/icons/icon-192.png" alt="Rainy" />
-                        <img class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="Rainy" loading="lazy" />
-                    </div>
-                    <h1 data-i18n>Welcome to Rainy</h1>
-                    <p data-i18n>Let's set up your music server</p>
-                </div>
-
-                <div id="setup-error" class="error-message"></div>
-
-                <form id="setup-form">
-                    <div class="form-group">
-                        <label class="form-label" for="setup-language" data-i18n>Language</label>
-                        <div class="select-wrapper">
-                            <select id="setup-language" class="form-input"></select>
-                            <svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M7 10l5 5 5-5z" />
-                            </svg>
-                        </div>
-                        <span class="form-hint" data-i18n>Used for your account. Each user can pick their own in Settings.</span>
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label" for="setup-username" data-i18n>Username</label>
-                        <input type="text" id="setup-username" class="form-input" placeholder="Enter your username"
-                            required data-i18n-attr="placeholder">
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label" for="setup-email" data-i18n>Email</label>
-                        <input type="email" id="setup-email" class="form-input" placeholder="Enter your email" required data-i18n-attr="placeholder">
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label" for="setup-password" data-i18n>Password</label>
-                        <input type="password" id="setup-password" class="form-input" placeholder="Create a password"
-                            required minlength="8" data-i18n-attr="placeholder">
-                        <span class="form-hint" data-i18n>Must be at least 8 characters</span>
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label" for="setup-music-path" data-i18n>Music Library Path</label>
-                        <input type="text" id="setup-music-path" class="form-input"
-                            placeholder="C:\Music or /home/user/music" required data-i18n-attr="placeholder">
-                        <span class="form-hint" data-i18n>Full path to your music folder</span>
-                    </div>
-
-                    <div class="form-group setup-toggle-row">
-                        <div>
-                            <label class="form-label" for="setup-no-anime" data-i18n>No Anime</label>
-                            <span class="form-hint" data-i18n>Show a cloud instead of the anime logo. You can change this later in
-                                Settings.</span>
-                        </div>
-                        <label class="toggle-switch">
-                            <input type="checkbox" id="setup-no-anime">
-                            <span class="toggle-slider"></span>
-                        </label>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary" id="setup-submit">
-                        <span data-i18n>Complete Setup</span>
-                        <svg data-icon="arrow-forward" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z" />
-                        </svg>
-                    </button>
-                </form>
-            </div>
-        </div>
-    </div>
+    <!-- First-run setup: js/view/setup.js puts <rainy-setup> (js/setup/wizard.js) in it -->
+    <div data-part="setup" id="setup-view" class="setup-wizard hidden"></div>
 
     <!-- Login View -->
     <div data-part="login" id="login-view" class="login-container hidden">
@@ -1973,8 +1901,8 @@
                             <div class="settings-row">
                                 <div class="settings-row-info">
                                     <div class="settings-row-label" data-i18n>Analyse Song Metadata</div>
-                                    <div class="settings-row-hint" data-i18n>Fetch audio features, genre/mood tags and artist
-                                        data for every song. Runs in the background — you can keep using Rainy while it
+                                    <div class="settings-row-hint" data-i18n>Fetch missing covers, audio features, genre/mood tags
+                                        and artist data for every song. Runs in the background — you can keep using Rainy while it
                                         works. "Run" only analyses songs not done yet. <span class="sysadmin-only hidden" data-i18n>"Force"
                                         re-analyses the whole library from scratch.</span></div>
                                 </div>
