@@ -286,17 +286,15 @@
 }
 
 .fs-logo {
+    display: none;
     width: 32px;
     height: 32px;
     border-radius: var(--radius-sm);
     overflow: hidden;
-    display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: 0 4px 12px color-mix(in srgb, var(--accent-primary) 30%, transparent);
 }
-
-.no-anime .fs-logo { display: none; }
 
 .fs-logo img {
     width: 100%;
