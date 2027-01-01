@@ -49,7 +49,7 @@ Generate a session key with Docker and paste the output into `FLASK_SECRET_KEY`:
 docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-**CPU-only hosts:** remove the entire `deploy:` block under `app` in [compose.yaml](compose.yaml) before starting. It requests NVIDIA GPUs by default and prevents startup on hosts without the NVIDIA Container Toolkit. Rainy supports CPU analysis; GPU setup is optional and covered in [docs/GPU.md](docs/GPU.md).
+**CPU-only hosts:** remove the entire `deploy:` block under `app` in [compose.yaml](compose.yaml) before starting. It requests NVIDIA GPUs by default and prevents startup on hosts without the NVIDIA Container Toolkit. Also set `RAINY_TORCH=cpu` in `.env`: the image then skips about 3 GB of CUDA libraries and builds much faster. Rainy supports CPU analysis; GPU setup is optional and covered in [docs/GPU.md](docs/GPU.md).
 
 ```sh
 docker compose up --build -d
@@ -111,6 +111,7 @@ Start with [.env.example](.env.example). These are the main settings beyond the 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `RAINY_PORT` | `6969` | Host port published by Docker Compose |
+| `RAINY_TORCH` | `cu130` | PyTorch build in the Docker image: `cu130`, `cu126` or `cpu` (see [GPU setup](docs/GPU.md#docker)) |
 | `RAINY_HTTP_PORT` | `6969` | Port when running `python app.py` |
 | `RAINY_DB` | MySQL when `MYSQL_*` is configured; otherwise SQLite | Database backend (`mysql` or `sqlite`) |
 | `SQLITE_PATH` | `data/rainy.db` | SQLite file path, relative to the project root |
@@ -133,6 +134,8 @@ docker compose down           # Stop the stack; keep the database and music
 git pull                      # Get updates
 docker compose up --build -d   # Rebuild and start
 ```
+
+The first build downloads everything and is slow; later ones reuse Docker's build cache. Avoid `--no-cache` and `docker builder prune` / `docker system prune` between updates, since they throw that work away.
 
 MySQL data is stored in the `mysql_data` Docker volume. Music stays in the host folder selected by `MUSIC_LIBRARY_PATH`. For SQLite installs, preserve `data/rainy.db` (or your custom `SQLITE_PATH`). Back up the database, music folder and `.env` before updating. Avoid `docker compose down -v` unless you intend to delete the database volume.
 

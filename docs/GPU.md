@@ -82,11 +82,17 @@ startup log line is the authoritative confirmation.
 ## Docker
 
 `compose.yaml` already reserves all NVIDIA GPUs for the `app` service, which
-needs the NVIDIA Container Toolkit on the host. The image does **not** include
-`torch` by default, so add a CUDA build to the image (for example
-`pip install torch --index-url https://download.pytorch.org/whl/cu126` in the
-Dockerfile) to use the GPU; without it Rainy uses the CPU. On a host without
-the toolkit, remove the `deploy:` block from `compose.yaml`.
+needs the NVIDIA Container Toolkit on the host. The image includes PyTorch;
+`RAINY_TORCH` in `.env` picks which build:
+
+| `RAINY_TORCH` | Use it for |
+| --- | --- |
+| `cu130` (default) | Current NVIDIA GPUs |
+| `cu126` | Tesla V100 and other Volta GPUs, or an older driver |
+| `cpu` | Hosts without an NVIDIA GPU: about 3 GB less to download and a much faster build |
+
+Run `docker compose up --build -d` after changing it. On a host without the
+toolkit, also remove the `deploy:` block from `compose.yaml`.
 
 ## CPU-only servers
 

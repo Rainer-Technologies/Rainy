@@ -29,6 +29,7 @@ dj_audio/
 bin/
 .claude/
 data/
+dist/
 .remotion/
 wrapped-video/node_modules/
 wrapped-video/.bundle-cache/
