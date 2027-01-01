@@ -129,7 +129,7 @@
     {
       "name": "class no-anime",
       "values": "present or not",
-      "description": "The user hid the anime logo."
+      "description": "The user chose the cloud instead of the anime logo."
     }
   ],
   "parts": [
@@ -142,7 +142,7 @@
     {
       "part": "splash-logo",
       "selector": "[data-part~=\"splash-logo\"]",
-      "description": "The logo on the boot splash (the wordmark .rs-word shows instead in No Anime mode).",
+      "description": "The logo on the boot splash (the cloud in No Anime mode).",
       "static": true,
       "hideable": true
     },

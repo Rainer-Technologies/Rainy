@@ -97,29 +97,8 @@
     border-radius: inherit;
 }
 
-/* Animated "Rainy" wordmark: stands in for the logo in No Anime mode */
-.setup-wordmark {
-    display: none;
-    margin: 0 auto var(--spacing-lg);
-    font-size: 56px;
-    font-weight: 700;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-    background: linear-gradient(135deg, var(--text-primary) 0%, var(--accent-primary) 50%, var(--accent-light) 100%);
-    background-size: 200% 200%;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-    animation: logoFloat 3s ease-in-out infinite, wordmarkShift 4s ease infinite;
-}
-
-@keyframes wordmarkShift {
-    0%, 100% { background-position: 0% 50%; }
-    50% { background-position: 100% 50%; }
-}
-
-.no-anime .setup-logo { display: none; }
-.no-anime .setup-wordmark { display: block; }
+/* No Anime mode: the cloud is a cut-out, without the picture's frame */
+.no-anime .setup-logo { border-radius: 0; box-shadow: none; }
 
 /* "No Anime" switch on the setup form */
 .setup-toggle-row {
