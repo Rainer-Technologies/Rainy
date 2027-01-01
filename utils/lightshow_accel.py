@@ -10,6 +10,8 @@ reflect padding, same soft masks), so scores do not change.
     capability (a Tesla V100 is sm_70, which some newer PyTorch CUDA wheels no
     longer ship) and then proves itself by running HPSS on a probe array and
     matching the CPU result. Anything that fails falls back to the CPU path.
+    With several GPUs, the one with the most free memory is used, and the
+    others are tried before the CPU if it fills up.
   * CPU: the scipy median filters run on all cores (split into independent
     row/column slabs), which is much faster than librosa's single-threaded call.
 
@@ -26,10 +28,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from utils.mem_utils import gpus_by_free_memory, is_cuda_oom
+
 _LOG_PREFIX = '[lightshow-accel]'
 
 _lock = threading.Lock()
-_backend = None  # resolved once: {'device': 'cpu'|'cuda:N', 'name': str, 'note': str}
+_backend = None  # resolved once (an out-of-memory GPU can be swapped): {'device': 'cpu'|'cuda:N', 'name': str, 'note': str}
 _torch = None
 
 
@@ -236,9 +240,32 @@ def _probe_gpu(index):
     return True, name
 
 
+def _wanted_device():
+    return (os.environ.get('RAINY_LIGHTSHOW_DEVICE') or 'auto').strip().lower()
+
+
+def _pick_gpu(skip=()):
+    """Backend for the usable GPU with the most free memory, or None."""
+    want = _wanted_device()
+    count = _torch.cuda.device_count()
+    if want.startswith('cuda:') and want[5:].isdigit():
+        candidates = [int(want[5:])]
+    else:
+        candidates = list(range(count))
+    for i in candidates:
+        if i >= count:
+            _log(f'cuda:{i} does not exist ({count} device(s))')
+    for i in gpus_by_free_memory(i for i in candidates if i < count and i not in skip):
+        ok, info = _probe_gpu(i)
+        if ok:
+            return {'device': f'cuda:{i}', 'name': info, 'note': ''}
+        _log(f'cuda:{i} not usable: {info}')
+    return None
+
+
 def _select_backend():
     global _torch
-    want = (os.environ.get('RAINY_LIGHTSHOW_DEVICE') or 'auto').strip().lower()
+    want = _wanted_device()
     cpu = {'device': 'cpu', 'name': f'CPU x{_cpu_threads()} threads', 'note': ''}
     if want == 'cpu':
         return {**cpu, 'note': 'forced by RAINY_LIGHTSHOW_DEVICE=cpu'}
@@ -249,28 +276,10 @@ def _select_backend():
         _torch = torch
         if not torch.cuda.is_available():
             return {**cpu, 'note': 'no CUDA GPU visible to PyTorch'}
-        count = torch.cuda.device_count()
     except Exception as e:  # noqa: BLE001
         return {**cpu, 'note': f'PyTorch unavailable ({type(e).__name__}); pip install torch for GPU speed-up'}
 
-    if want.startswith('cuda:') and want[5:].isdigit():
-        candidates = [int(want[5:])]
-    else:
-        candidates = list(range(count))
-    good = []
-    for i in candidates:
-        if i >= count:
-            _log(f'cuda:{i} does not exist ({count} device(s))')
-            continue
-        ok, info = _probe_gpu(i)
-        if ok:
-            good.append((torch.cuda.get_device_properties(i).total_memory, i, info))
-        else:
-            _log(f'cuda:{i} not usable: {info}')
-    if not good:
-        return {**cpu, 'note': 'no usable GPU, falling back to CPU'}
-    _, i, name = max(good)
-    return {'device': f'cuda:{i}', 'name': name, 'note': ''}
+    return _pick_gpu() or {**cpu, 'note': 'no usable GPU, falling back to CPU'}
 
 
 def get_backend():
@@ -286,6 +295,19 @@ def get_backend():
                 _log(f"analysis device: {_backend['device']} ({_backend['name']})"
                      + (f" — {_backend['note']}" if _backend['note'] else ''))
     return _backend
+
+
+def _switch_gpu(full):
+    """Move to another GPU when the ones in ``full`` ran out of memory.
+    Returns the new backend, or None when there is no other usable GPU."""
+    global _backend
+    with _lock:
+        backend = _pick_gpu(skip=full)
+        if backend is not None:
+            _backend = backend
+    if backend is not None:
+        _log(f"GPU out of memory, switching to {backend['device']} ({backend['name']})")
+    return backend
 
 
 def _disable_gpu(reason):
@@ -306,18 +328,22 @@ def hpss(S, kernel_size=(17, 31)):
         from librosa.decompose import hpss as _librosa_hpss
         return _librosa_hpss(S, kernel_size=kernel_size)
     be = get_backend()
-    if be['device'] != 'cpu':
+    full = set()  # GPUs that ran out of memory on this track
+    while be is not None and be['device'] != 'cpu':
         try:
             return _hpss_gpu(S, win_harm, win_perc, be['device'])
         except Exception as e:  # noqa: BLE001
-            if isinstance(e, getattr(_torch.cuda, 'OutOfMemoryError', ())):
-                _log('GPU out of memory on this track, using CPU for it')
-            else:
+            if not is_cuda_oom(e):
                 _disable_gpu(f'{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ""}')
+                break
+            full.add(int(be['device'].split(':')[1]))
         finally:
             try:
                 if _torch is not None:
                     _torch.cuda.empty_cache()
             except Exception:  # noqa: BLE001
                 pass
+        be = _switch_gpu(full)
+        if be is None:
+            _log('GPU out of memory on this track, using CPU for it')
     return _hpss_cpu(S, win_harm, win_perc)

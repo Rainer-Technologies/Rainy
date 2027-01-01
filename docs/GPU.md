@@ -27,9 +27,16 @@ A GPU is used only if it passes both checks:
 2. **Self-test.** HPSS is run on a small probe array on the GPU and compared with
    the CPU result. A GPU that loads but fails or returns different numbers is skipped.
 
-If several GPUs pass, the one with the most memory is used. At runtime, an
-out-of-memory error falls back to CPU for that track only; any other GPU error
-turns the GPU off for the rest of the process. Either way analysis continues.
+With several GPUs, Rainy uses the one with the most **free** memory, so a GPU
+that other programs are filling is avoided. At runtime, an out-of-memory error
+moves the analysis to the next GPU, and to the CPU for that track only if none
+has room; any other GPU error turns the GPU off for the rest of the process.
+Either way analysis continues. Analysis runs in a separate process that closes
+after about three minutes without work, and the GPU is chosen again when it
+restarts.
+
+Lyrics alignment (Whisper) picks its GPU the same way. Comparing free memory
+needs a CUDA build of PyTorch; without one it tries the GPUs in order.
 
 ## Setup (any NVIDIA GPU)
 
@@ -107,7 +114,7 @@ Set in `.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RAINY_LIGHTSHOW_DEVICE` | `auto` | `auto`, `cpu` (never use the GPU), `cuda` (first usable GPU), or `cuda:N` (a specific GPU) |
+| `RAINY_LIGHTSHOW_DEVICE` | `auto` | `auto`, `cpu` (never use the GPU), `cuda` (the usable GPU with the most free memory), or `cuda:N` (a specific GPU) |
 | `RAINY_LIGHTSHOW_THREADS` | cores, max 8 | CPU worker threads for the CPU path |
 
 ## Troubleshooting
@@ -118,4 +125,5 @@ Set in `.env`:
 | `PyTorch unavailable` | `torch` not installed (optional) |
 | `… is sm_XX but this PyTorch build only has …` | The torch build lacks kernels for that GPU; install a build that lists its `sm_XX` |
 | `failed the self-test` | Kernel or driver problem on that GPU; update the driver or try another torch build |
-| `GPU out of memory on this track` | Very long track; that track used CPU. Nothing to do |
+| `GPU out of memory, switching to …` | That GPU filled up; another one took over. Nothing to do |
+| `GPU out of memory on this track` | No GPU had room (very long track or busy GPUs); that track used CPU. Nothing to do |
