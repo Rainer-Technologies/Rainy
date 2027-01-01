@@ -647,9 +647,11 @@ def search_metadata():
 def apply_metadata(song_id):
     """Apply selected metadata to a song."""
     try:
-        from utils.metadata import MetadataSearcher
+        from utils.metadata import MetadataSearcher, safe_cover_url
         
         data = request.get_json()
+        if data.get('cover_url') and not safe_cover_url(data['cover_url']):
+            return jsonify({'error': 'Unsupported cover URL'}), 400
         
         # Get the song to verify it exists
         song = SongModel.get_song_by_id(song_id)
@@ -1113,7 +1115,9 @@ def import_playlist_precheck():
         playlist_name = None
         try:
             if source == 'youtube':
-                from utils.youtube import YouTubeDownloader
+                from utils.youtube import YouTubeDownloader, youtube_playlist_url
+                if not youtube_playlist_url(url):
+                    return jsonify({'error': 'Invalid YouTube playlist URL'}), 400
                 music_path = SettingsModel.get_music_path()
                 downloader = YouTubeDownloader(music_path)
                 info = downloader._extract_playlist_info(url)

@@ -15,6 +15,19 @@ def _can_manage(pl):
     return pl['owner_user_id'] == get_current_user_id()
 
 
+def _source_url_error(source, url):
+    """Why url can't be synced as a playlist of source, or None if it can."""
+    if source == 'youtube':
+        from utils.youtube import youtube_playlist_url
+        if not youtube_playlist_url(url):
+            return 'Invalid YouTube playlist URL (expected list= parameter)'
+    elif source == 'spotify':
+        from utils.spotify import SpotifyImporter
+        if not SpotifyImporter().parse_playlist_id(url):
+            return 'Invalid Spotify playlist URL'
+    return None
+
+
 def _serialize(row):
     if not row:
         return None
@@ -88,13 +101,9 @@ def create_sync():
     if existing:
         return jsonify({'error': 'This playlist already has a sync. Delete the existing one first.'}), 400
 
-    # Basic URL validation
-    if source == 'youtube' and 'list=' not in url and 'playlist' not in url.lower():
-        return jsonify({'error': 'Invalid YouTube playlist URL (expected list= parameter)'}), 400
-    if source == 'spotify':
-        from utils.spotify import SpotifyImporter
-        if not SpotifyImporter().parse_playlist_id(url):
-            return jsonify({'error': 'Invalid Spotify playlist URL'}), 400
+    url_error = _source_url_error(source, url)
+    if url_error:
+        return jsonify({'error': url_error}), 400
 
     try:
         sync_id = PlaylistSyncModel.create(playlist_id, source, url, interval_hours, sync_mode, enabled)
@@ -138,6 +147,11 @@ def update_sync(sync_id):
         fields['source'] = data['source']
     if not fields:
         return jsonify({'error': 'No valid fields to update'}), 400
+    if 'url' in fields or 'source' in fields:
+        url_error = _source_url_error(fields.get('source', row['source']),
+                                      fields.get('url', row['url']))
+        if url_error:
+            return jsonify({'error': url_error}), 400
     try:
         PlaylistSyncModel.update(sync_id, **fields)
         updated = PlaylistSyncModel.get(sync_id)
