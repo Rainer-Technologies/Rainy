@@ -5,10 +5,55 @@ Provides song metadata search from YouTube Music
 
 from ytmusicapi import YTMusic
 import requests
+import io
 import os
 import hashlib
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+
+# Where YouTube Music serves artwork from. Cover URLs come from the client, so
+# the server downloads from nowhere else: an arbitrary address would let any
+# account read the host's internal network through it.
+COVER_HOSTS = ('googleusercontent.com', 'ggpht.com', 'ytimg.com', 'img.youtube.com')
+MAX_COVER_BYTES = 10 * 1024 * 1024
+
+
+def safe_cover_url(url):
+    """The address to download a cover from, or None if it isn't YouTube Music artwork."""
+    if not isinstance(url, str):
+        return None
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return None
+    host = parts.netloc.lower()
+    # A bare host name only: with a port, credentials or a backslash, urllib
+    # and requests can disagree on which host the URL names.
+    if parts.scheme != 'https' or not re.fullmatch(r'[a-z0-9.-]+', host):
+        return None
+    if not any(host == h or host.endswith(f'.{h}') for h in COVER_HOSTS):
+        return None
+    return parts.geturl()
+
+
+def _fetch_cover(url):
+    """The bytes of the image at url (see safe_cover_url). Raises if it isn't one."""
+    from PIL import Image
+
+    # No redirects: they could lead away from the allowed hosts.
+    with requests.get(url, timeout=10, stream=True, allow_redirects=False) as response:
+        if response.status_code != 200:
+            raise ValueError(f'HTTP {response.status_code}')
+        data = bytearray()
+        for chunk in response.iter_content(64 * 1024):
+            data += chunk
+            if len(data) > MAX_COVER_BYTES:
+                raise ValueError('the image is too large')
+    with Image.open(io.BytesIO(data), formats=('JPEG', 'PNG', 'WEBP', 'GIF')) as img:
+        img.verify()
+    return bytes(data)
 
 
 
@@ -225,15 +270,17 @@ class MetadataSearcher:
             filename: Optional filename (without extension). If not provided, will use hash of URL.
             
         Returns:
-            Path to saved file, or None if download failed
+            Path to saved file, or None if download failed or the URL isn't
+            YouTube Music artwork
         """
+        url = safe_cover_url(url)
         if not url:
             return None
             
         try:
             # Ensure we're downloading high-resolution images
             # Modify YouTube Music thumbnail URLs to request larger size
-            download_url = resize_google_cover(url, size=1200)
+            image = _fetch_cover(resize_google_cover(url, size=1200))
             
             # Create covers directory if it doesn't exist
             covers_dir = os.path.join(save_dir, 'covers')
@@ -252,11 +299,8 @@ class MetadataSearcher:
             
             filepath = os.path.join(covers_dir, f"{filename}{ext}")
             
-            # Download the image
-            with requests.get(download_url, timeout=10) as response:
-                response.raise_for_status()
-                with open(filepath, 'wb') as f:
-                    f.write(response.content)
+            with open(filepath, 'wb') as f:
+                f.write(image)
             
             # Return relative path from save_dir
             return os.path.join('covers', f"{filename}{ext}")

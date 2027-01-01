@@ -5,8 +5,54 @@ import re
 import time
 import hashlib
 import requests
+from urllib.parse import parse_qs, urlsplit
 
 from utils import ytdlp_manager as ytdlp
+
+# yt-dlp is only ever used for YouTube here. Without this, its generic
+# extractor would fetch any address it is given, the local network included.
+YOUTUBE_EXTRACTORS = ['youtube.*']
+
+_YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'}
+
+
+def youtube_playlist_url(url):
+    """The address of the YouTube (Music) playlist that url links to, or None.
+
+    Playlist links come from users, so the address is rebuilt from the ids in
+    the link instead of being passed on as it was typed.
+    """
+    if not isinstance(url, str):
+        return None
+    url = url.strip()
+    if not re.match(r'[a-z][a-z0-9+.-]*://', url, re.IGNORECASE):
+        url = f'https://{url}'  # "youtube.com/playlist?list=..."
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ('http', 'https'):
+        return None
+
+    query = parse_qs(parts.query)
+    path = parts.path.rstrip('/')
+    playlist_id = query.get('list', [''])[0]
+    video_id = query.get('v', [''])[0]
+    if host in ('youtu.be', 'www.youtu.be'):
+        host, video_id = 'www.youtube.com', path[1:]
+    elif host not in _YOUTUBE_HOSTS or path not in ('/playlist', '/watch'):
+        return None
+    elif path == '/playlist':
+        video_id = ''
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', playlist_id):
+        return None
+    if not video_id:
+        return f'https://{host}/playlist?list={playlist_id}'
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', video_id):
+        return None
+    # Kept: some lists (YouTube's own mixes) only open from one of their videos.
+    return f'https://{host}/watch?v={video_id}&list={playlist_id}'
 
 
 class YouTubeDownloader:
@@ -29,7 +75,7 @@ class YouTubeDownloader:
 
     @staticmethod
     def _do_download(ydl_opts, urls):
-        with ytdlp.YoutubeDL(ydl_opts) as ydl:
+        with ytdlp.YoutubeDL({**ydl_opts, 'allowed_extractors': YOUTUBE_EXTRACTORS}) as ydl:
             # Blank `genre` before FFmpegMetadata runs. With no genre, yt-dlp
             # falls back to the video's YouTube category ("People & Blogs",
             # "Education", ...) or even its hashtags and writes that as the
@@ -110,6 +156,7 @@ class YouTubeDownloader:
         """
         if ydl_opts is None:
             ydl_opts = {'quiet': True, 'no_warnings': True}
+        ydl_opts = {**ydl_opts, 'allowed_extractors': YOUTUBE_EXTRACTORS}
 
         def run():
             with ytdlp.YoutubeDL(ydl_opts) as ydl:
@@ -472,6 +519,10 @@ class YouTubeDownloader:
     
     def _extract_playlist_info(self, url):
         """Extract playlist title and video entries from a playlist URL."""
+        url = youtube_playlist_url(url)
+        if not url:
+            print("Error extracting playlist info: not a YouTube playlist URL")
+            return None
         try:
             ydl_opts = {
                 'quiet': True,
