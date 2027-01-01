@@ -804,6 +804,10 @@ class Database:
         # the "analyse unanalysed songs" job can skip already-processed tracks.
         cls._add_column(cursor, 'songs', 'enriched_at', 'TIMESTAMP NULL')
 
+        # Migration: when a cover was last looked up for a song that came
+        # without one, so that it is looked up once (utils/cover_finder.py).
+        cls._add_column(cursor, 'songs', 'cover_checked_at', 'TIMESTAMP NULL')
+
         # Enrichment jobs — background queue for metadata enrichment
         # (librosa audio analysis + Last.fm tags + MusicBrainz IDs).
         # Mirrors the import_jobs pattern but is kept separate so enrichment

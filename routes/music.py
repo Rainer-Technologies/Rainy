@@ -2008,6 +2008,17 @@ def enrichment_status():
     })
 
 
+@music_bp.route('/processing', methods=['GET'])
+@require_sysadmin
+def processing_progress():
+    """How far covers, lyrics, light shows and analysis are (for polling)."""
+    try:
+        from utils.library_processing import library_progress
+        return jsonify({'success': True, **library_progress()})
+    except Exception:
+        return server_error()
+
+
 @music_bp.route('/artists/scrape-descriptions', methods=['POST'])
 @require_sysadmin
 def scrape_all_artist_descriptions():
