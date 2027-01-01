@@ -251,7 +251,7 @@ Attributes on `<html>` say what the app is doing, so a theme can follow it: `htm
 | `data-fullscreen` | `true`, `false` | The full player is open. |
 | `data-settings` | `true`, `false` | Settings is open. |
 | `data-sidebar` | `open`, `collapsed` | Whether the sidebar is folded to icons. |
-| `class no-anime` | present or not | The user hid the anime logo. |
+| `class no-anime` | present or not | The user chose the cloud instead of the anime logo. |
 
 ## Icons
 

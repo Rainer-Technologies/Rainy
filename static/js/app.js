@@ -4430,7 +4430,7 @@ export class RainyApp {
         this.syncAccentPicker();
     }
 
-    /** Hide the anime logo everywhere and show the animated Rainy wordmark instead. */
+    /** Show the cloud instead of the anime logo, and the animated wordmark alone in the header. */
     applyNoAnime(enabled) {
         document.documentElement.classList.toggle('no-anime', !!enabled);
         // Mirrored locally so the boot splash and login screen match before the user is loaded

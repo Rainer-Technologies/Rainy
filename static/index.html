@@ -35,7 +35,7 @@
                 var accentFg = localStorage.getItem('rainy-accent-fg');
                 if (accentFg) document.documentElement.style.setProperty('--text-on-accent', accentFg);
             }
-            // "No anime" mode: swap the mascot logo for the animated Rainy wordmark everywhere.
+            // "No anime" mode: swap the mascot logo for the cloud, or for the wordmark alone where the name is next to it.
             if (localStorage.getItem('rainy-no-anime') === '1') document.documentElement.classList.add('no-anime');
         } catch (e) { document.documentElement.classList.add('rs-skip'); }
         // The UI theme this device wore last time, on before first paint (js/theme/host.js takes
@@ -107,19 +107,8 @@
                 border-radius: inherit; background: var(--accent-primary, #3d7dc4);
                 animation: rs-slide 1.5s cubic-bezier(.65, 0, .35, 1) infinite;
             }
-            #rainy-splash .rs-word {
-                display: none; font: 700 44px/1.1 var(--font-family-display, var(--font-family, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif));
-                letter-spacing: -0.02em;
-                background: linear-gradient(135deg, var(--text-primary, #fff) 0%, var(--accent-primary, #3d7dc4) 50%, color-mix(in srgb, var(--accent-primary, #3d7dc4) 45%, var(--text-primary, #fff)) 100%);
-                background-size: 200% 200%; -webkit-background-clip: text; background-clip: text;
-                -webkit-text-fill-color: transparent;
-                animation: rs-fade .5s ease both, rs-shift 3s ease infinite;
-            }
-            .no-anime #rainy-splash img { display: none; }
-            .no-anime #rainy-splash .rs-word { display: block; }
-            .no-anime #rainy-splash .rs-line { width: 120px; }
+            .no-anime #rainy-splash img { border-radius: 0; }
             @keyframes rs-fade { from { opacity: 0; } to { opacity: 1; } }
-            @keyframes rs-shift { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
             @keyframes rs-slide { from { transform: translateX(-100%); } to { transform: translateX(263%); } }
             @media (prefers-reduced-motion: reduce) {
                 #rainy-splash *, #rainy-splash *::after { animation: none !important; }
@@ -155,8 +144,8 @@
 <body>
     <!-- Boot splash: removed by the script at the end of <body> once the app is ready -->
     <div data-part="splash" id="rainy-splash" role="status" aria-live="polite" aria-label="Loading Rainy" data-i18n-attr="aria-label">
-        <img data-part="splash-logo" src="/icons/icon-192.png" alt="" width="88" height="88" decoding="async" fetchpriority="high">
-        <span class="rs-word" aria-hidden="true">Rainy</span>
+        <img data-part="splash-logo" class="logo-anime" src="/icons/icon-192.png" alt="" width="88" height="88" decoding="async" fetchpriority="high">
+        <img data-part="splash-logo" class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="" width="88" height="88" loading="lazy">
         <div class="rs-line" aria-hidden="true"></div>
     </div>
 
@@ -166,9 +155,9 @@
             <div class="setup-card slide-up">
                 <div class="setup-header">
                     <div class="setup-logo">
-                        <img src="/icons/icon-192.png" alt="Rainy" />
+                        <img class="logo-anime" src="/icons/icon-192.png" alt="Rainy" />
+                        <img class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="Rainy" loading="lazy" />
                     </div>
-                    <div class="setup-wordmark" aria-hidden="true">Rainy</div>
                     <h1 data-i18n>Welcome to Rainy</h1>
                     <p data-i18n>Let's set up your music server</p>
                 </div>
@@ -215,8 +204,8 @@
                     <div class="form-group setup-toggle-row">
                         <div>
                             <label class="form-label" for="setup-no-anime" data-i18n>No Anime</label>
-                            <span class="form-hint" data-i18n>Hide the anime logo and show only the Rainy wordmark. You can change
-                                this later in Settings.</span>
+                            <span class="form-hint" data-i18n>Show a cloud instead of the anime logo. You can change this later in
+                                Settings.</span>
                         </div>
                         <label class="toggle-switch">
                             <input type="checkbox" id="setup-no-anime">
@@ -241,9 +230,9 @@
             <div class="setup-card slide-up">
                 <div class="setup-header">
                     <div class="setup-logo">
-                        <img src="/icons/icon-192.png" alt="Rainy" />
+                        <img class="logo-anime" src="/icons/icon-192.png" alt="Rainy" />
+                        <img class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="Rainy" loading="lazy" />
                     </div>
-                    <div class="setup-wordmark" aria-hidden="true">Rainy</div>
                     <h1 data-i18n>Welcome Back</h1>
                     <p data-i18n>Sign in to your music library</p>
                 </div>
@@ -1343,8 +1332,7 @@
                             <div class="settings-row">
                                 <div class="settings-row-info">
                                     <div class="settings-row-label" data-i18n>No Anime</div>
-                                    <div class="settings-row-hint" data-i18n>Hide the anime logo and show only the animated Rainy
-                                        wordmark</div>
+                                    <div class="settings-row-hint" data-i18n>Show a cloud instead of the anime logo</div>
                                 </div>
                                 <div class="settings-row-control">
                                     <label class="toggle-switch">
