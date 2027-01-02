@@ -1502,13 +1502,11 @@ def spotify_import():
         if not results:
             return jsonify({'error': f'No YouTube Music match found for "{title}" by {artist}'}), 404
 
-        best = max(results, key=lambda r: _spotify_match_score(title, artist, r))
-        video_id = best.get('videoId')
+        from utils.import_jobs import download_best_spotify_match
+        downloader = YouTubeDownloader(music_path)
+        video_id, result = download_best_spotify_match(downloader, title, artist, results)
         if not video_id:
             return jsonify({'error': 'No playable match found on YouTube Music'}), 404
-
-        downloader = YouTubeDownloader(music_path)
-        result = downloader.download(f'https://www.youtube.com/watch?v={video_id}')
 
         if not result.get('success'):
             return jsonify({'error': result.get('error', 'Download failed')}), 400
@@ -1625,16 +1623,9 @@ def _stream_spotify_tracks_import(playlist_name, tracks, music_path, conflict_mo
                 failed_count += 1
                 continue
 
-            best = max(results, key=lambda r: _spotify_match_score(title, artist, r))
-            video_id = best.get('videoId')
-            if not video_id:
-                failed_count += 1
-                continue
-
-            video_url = f'https://www.youtube.com/watch?v={video_id}'
-            song_result = downloader.download(video_url)
-
-            if not song_result.get('success') or not song_result.get('file_path'):
+            from utils.import_jobs import download_best_spotify_match
+            video_id, song_result = download_best_spotify_match(downloader, title, artist, results)
+            if not video_id or not song_result.get('success') or not song_result.get('file_path'):
                 failed_count += 1
                 continue
 
@@ -2425,6 +2416,70 @@ def _preview_cache_set(video_id, stream_url, now=None):
             _PREVIEW_URL_CACHE.popitem(last=False)
 
 
+def _extract_preview_stream_url(video_id, *, max_attempts=3):
+    """Extract a direct audio stream URL for a YouTube video, falling back to
+    configured YouTube cookies if YouTube asks for age confirmation / login."""
+    from utils import ytdlp_manager as yt_dlp
+    from utils import youtube_cookies
+    from utils.youtube import YOUTUBE_EXTRACTORS
+
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    base_opts = {
+        'format': 'bestaudio/best',
+        'quiet': True,
+        'no_warnings': True,
+        'allowed_extractors': YOUTUBE_EXTRACTORS,
+    }
+    use_cookies = youtube_cookies.should_use_by_default()
+    last_error = None
+    attempt = 0
+    limit = max_attempts
+    while attempt < limit:
+        attempt += 1
+        ydl_opts = dict(base_opts)
+        if use_cookies:
+            buf = youtube_cookies.cookiefile_buffer()
+            if buf is not None:
+                ydl_opts['cookiefile'] = buf
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+                stream_url = info.get('url') if info else None
+            if stream_url:
+                if use_cookies:
+                    youtube_cookies.record_success()
+                return stream_url, None
+            last_error = 'No playable audio stream URL returned'
+        except Exception as e:
+            last_error = str(e)
+            if (
+                not use_cookies
+                and youtube_cookies.should_retry_with_cookies(last_error)
+                and youtube_cookies.has_cookies()
+            ):
+                print(f"⚠️  YouTube preview requires authentication — retrying with configured YouTube cookies…")
+                use_cookies = True
+                limit += 1
+                continue
+            if use_cookies and youtube_cookies.should_retry_with_cookies(last_error):
+                youtube_cookies.record_auth_failure(last_error)
+                if youtube_cookies.is_age_restricted_error(last_error):
+                    break
+            if (
+                not use_cookies
+                and youtube_cookies.is_age_restricted_error(last_error)
+                and not youtube_cookies.has_cookies()
+            ):
+                break
+        if attempt < limit:
+            delay = 2 * (2 ** (attempt - 1))
+            print(f"⚠️  YouTube preview extraction failed (attempt {attempt}/{limit}): {last_error}")
+            time.sleep(delay)
+        else:
+            print(f"❌ YouTube preview extraction failed after {attempt} attempts: {last_error}")
+    return None, last_error
+
+
 @music_bp.route('/discover/preview/<video_id>', methods=['GET'])
 @require_auth
 def discover_preview(video_id):
@@ -2434,7 +2489,6 @@ def discover_preview(video_id):
     URL is cached briefly so seeking doesn't re-run the (slow) yt-dlp
     extraction on every byte-range request.
     """
-    from utils import ytdlp_manager as yt_dlp
     import requests
     from flask import Response
 
@@ -2449,28 +2503,7 @@ def discover_preview(video_id):
             try:
                 stream_url = _preview_cache_get(video_id)
                 if not stream_url:
-                    url = f"https://www.youtube.com/watch?v={video_id}"
-                    ydl_opts = {
-                        'format': 'bestaudio/best',
-                        'quiet': True,
-                        'no_warnings': True,
-                    }
-                    last_error = None
-                    for attempt in range(1, 4):
-                        try:
-                            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                                info = ydl.extract_info(url, download=False)
-                                stream_url = info.get('url')
-                            break
-                        except Exception as e:
-                            last_error = str(e)
-                            if attempt < 3:
-                                delay = 2 * (2 ** (attempt - 1))
-                                print(f"⚠️  YouTube preview extraction failed (attempt {attempt}/3): {last_error}")
-                                time.sleep(delay)
-                            else:
-                                print(f"❌ YouTube preview extraction failed after 3 attempts: {last_error}")
-
+                    stream_url, last_error = _extract_preview_stream_url(video_id, max_attempts=3)
                     if not stream_url:
                         return jsonify({'error': f'Failed to extract stream URL: {last_error}'}), 404
 
@@ -2501,13 +2534,7 @@ def discover_preview(video_id):
                 else:
                     with _PREVIEW_URL_CACHE_LOCK:
                         _PREVIEW_URL_CACHE.pop(video_id, None)
-                    try:
-                        with yt_dlp.YoutubeDL({'format': 'bestaudio/best', 'quiet': True, 'no_warnings': True}) as ydl:
-                            new_stream_url = ydl.extract_info(
-                                f"https://www.youtube.com/watch?v={video_id}",
-                                download=False).get('url')
-                    except Exception:
-                        pass
+                    new_stream_url, _ = _extract_preview_stream_url(video_id, max_attempts=1)
                     if new_stream_url:
                         _preview_cache_set(video_id, new_stream_url)
             finally:
@@ -3118,6 +3145,124 @@ def ytdlp_update():
     if last.get('error') and not last.get('ok'):
         return jsonify({'success': False, 'error': last['error'], 'ytdlp': st}), 500
     return jsonify({'success': True, 'ytdlp': st})
+
+
+@music_bp.route('/youtube-cookies', methods=['GET'])
+@require_sysadmin
+def get_youtube_cookies_status():
+    """Safe metadata about configured YouTube cookies (never returns raw cookies)."""
+    from utils import youtube_cookies
+    resp = jsonify({'success': True, 'cookies': youtube_cookies.status()})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@music_bp.route('/youtube-cookies', methods=['POST'])
+@require_sysadmin
+def save_youtube_cookies():
+    """Upload or paste a Netscape cookies.txt for age-restricted YouTube tracks."""
+    from utils import youtube_cookies
+
+    raw_text = None
+    mode = None
+    if 'file' in request.files:
+        uploaded = request.files['file']
+        raw_bytes = uploaded.stream.read(youtube_cookies.MAX_RAW_BYTES + 1)
+        if len(raw_bytes) > youtube_cookies.MAX_RAW_BYTES:
+            return jsonify({'success': False, 'error': 'Cookie file is too large (maximum 5 MB).'}), 400
+        raw_text = raw_bytes.decode('utf-8', errors='replace')
+        mode = (request.form.get('mode') or '').strip() or None
+    else:
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Invalid request payload.'}), 400
+        raw_text = data.get('cookies')
+        mode = (data.get('mode') or '').strip() or None
+
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return jsonify({'success': False, 'error': 'Please upload or paste a cookies.txt file.'}), 400
+
+    try:
+        res = youtube_cookies.save_cookies(raw_text, mode=mode)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception:
+        return server_error()
+
+    resp = jsonify({
+        'success': True,
+        'cookie_count': res['cookie_count'],
+        'dropped_count': res['dropped_count'],
+        'cookies': res['status'],
+    })
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@music_bp.route('/youtube-cookies', methods=['PATCH'])
+@require_sysadmin
+def update_youtube_cookies_mode():
+    """Switch YouTube cookies mode between 'fallback' and 'always'."""
+    from utils import youtube_cookies
+
+    data = request.get_json(silent=True) or {}
+    mode = (data.get('mode') or '').strip() if isinstance(data, dict) else ''
+    try:
+        st = youtube_cookies.set_mode(mode)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception:
+        return server_error()
+    resp = jsonify({'success': True, 'cookies': st})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@music_bp.route('/youtube-cookies', methods=['DELETE'])
+@require_sysadmin
+def delete_youtube_cookies():
+    """Remove stored YouTube cookies from the database."""
+    from utils import youtube_cookies
+
+    try:
+        st = youtube_cookies.delete_cookies()
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    except Exception:
+        return server_error()
+    resp = jsonify({'success': True, 'cookies': st})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@music_bp.route('/youtube-cookies/test', methods=['POST'])
+@require_sysadmin
+def test_youtube_cookies():
+    """Test configured YouTube cookies (session check or optional YouTube URL)."""
+    from utils import youtube_cookies
+
+    data = request.get_json(silent=True) or {}
+    test_url = (data.get('url') or '').strip() if isinstance(data, dict) else ''
+    try:
+        res = youtube_cookies.test_cookies(test_url=test_url or None)
+    except Exception:
+        return server_error()
+
+    payload = {
+        'success': bool(res.get('ok')),
+        'cookies': res.get('status'),
+    }
+    if res.get('account'):
+        payload['account'] = res['account']
+    if res.get('title'):
+        payload['title'] = res['title']
+    if res.get('verified_url'):
+        payload['verified_url'] = True
+    if res.get('error'):
+        payload['error'] = res['error']
+    resp = jsonify(payload)
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp, (200 if res.get('ok') else 400)
 
 
 def _parse_lrc(lrc_text):

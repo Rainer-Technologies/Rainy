@@ -26,6 +26,7 @@ def test_detects_outdated_errors(msg):
 @pytest.mark.parametrize('msg', [
     'ERROR: [youtube] abc: Private video. Sign in if you have access to the video',
     'ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader',
+    'ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.',
     'Invalid YouTube URL',
 ])
 def test_ignores_unrelated_errors(msg):

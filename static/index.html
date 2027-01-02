@@ -2144,6 +2144,86 @@
                             </div>
                         </div>
 
+                        <div class="settings-card" id="yt-cookies-card">
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <div class="settings-row-label" data-i18n>YouTube Authentication (Cookies)</div>
+                                    <div class="settings-row-hint" data-i18n>Optional Netscape cookies.txt from a signed-in 18+ YouTube account to download and preview age-restricted tracks. Only YouTube/Google session cookies are kept and stored encrypted.</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <span class="settings-status-pill off" id="yt-cookies-pill" data-i18n>Not configured</span>
+                                </div>
+                            </div>
+
+                            <div class="settings-scan-status yt-cookies-status" id="yt-cookies-status">
+                                <div class="settings-scan-row">
+                                    <span class="settings-scan-label" data-i18n>Status:</span>
+                                    <span class="settings-scan-value" id="yt-cookies-state" data-i18n>Not configured</span>
+                                </div>
+                                <div class="settings-scan-row hidden" id="yt-cookies-account-row">
+                                    <span class="settings-scan-label" data-i18n>Account:</span>
+                                    <span class="settings-scan-value" id="yt-cookies-account">--</span>
+                                </div>
+                                <div class="settings-scan-row hidden" id="yt-cookies-updated-row">
+                                    <span class="settings-scan-label" data-i18n>Last updated:</span>
+                                    <span class="settings-scan-value" id="yt-cookies-updated">--</span>
+                                </div>
+                                <div class="settings-scan-row hidden" id="yt-cookies-used-row">
+                                    <span class="settings-scan-label" data-i18n>Last verified / used:</span>
+                                    <span class="settings-scan-value" id="yt-cookies-used">--</span>
+                                </div>
+                            </div>
+
+                            <div class="yt-cookies-alert hidden" id="yt-cookies-alert" role="alert"></div>
+
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <label class="settings-row-label" for="yt-cookies-mode" data-i18n>When to use cookies</label>
+                                    <div class="settings-row-hint" data-i18n>Fallback keeps normal requests anonymous and only sends cookies when YouTube asks to confirm age or sign in.</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <select class="settings-text-input yt-cookies-select" id="yt-cookies-mode">
+                                        <option value="fallback" data-i18n>Only when required (recommended)</option>
+                                        <option value="always" data-i18n>All YouTube requests</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <details class="yt-cookies-guide">
+                                <summary data-i18n>How to export cookies without them expiring quickly</summary>
+                                <ol class="yt-cookies-steps">
+                                    <li data-i18n-html>Open a <strong>Private / Incognito</strong> browser window and sign in to a <strong>secondary 18+ verified</strong> YouTube account.</li>
+                                    <li data-i18n-html>In that same window, open <code>https://www.youtube.com/robots.txt</code> and close the YouTube tab.</li>
+                                    <li data-i18n-html>Export cookies in <strong>Netscape (cookies.txt)</strong> format using a browser extension, then close the Private window immediately so the browser never rotates the session.</li>
+                                    <li data-i18n>Upload the file or paste its contents below.</li>
+                                </ol>
+                            </details>
+
+                            <div class="yt-cookies-env-note hidden" id="yt-cookies-env-note" data-i18n-html>Managed via the <code>RAINY_YOUTUBE_COOKIES</code> environment variable. Update the mounted file on the server to replace cookies.</div>
+
+                            <div class="yt-cookies-editor" id="yt-cookies-editor">
+                                <input type="file" id="yt-cookies-file" class="hidden" accept=".txt,text/plain">
+                                <textarea id="yt-cookies-input" class="settings-text-input yt-cookies-textarea" rows="4" spellcheck="false" autocomplete="off" placeholder="Paste Netscape cookies.txt contents here, or click Upload cookies.txt…" aria-label="YouTube cookies.txt contents" data-i18n-attr="placeholder aria-label"></textarea>
+                                <div class="settings-actions yt-cookies-actions">
+                                    <button type="button" class="btn btn-secondary btn-sm" id="yt-cookies-upload-btn" data-i18n>Upload cookies.txt</button>
+                                    <button type="button" class="btn btn-primary btn-sm" id="yt-cookies-save-btn" data-i18n>Save cookies</button>
+                                    <button type="button" class="btn btn-danger btn-sm hidden" id="yt-cookies-remove-btn" data-i18n>Remove</button>
+                                </div>
+                            </div>
+
+                            <div class="settings-row settings-row--divided hidden" id="yt-cookies-test-row">
+                                <div class="settings-row-info">
+                                    <label class="settings-row-label" for="yt-cookies-test-url" data-i18n>Verify cookies</label>
+                                    <div class="settings-row-hint" data-i18n>Check that YouTube accepts this session, or paste an age-restricted YouTube URL to verify audio extraction.</div>
+                                    <div class="yt-cookies-test-result hidden" id="yt-cookies-test-result"></div>
+                                </div>
+                                <div class="settings-row-control yt-cookies-test-controls">
+                                    <input type="url" id="yt-cookies-test-url" class="settings-text-input yt-cookies-test-input" placeholder="Optional YouTube URL to test" autocomplete="off" spellcheck="false" data-i18n-attr="placeholder">
+                                    <button type="button" class="btn btn-secondary btn-sm" id="yt-cookies-test-btn" data-i18n>Test</button>
+                                </div>
+                            </div>
+                        </div>
+
                     </div>
                 </div>
 

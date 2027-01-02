@@ -34,6 +34,44 @@ def spotify_match_score(track_title, track_artist, result):
     return title_score + artist_score * 0.8
 
 
+def download_best_spotify_match(downloader, track_title, track_artist, results, *, max_candidates=3):
+    """Try the top YouTube Music match for a Spotify track, falling back to
+    other close matches if the first video fails (e.g. age-restricted or
+    unavailable). Returns ``(video_id, download_result)``."""
+    scored = []
+    seen = set()
+    for r in results or []:
+        vid = r.get('videoId')
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        scored.append((spotify_match_score(track_title, track_artist, r), vid))
+    if not scored:
+        return None, {'success': False, 'error': 'No playable match found on YouTube Music'}
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    top_score = scored[0][0]
+    first_vid = scored[0][1]
+    first_result = None
+
+    tried = 0
+    for score, vid in scored:
+        if tried > 0:
+            # Only fall back to genuinely close matches of the same song.
+            if score < 0.9 or (top_score - score) > 0.35:
+                break
+        if tried >= max_candidates:
+            break
+        tried += 1
+        res = downloader.download(f'https://www.youtube.com/watch?v={vid}')
+        if first_result is None:
+            first_result = res
+        if res.get('success') and res.get('file_path'):
+            return vid, res
+
+    return first_vid, first_result or {'success': False, 'error': 'Download failed'}
+
+
 def _noop(*_args, **_kwargs):
     pass
 
@@ -312,14 +350,11 @@ def import_spotify_song(url, music_path, on_progress=None, conflict_mode=None,
     if not results:
         return {'success': False, 'error': f'No YouTube Music match found for "{title}" by {artist}'}
 
-    best = max(results, key=lambda r: spotify_match_score(title, artist, r))
-    video_id = best.get('videoId')
-    if not video_id:
-        return {'success': False, 'error': 'No playable match found on YouTube Music'}
-
     on_progress(50, 'Downloading audio...')
     downloader = YouTubeDownloader(music_path)
-    result = downloader.download(f'https://www.youtube.com/watch?v={video_id}')
+    video_id, result = download_best_spotify_match(downloader, title, artist, results)
+    if not video_id:
+        return {'success': False, 'error': 'No playable match found on YouTube Music'}
 
     if not result.get('success'):
         return {'success': False, 'error': result.get('error', 'Download failed')}
@@ -454,14 +489,8 @@ def import_spotify_playlist(url, music_path, on_progress=None, conflict_mode='ad
                 failed_count += 1
                 continue
 
-            best = max(results, key=lambda r: spotify_match_score(title, artist, r))
-            video_id = best.get('videoId')
-            if not video_id:
-                failed_count += 1
-                continue
-
-            song_result = downloader.download(f'https://www.youtube.com/watch?v={video_id}')
-            if not song_result.get('success') or not song_result.get('file_path'):
+            video_id, song_result = download_best_spotify_match(downloader, title, artist, results)
+            if not video_id or not song_result.get('success') or not song_result.get('file_path'):
                 failed_count += 1
                 continue
 
