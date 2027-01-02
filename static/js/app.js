@@ -4416,26 +4416,23 @@ export class RainyApp {
     }
 
     applyThemeFromPreferences() {
-        if (this.user && this.user.preferences) {
-            let prefs = this.user.preferences;
-            if (typeof prefs === 'string') {
-                try {
-                    prefs = JSON.parse(prefs);
-                } catch (e) {
-                    Logger.error('Failed to parse preferences', e);
-                    return;
-                }
-            }
-            // Before UI themes, Reset saved Rainy's own blue (#3d7dc4). Treat that as "no override"
-            // only on Rainy's own look; on another theme, picking Rainy Blue explicitly still sticks.
-            const onDefaultLook = !prefs?.ui_theme || prefs.ui_theme === 'rainy';
-            const accent = prefs && prefs.theme_color && !(onDefaultLook && prefs.theme_color.toLowerCase() === '#3d7dc4')
-                ? prefs.theme_color : null;
-            this.applyAccent(accent);
-            if (prefs && typeof prefs.no_anime !== 'undefined') {
-                this.applyNoAnime(prefs.no_anime);
+        if (!this.user) return;
+        let prefs = this.user.preferences || {};
+        if (typeof prefs === 'string') {
+            try {
+                prefs = JSON.parse(prefs) || {};
+            } catch (e) {
+                Logger.error('Failed to parse preferences', e);
+                prefs = {};
             }
         }
+        // Before UI themes, Reset saved Rainy's own blue (#3d7dc4). Treat that as "no override"
+        // only on Rainy's own look; on another theme, picking Rainy Blue explicitly still sticks.
+        const onDefaultLook = !prefs?.ui_theme || prefs.ui_theme === 'rainy';
+        const accent = prefs && prefs.theme_color && !(onDefaultLook && prefs.theme_color.toLowerCase() === '#3d7dc4')
+            ? prefs.theme_color : null;
+        this.applyAccent(accent);
+        this.applyNoAnime(!!prefs?.no_anime);
     }
 
     /** Parse user preferences into an object (handles string or object form). */

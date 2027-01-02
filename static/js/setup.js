@@ -42,6 +42,19 @@ export function initLogin() {
             const data = await response.json();
 
             if (data.success) {
+                // Sync the account's No Anime preference before reload so the
+                // boot splash immediately shows the right logo.
+                let prefs = data.user?.preferences || {};
+                if (typeof prefs === 'string') {
+                    try { prefs = JSON.parse(prefs) || {}; } catch (err) { prefs = {}; }
+                }
+                const noAnime = !!prefs?.no_anime;
+                document.documentElement.classList.toggle('no-anime', noAnime);
+                try {
+                    localStorage.setItem('rainy-authed', '1');
+                    if (noAnime) localStorage.setItem('rainy-no-anime', '1');
+                    else localStorage.removeItem('rainy-no-anime');
+                } catch (err) { /* ignore */ }
                 // Reload to show main app
                 window.location.reload();
             } else {

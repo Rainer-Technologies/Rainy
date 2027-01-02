@@ -110,7 +110,8 @@ def login():
                 'email': user['email'],
                 'role': user['role'],
                 'full_library': bool(user.get('full_library')),
-                'language': user.get('language')
+                'language': user.get('language'),
+                'preferences': user.get('preferences')
             }
         })
 

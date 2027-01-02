@@ -87,6 +87,14 @@
         /* Its state stays out of any layer, so no theme can keep the splash up. */
         #rainy-splash.rs-out { opacity: 0; visibility: hidden; pointer-events: none; }
         .rs-skip #rainy-splash { display: none; }
+        /* Keep only the active mode's logo visible (and header/fullscreen brand logos hidden)
+           from first paint, before external stylesheets finish loading. */
+        @layer guard {
+            .header-logo,
+            .fs-logo,
+            .no-anime .logo-anime,
+            html:not(.no-anime) .logo-cloud { display: none !important; }
+        }
         /* Its looks are in Rainy's layer, so a UI theme can restyle the splash too. */
         @layer rainy {
             #rainy-splash {
@@ -107,7 +115,7 @@
                 border-radius: inherit; background: var(--accent-primary, #3d7dc4);
                 animation: rs-slide 1.5s cubic-bezier(.65, 0, .35, 1) infinite;
             }
-            .no-anime #rainy-splash img { border-radius: 0; }
+            .no-anime #rainy-splash img { border-radius: 0; object-fit: contain; }
             @keyframes rs-fade { from { opacity: 0; } to { opacity: 1; } }
             @keyframes rs-slide { from { transform: translateX(-100%); } to { transform: translateX(263%); } }
             @media (prefers-reduced-motion: reduce) {
@@ -145,7 +153,7 @@
     <!-- Boot splash: removed by the script at the end of <body> once the app is ready -->
     <div data-part="splash" id="rainy-splash" role="status" aria-live="polite" aria-label="Loading Rainy" data-i18n-attr="aria-label">
         <img data-part="splash-logo" class="logo-anime" src="/icons/icon-192.png" alt="" width="88" height="88" decoding="async" fetchpriority="high">
-        <img data-part="splash-logo" class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="" width="88" height="88" loading="lazy">
+        <img data-part="splash-logo" class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="" width="88" height="88" decoding="async" fetchpriority="high">
         <div class="rs-line" aria-hidden="true"></div>
     </div>
 
@@ -158,8 +166,8 @@
             <div class="setup-card slide-up">
                 <div class="setup-header">
                     <div class="setup-logo">
-                        <img class="logo-anime" src="/icons/icon-192.png" alt="Rainy" />
-                        <img class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="Rainy" loading="lazy" />
+                        <img class="logo-anime" src="/icons/icon-192.png" alt="Rainy" decoding="async" />
+                        <img class="logo-cloud" src="/icons/rainy-cloud-192.png" alt="Rainy" decoding="async" />
                     </div>
                     <h1 data-i18n>Welcome Back</h1>
                     <p data-i18n>Sign in to your music library</p>
@@ -204,9 +212,7 @@
                     </button>
                 </div>
                 <div data-part="brand" class="header-brand">
-                    <div data-part="logo" class="header-logo">
-                        <img src="/icons/icon-192.png" alt="Rainy" />
-                    </div>
+                    <div data-part="logo" class="header-logo" hidden></div>
                     <span class="header-title">Rainy</span>
                 </div>
             </div>
@@ -2505,9 +2511,7 @@
         <canvas id="fs-lightshow-canvas" class="hidden"></canvas>
         <!-- Fullscreen Logo Branding -->
         <div data-part="fs-brand" class="fs-brand">
-            <div class="fs-logo">
-                <img src="/icons/icon-192.png" alt="Rainy" />
-            </div>
+            <div class="fs-logo" hidden></div>
             <span class="fs-brand-title">Rainy</span>
         </div>
         <button id="fs-volume-btn" title="Volume" data-i18n-attr="title">

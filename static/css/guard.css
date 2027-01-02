@@ -46,8 +46,8 @@
 .app-sidebar:not(.more-open) .nav-secondary-items,
 .app-sidebar:not(.collapsed).browse-closed .nav-browse-items,
 .settings-sidebar.is-searching .settings-nav,
-.no-anime .header-logo,
-.no-anime .fs-logo,
+.header-logo,
+.fs-logo,
 .no-anime .logo-anime,
 html:not(.no-anime) .logo-cloud {
     display: none !important;

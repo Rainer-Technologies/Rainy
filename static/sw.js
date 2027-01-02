@@ -1,11 +1,13 @@
 /**
  * Rainy Service Worker â€” PWA support with offline shell caching
  */
-const CACHE_NAME = 'rainy-v77';
+const CACHE_NAME = 'rainy-v78';
 const THEME_CACHE = 'rainy-themes-v1';
 const SHELL_ASSETS = [
   '/',
   '/manifest.json',
+  '/icons/icon-192.png',
+  '/icons/rainy-cloud-192.png',
   '/css/style.css',
   '/js/app.js',
   '/js/player.js',
@@ -182,7 +184,9 @@ function pruneThemeRevisions(cache, pathname) {
 // (js/css) are NETWORK-FIRST; images/icons keep cache-first with network
 // fallback. Non-navigation requests never fall back to index.html.
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
   // Never cache API calls or streams
   if (url.pathname.startsWith('/api/')) {
@@ -217,7 +221,7 @@ self.addEventListener('fetch', (event) => {
   // as an offline fallback.
   if (url.pathname.match(/\.(js|css)$/)) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((response) => {
           if (response.ok) {
             const clone = response.clone();

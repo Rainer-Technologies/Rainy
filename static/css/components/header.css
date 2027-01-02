@@ -61,6 +61,7 @@
 }
 
 .header-title {
+    display: inline-block;
     font-size: var(--font-size-xl);
     font-weight: 700;
     letter-spacing: -0.02em;
