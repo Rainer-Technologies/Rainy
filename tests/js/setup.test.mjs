@@ -7,7 +7,7 @@ import { chordNotes, CHORDS, SPARKLE, STEPS_PER_BAR, stepTime, TUNE } from '../.
 
 test('the finger can write every language Rainy speaks', () => {
     const letters = 'abcdefghijklmnopqrstuvwxyz' + 'àèéíïòóúüçñ' + 'ąćęłńóśźż' + 'âêîôûãõäëöåčšž';
-    for (const text of [letters, letters.toUpperCase(), '0123456789', "hello, bones! hola cześć O'Neil? a-b_c.", Object.values(DOODLES).join('')]) {
+    for (const text of [letters, letters.toUpperCase(), '0123456789', "hello, bones! ¡hola! cześć O'Neil? ¿a-b_c?", Object.values(DOODLES).join('')]) {
         const { strokes, missing } = write(text);
         assert.deepEqual(missing, [], `cannot write ${missing}`);
         assert.ok(strokes.every((s) => s.length > 1 && s.flat().every(Number.isFinite)));

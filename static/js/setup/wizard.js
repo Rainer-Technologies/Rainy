@@ -33,7 +33,7 @@ const STEPS = [
 const LAST = STEPS.length - 1;
 
 /** What the finger writes in each language. */
-const GREETINGS = { en: 'hello', ca: 'bones', es: 'hola', pl: 'cześć' };
+const GREETINGS = { en: 'hello!', ca: 'bones!', es: '¡hola!', pl: 'cześć!' };
 
 const RAINY_BLUE = '#3d7dc4';
 const COLOURS = [
