@@ -17,6 +17,12 @@ class SettingsModel:
         query = "SELECT setting_value FROM settings WHERE setting_key = %s"
         result = Database.execute_query(query, (key,), fetch_one=True)
         return result['setting_value'] if result else default
+
+    @staticmethod
+    def delete_setting(key):
+        """Delete a system setting by key."""
+        query = "DELETE FROM settings WHERE setting_key = %s"
+        return Database.execute_query(query, (key,))
     
     @staticmethod
     def get_music_path():

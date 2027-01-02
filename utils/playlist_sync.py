@@ -255,7 +255,7 @@ def sync_spotify_playlist(playlist_id, url, music_path, sync_mode='mirror', on_p
     from utils.metadata import MetadataSearcher
     from utils.youtube import YouTubeDownloader
     from utils.scanner import MusicScanner
-    from utils.import_jobs import spotify_match_score
+    from utils.import_jobs import download_best_spotify_match
     from models.song import SongModel
     from models.playlist import PlaylistModel
 
@@ -314,13 +314,8 @@ def sync_spotify_playlist(playlist_id, url, music_path, sync_mode='mirror', on_p
             if not results:
                 failed += 1
                 continue
-            best = max(results, key=lambda r: spotify_match_score(title, artist, r))
-            vid = best.get('videoId')
-            if not vid:
-                failed += 1
-                continue
-            res = dl.download(f'https://www.youtube.com/watch?v={vid}')
-            if not res.get('success') or not res.get('file_path'):
+            vid, res = download_best_spotify_match(dl, title, artist, results)
+            if not vid or not res.get('success') or not res.get('file_path'):
                 failed += 1
                 continue
             file_path = res['file_path']

@@ -2267,3 +2267,149 @@ label.settings-row-label {
 .hw-ble-device.added {
     opacity: 0.75;
 }
+
+/* ==================== YouTube Authentication (Cookies) ==================== */
+.settings-status-pill.warn {
+    color: var(--warning);
+    border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+
+.settings-status-pill.error {
+    color: var(--error);
+    border-color: color-mix(in srgb, var(--error) 40%, transparent);
+    background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+
+.yt-cookies-status {
+    margin-bottom: var(--spacing-md);
+}
+
+.yt-cookies-alert {
+    padding: var(--spacing-sm) var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    color: var(--warning);
+    font-size: var(--font-size-xs);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.yt-cookies-alert.is-error {
+    border-color: color-mix(in srgb, var(--error) 40%, transparent);
+    background: color-mix(in srgb, var(--error) 10%, transparent);
+    color: var(--error);
+}
+
+.yt-cookies-select {
+    width: 240px;
+    cursor: pointer;
+}
+
+.yt-cookies-guide {
+    margin: var(--spacing-md) 0;
+    padding: var(--spacing-sm) var(--spacing-md);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.yt-cookies-guide summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--text-primary);
+    user-select: none;
+}
+
+.yt-cookies-steps {
+    margin: var(--spacing-sm) 0 0;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    line-height: 1.5;
+}
+
+.yt-cookies-steps code,
+.yt-cookies-env-note code {
+    font-family: var(--font-family-mono, monospace);
+    font-size: 0.92em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.yt-cookies-env-note {
+    margin: var(--spacing-sm) 0;
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.yt-cookies-editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    margin-top: var(--spacing-sm);
+}
+
+.yt-cookies-textarea {
+    width: 100%;
+    min-height: 88px;
+    resize: vertical;
+    font-family: var(--font-family-mono, monospace);
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+}
+
+.yt-cookies-actions {
+    justify-content: flex-start;
+}
+
+.yt-cookies-test-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.yt-cookies-test-input {
+    width: 240px;
+}
+
+.yt-cookies-test-result {
+    margin-top: var(--spacing-xs);
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.yt-cookies-test-result.ok {
+    color: var(--success);
+}
+
+.yt-cookies-test-result.error {
+    color: var(--error);
+}
+
+@media (max-width: 640px) {
+    .yt-cookies-select,
+    .yt-cookies-test-input {
+        width: 100%;
+    }
+
+    .yt-cookies-test-controls {
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+    }
+}

@@ -8,6 +8,7 @@ import requests
 from urllib.parse import parse_qs, urlsplit
 
 from utils import ytdlp_manager as ytdlp
+from utils import youtube_cookies
 
 # yt-dlp is only ever used for YouTube here. Without this, its generic
 # extractor would fetch any address it is given, the local network included.
@@ -61,21 +62,38 @@ class YouTubeDownloader:
 
     def __init__(self, music_path):
         self.music_path = music_path
+        self._last_op_used_cookies = False
 
-    def _retry_ydl(self, ydl_opts, urls, label="download"):
+    def _retry_ydl(self, ydl_opts, urls, label="download", prefer_cookies=False):
         """Run a yt-dlp download with up to MAX_RETRIES attempts.
 
         If the failure looks like "yt-dlp is outdated" (403, missing formats,
         signature/challenge errors) yt-dlp is upgraded on the spot and the
-        download gets one extra attempt with the new version.
+        download gets one extra attempt with the new version. If YouTube asks
+        for age confirmation / login and YouTube cookies are configured, the
+        download retries immediately with those cookies.
 
         Returns (success: bool, error: str | None).
         """
-        return self._with_retries(lambda: self._do_download(ydl_opts, urls), label)
+        return self._with_retries(
+            lambda use_cookies: self._do_download(ydl_opts, urls, use_cookies=use_cookies),
+            label,
+            prefer_cookies=prefer_cookies,
+        )
 
     @staticmethod
-    def _do_download(ydl_opts, urls):
-        with ytdlp.YoutubeDL({**ydl_opts, 'allowed_extractors': YOUTUBE_EXTRACTORS}) as ydl:
+    def _with_cookie_opt(ydl_opts, use_cookies):
+        opts = {**ydl_opts, 'allowed_extractors': YOUTUBE_EXTRACTORS}
+        if use_cookies and 'cookiefile' not in opts and 'cookiesfrombrowser' not in opts:
+            buf = youtube_cookies.cookiefile_buffer()
+            if buf is not None:
+                opts['cookiefile'] = buf
+        return opts
+
+    @classmethod
+    def _do_download(cls, ydl_opts, urls, use_cookies=False):
+        opts = cls._with_cookie_opt(ydl_opts, use_cookies)
+        with ytdlp.YoutubeDL(opts) as ydl:
             # Blank `genre` before FFmpegMetadata runs. With no genre, yt-dlp
             # falls back to the video's YouTube category ("People & Blogs",
             # "Education", ...) or even its hashtags and writes that as the
@@ -156,26 +174,63 @@ class YouTubeDownloader:
         """
         if ydl_opts is None:
             ydl_opts = {'quiet': True, 'no_warnings': True}
-        ydl_opts = {**ydl_opts, 'allowed_extractors': YOUTUBE_EXTRACTORS}
 
-        def run():
-            with ytdlp.YoutubeDL(ydl_opts) as ydl:
+        def run(use_cookies):
+            opts = self._with_cookie_opt(ydl_opts, use_cookies)
+            with ytdlp.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(url, download=False)
 
         result, err = self._with_retries(run, label)
         return (result if err is None else None), err
 
-    def _with_retries(self, fn, label):
+    def _with_retries(self, fn, label, prefer_cookies=False):
         last_error = None
         updated = False
+        use_cookies = bool(
+            (prefer_cookies and youtube_cookies.has_cookies())
+            or youtube_cookies.should_use_by_default()
+        )
         attempt = 0
         max_attempts = self.MAX_RETRIES
+        self._last_op_used_cookies = False
         while attempt < max_attempts:
             attempt += 1
             try:
-                return fn(), None
+                result = fn(use_cookies)
+                self._last_op_used_cookies = use_cookies
+                if use_cookies:
+                    youtube_cookies.record_success()
+                return result, None
             except Exception as e:
                 last_error = str(e)
+                if (
+                    not use_cookies
+                    and youtube_cookies.should_retry_with_cookies(last_error)
+                    and youtube_cookies.has_cookies()
+                ):
+                    print(f"⚠️  YouTube {label} requires authentication — retrying with configured YouTube cookies…")
+                    use_cookies = True
+                    max_attempts += 1
+                    continue
+
+                if use_cookies and youtube_cookies.should_retry_with_cookies(last_error):
+                    youtube_cookies.record_auth_failure(last_error)
+                    if youtube_cookies.is_age_restricted_error(last_error):
+                        print(f"❌ YouTube {label} rejected configured cookies (age/auth): {last_error}")
+                        break
+
+                if (
+                    not use_cookies
+                    and youtube_cookies.is_age_restricted_error(last_error)
+                    and not youtube_cookies.has_cookies()
+                ):
+                    print(f"❌ YouTube {label} is age-restricted and no YouTube cookies are configured: {last_error}")
+                    last_error = (
+                        f"{last_error} (Configure YouTube cookies in Settings → Maintenance "
+                        f"to download age-restricted tracks.)"
+                    )
+                    break
+
                 if not updated and ytdlp.looks_outdated(last_error):
                     print(f"⚠️  YouTube {label} failed with an 'outdated yt-dlp' error: {last_error}")
                     if ytdlp.update_on_failure(last_error):
@@ -221,6 +276,7 @@ class YouTubeDownloader:
             info, err = self._retry_extract_info(url, label="info extraction")
             if info is None:
                 return {'success': False, 'error': f'Failed to extract video info: {err}'}
+            needed_cookies = self._last_op_used_cookies
             
             title = info.get('title', 'Unknown Title')
             artist = info.get('artist') or info.get('uploader', 'Unknown Artist')
@@ -266,8 +322,9 @@ class YouTubeDownloader:
             
             ydl_opts = self._audio_ydl_opts(base_filename)
             
-            # Download audio (with retries)
-            ok, dl_err = self._retry_ydl(ydl_opts, [url], label=f"download \"{title}\"")
+            # Download audio (with retries; reuse cookies straight away if info needed them)
+            ok, dl_err = self._retry_ydl(
+                ydl_opts, [url], label=f"download \"{title}\"", prefer_cookies=needed_cookies)
             if not ok:
                 return {'success': False, 'error': f'Download failed after {self.MAX_RETRIES} attempts: {dl_err}'}
             

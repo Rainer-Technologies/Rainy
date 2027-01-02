@@ -36,8 +36,11 @@ PYPI_URL = 'https://pypi.org/pypi/yt-dlp/json'
 PACKAGE_SPEC = 'yt-dlp[default]'
 
 # Errors that usually mean YouTube changed something and yt-dlp is behind.
+# Age-restriction prompts ("Sign in to confirm your age") are excluded in
+# looks_outdated() — those need session cookies, not a yt-dlp upgrade.
 _OUTDATED_PATTERNS = re.compile(
-    r'HTTP Error 403|Requested format is not available|Sign in to confirm|'
+    r'HTTP Error 403|Requested format is not available|'
+    r"Sign in to confirm you['’]re not a bot|"
     r'nsig|n challenge|signature|player response|Unable to extract|'
     r'Precondition check failed|This video is unavailable|PO Token|'
     r'Only images are available|JS challenge',
@@ -186,9 +189,20 @@ class _ManagedYoutubeDL:
 
 
 def YoutubeDL(opts=None):  # noqa: N802 — mirrors yt_dlp.YoutubeDL
-    """Drop-in for ``yt_dlp.YoutubeDL`` with runtime + freshness handled."""
+    """Drop-in for ``yt_dlp.YoutubeDL`` with runtime + freshness handled.
+
+    When YouTube cookies are configured in 'always' mode and the caller did not
+    explicitly provide ``cookiefile`` / ``cookiesfrombrowser``, attaches a
+    fresh in-memory cookie buffer automatically.
+    """
     yt_dlp = _fresh_module()
     merged = {**base_opts(), **(opts or {})}
+    if 'cookiefile' not in merged and 'cookiesfrombrowser' not in merged:
+        from utils import youtube_cookies
+        if youtube_cookies.should_use_by_default():
+            buf = youtube_cookies.cookiefile_buffer()
+            if buf is not None:
+                merged['cookiefile'] = buf
     return _ManagedYoutubeDL(yt_dlp.YoutubeDL(merged))
 
 
@@ -291,7 +305,12 @@ def update(reason='manual'):
 
 
 def looks_outdated(error):
-    return bool(error and _OUTDATED_PATTERNS.search(str(error)))
+    if not error:
+        return False
+    from utils import youtube_cookies
+    if youtube_cookies.is_age_restricted_error(error):
+        return False
+    return bool(_OUTDATED_PATTERNS.search(str(error)))
 
 
 def update_on_failure(error):

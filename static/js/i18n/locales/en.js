@@ -43,4 +43,6 @@ export default {
     "{count} playlists": {"one": "{count} playlist", "other": "{count} playlists"},
     "{count} selected playlists already exist in your library": {"one": "{count} selected playlist already exists in your library", "other": "{count} selected playlists already exist in your library"},
     "Queued {count} playlists — track them in Settings → Jobs": {"one": "Queued {count} playlist — track it in Settings → Jobs", "other": "Queued {count} playlists — track them in Settings → Jobs"},
+    "{count} cookies": {"one": "{count} cookie", "other": "{count} cookies"},
+    "Saved {count} YouTube/Google cookies": {"one": "Saved {count} YouTube/Google cookie", "other": "Saved {count} YouTube/Google cookies"},
 };

@@ -617,6 +617,33 @@ export class RainyApp {
             this.updateYtdlp();
         });
 
+        document.getElementById('yt-cookies-upload-btn')?.addEventListener('click', () => {
+            document.getElementById('yt-cookies-file')?.click();
+        });
+        document.getElementById('yt-cookies-file')?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) this.uploadYoutubeCookiesFile(file);
+        });
+        document.getElementById('yt-cookies-save-btn')?.addEventListener('click', () => {
+            this.saveYoutubeCookies();
+        });
+        document.getElementById('yt-cookies-remove-btn')?.addEventListener('click', () => {
+            this.removeYoutubeCookies();
+        });
+        document.getElementById('yt-cookies-mode')?.addEventListener('change', (e) => {
+            this.updateYoutubeCookiesMode(e.target.value);
+        });
+        document.getElementById('yt-cookies-test-btn')?.addEventListener('click', () => {
+            this.testYoutubeCookies();
+        });
+        document.getElementById('yt-cookies-test-url')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                this.testYoutubeCookies();
+            }
+        });
+
         document.getElementById('lightshow-run-btn')?.addEventListener('click', () => {
             this.runLightshowBackfill(false);
         });
@@ -1955,6 +1982,265 @@ export class RainyApp {
             this.showToast('yt-dlp update failed', 'error');
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = t('Update now'); }
+        }
+    }
+
+    _renderYoutubeCookiesStatus(st) {
+        if (!st) return;
+        const pill = document.getElementById('yt-cookies-pill');
+        const stateEl = document.getElementById('yt-cookies-state');
+        const alertEl = document.getElementById('yt-cookies-alert');
+        const accountRow = document.getElementById('yt-cookies-account-row');
+        const accountEl = document.getElementById('yt-cookies-account');
+        const updatedRow = document.getElementById('yt-cookies-updated-row');
+        const updatedEl = document.getElementById('yt-cookies-updated');
+        const usedRow = document.getElementById('yt-cookies-used-row');
+        const usedEl = document.getElementById('yt-cookies-used');
+        const modeEl = document.getElementById('yt-cookies-mode');
+        const editor = document.getElementById('yt-cookies-editor');
+        const envNote = document.getElementById('yt-cookies-env-note');
+        const removeBtn = document.getElementById('yt-cookies-remove-btn');
+        const testRow = document.getElementById('yt-cookies-test-row');
+
+        const isEnv = st.source === 'env';
+        const configured = !!st.configured;
+
+        if (pill) {
+            pill.classList.remove('on', 'off', 'warn', 'error');
+            if (!configured && st.state === 'error') {
+                pill.classList.add('error');
+                pill.textContent = t('Error');
+            } else if (!configured) {
+                pill.classList.add('off');
+                pill.textContent = t('Not configured');
+            } else if (st.state === 'expired') {
+                pill.classList.add('warn');
+                pill.textContent = t('Expired');
+            } else if (st.state === 'unverified') {
+                pill.classList.add('warn');
+                pill.textContent = t('Needs 18+ check');
+            } else {
+                pill.classList.add('on');
+                pill.textContent = t('Active');
+            }
+        }
+
+        if (stateEl) {
+            const countText = st.cookie_count ? t('{count} cookies', { count: st.cookie_count }) : '';
+            if (!configured && st.state === 'error') {
+                stateEl.textContent = t('Unable to load cookies');
+            } else if (!configured) {
+                stateEl.textContent = t('Not configured');
+            } else if (st.state === 'expired') {
+                stateEl.textContent = t('Expired — upload fresh cookies');
+            } else if (st.state === 'unverified') {
+                stateEl.textContent = t('Account requires 18+ verification on Google');
+            } else if (isEnv) {
+                stateEl.textContent = countText
+                    ? `${t('Active (environment file)')} · ${countText}`
+                    : t('Active (environment file)');
+            } else {
+                stateEl.textContent = countText ? `${t('Active')} · ${countText}` : t('Active');
+            }
+        }
+
+        if (alertEl) {
+            const showAlert = Boolean(st.last_error && (st.state === 'expired' || st.state === 'unverified' || st.state === 'error'));
+            alertEl.classList.toggle('hidden', !showAlert);
+            alertEl.classList.toggle('is-error', st.state === 'error');
+            alertEl.textContent = showAlert ? st.last_error : '';
+        }
+
+        if (accountRow && accountEl) {
+            const hasAccount = configured && !!st.account_hint;
+            accountRow.classList.toggle('hidden', !hasAccount);
+            accountEl.textContent = hasAccount ? st.account_hint : '--';
+        }
+
+        if (updatedRow && updatedEl) {
+            const hasUpdated = configured && !!st.updated_at;
+            updatedRow.classList.toggle('hidden', !hasUpdated);
+            updatedEl.textContent = hasUpdated ? new Date(st.updated_at * 1000).toLocaleString() : '--';
+        }
+
+        if (usedRow && usedEl) {
+            const lastTs = Math.max(Number(st.last_used_at) || 0, Number(st.last_tested_at) || 0);
+            usedRow.classList.toggle('hidden', !(configured && lastTs > 0));
+            usedEl.textContent = lastTs > 0 ? new Date(lastTs * 1000).toLocaleString() : '--';
+        }
+
+        if (modeEl && st.mode) {
+            modeEl.value = st.mode;
+        }
+
+        editor?.classList.toggle('hidden', isEnv);
+        envNote?.classList.toggle('hidden', !isEnv);
+        removeBtn?.classList.toggle('hidden', !configured || isEnv);
+        testRow?.classList.toggle('hidden', !configured);
+    }
+
+    async loadYoutubeCookiesStatus() {
+        if (!this.user || this.user.role !== 'sysadmin') return;
+        try {
+            const res = await fetch('/api/music/youtube-cookies');
+            if (!res.ok) return;
+            const data = await res.json();
+            this._renderYoutubeCookiesStatus(data.cookies);
+        } catch (e) {
+            Logger.error('Failed to load YouTube cookies status', e);
+        }
+    }
+
+    async saveYoutubeCookies() {
+        const input = document.getElementById('yt-cookies-input');
+        const btn = document.getElementById('yt-cookies-save-btn');
+        const mode = document.getElementById('yt-cookies-mode')?.value || 'fallback';
+        const raw = (input?.value || '').trim();
+        if (!raw) {
+            this.showToast(t('Paste cookies.txt contents or upload a file first'), 'error');
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = t('Saving…'); }
+        try {
+            const res = await fetch('/api/music/youtube-cookies', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cookies: raw, mode }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                this.showToast(data.error || t('Failed to save YouTube cookies'), 'error', 5000);
+                return;
+            }
+            if (input) input.value = '';
+            document.getElementById('yt-cookies-test-result')?.classList.add('hidden');
+            this._renderYoutubeCookiesStatus(data.cookies);
+            this.showToast(t('Saved {count} YouTube/Google cookies', { count: data.cookie_count || 0 }), 'success');
+        } catch (e) {
+            this.showToast(t('Failed to save YouTube cookies'), 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = t('Save cookies'); }
+        }
+    }
+
+    async uploadYoutubeCookiesFile(file) {
+        const uploadBtn = document.getElementById('yt-cookies-upload-btn');
+        const mode = document.getElementById('yt-cookies-mode')?.value || 'fallback';
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('mode', mode);
+        if (uploadBtn) { uploadBtn.disabled = true; uploadBtn.textContent = t('Uploading…'); }
+        try {
+            const res = await fetch('/api/music/youtube-cookies', {
+                method: 'POST',
+                body: formData,
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                this.showToast(data.error || t('Failed to save YouTube cookies'), 'error', 5000);
+                return;
+            }
+            const input = document.getElementById('yt-cookies-input');
+            if (input) input.value = '';
+            document.getElementById('yt-cookies-test-result')?.classList.add('hidden');
+            this._renderYoutubeCookiesStatus(data.cookies);
+            this.showToast(t('Saved {count} YouTube/Google cookies', { count: data.cookie_count || 0 }), 'success');
+        } catch (e) {
+            this.showToast(t('Failed to save YouTube cookies'), 'error');
+        } finally {
+            if (uploadBtn) { uploadBtn.disabled = false; uploadBtn.textContent = t('Upload cookies.txt'); }
+        }
+    }
+
+    async updateYoutubeCookiesMode(mode) {
+        try {
+            const res = await fetch('/api/music/youtube-cookies', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                this.showToast(data.error || t('Failed to update cookie mode'), 'error');
+                this.loadYoutubeCookiesStatus();
+                return;
+            }
+            this._renderYoutubeCookiesStatus(data.cookies);
+            this.showToast(t('YouTube cookie mode updated'), 'success');
+        } catch (e) {
+            this.showToast(t('Failed to update cookie mode'), 'error');
+        }
+    }
+
+    async removeYoutubeCookies() {
+        if (!confirm(t('Remove saved YouTube cookies? Age-restricted tracks will no longer be downloadable until new cookies are added.'))) return;
+        const btn = document.getElementById('yt-cookies-remove-btn');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/music/youtube-cookies', { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                this.showToast(data.error || t('Failed to remove YouTube cookies'), 'error');
+                return;
+            }
+            document.getElementById('yt-cookies-test-result')?.classList.add('hidden');
+            this._renderYoutubeCookiesStatus(data.cookies);
+            this.showToast(t('YouTube cookies removed'), 'success');
+        } catch (e) {
+            this.showToast(t('Failed to remove YouTube cookies'), 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async testYoutubeCookies() {
+        const btn = document.getElementById('yt-cookies-test-btn');
+        const urlInput = document.getElementById('yt-cookies-test-url');
+        const resultEl = document.getElementById('yt-cookies-test-result');
+        const url = (urlInput?.value || '').trim();
+        if (btn) { btn.disabled = true; btn.textContent = t('Testing…'); }
+        if (resultEl) {
+            resultEl.classList.remove('hidden', 'ok', 'error');
+            resultEl.textContent = t('Checking session with YouTube…');
+        }
+        try {
+            const res = await fetch('/api/music/youtube-cookies/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(url ? { url } : {}),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data.cookies) this._renderYoutubeCookiesStatus(data.cookies);
+            if (res.ok && data.success) {
+                const msg = data.verified_url
+                    ? (data.title
+                        ? t('Verified — playable audio extracted for “{title}”', { title: data.title })
+                        : t('Verified — playable audio extracted'))
+                    : (data.account
+                        ? t('Session valid ({account})', { account: data.account })
+                        : t('Session valid — YouTube accepted these cookies'));
+                if (resultEl) {
+                    resultEl.classList.add('ok');
+                    resultEl.textContent = msg;
+                }
+                this.showToast(msg, 'success');
+            } else {
+                const msg = data.error || t('YouTube rejected these cookies');
+                if (resultEl) {
+                    resultEl.classList.add('error');
+                    resultEl.textContent = msg;
+                }
+                this.showToast(msg, 'error', 5000);
+            }
+        } catch (e) {
+            const msg = t('Could not test YouTube cookies');
+            if (resultEl) {
+                resultEl.classList.add('error');
+                resultEl.textContent = msg;
+            }
+            this.showToast(msg, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = t('Test'); }
         }
     }
 
@@ -4705,10 +4991,11 @@ export class RainyApp {
             this.loadEnrichJobs();
         }
 
-        // Library scanning and yt-dlp live in the admin Maintenance section
+        // Library scanning, yt-dlp and YouTube cookies live in the admin Maintenance section
         if (sectionName === 'server') {
             this.loadScanStatus();
             this.loadYtdlpStatus();
+            this.loadYoutubeCookiesStatus();
         }
 
         // What is installed may have changed since the page was opened.
