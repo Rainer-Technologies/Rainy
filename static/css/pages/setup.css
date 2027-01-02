@@ -140,18 +140,46 @@ rainy-setup {
 
 /* ---- The opening ---- */
 
+/* The name and the button, as one thing in the middle of the window. The name
+   is written on the glass, so its place is worked out here: it is 0.55 times
+   as tall as wide, tail of the y included. */
+.setup-scene {
+    --setup-name: min(100vw - 2.5rem, max(46rem, 40vw), 84vh);
+    --setup-name-height: calc(var(--setup-name) * 0.55);
+    --setup-start: 3.5rem;
+    --setup-start-gap: 1.75rem;
+    --setup-opening: calc((100dvh - var(--setup-name-height) - var(--setup-start-gap) - var(--setup-start)) / 2);
+}
+
+.setup-scene:not(.is-open) .setup-writing {
+    position: absolute;
+    /* In the whole window, not in its column of the grid. */
+    grid-area: auto;
+    top: var(--setup-opening);
+    left: calc((100% - var(--setup-name)) / 2);
+    width: var(--setup-name);
+    height: var(--setup-name-height);
+    min-height: 0;
+    margin: 0;
+}
+
 .setup-intro {
     position: fixed;
-    inset: auto 0 clamp(3rem, 15vh, 9rem);
+    inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--spacing-lg);
-    padding-inline: var(--spacing-lg);
-    text-align: center;
+    padding-bottom: var(--setup-opening);
     pointer-events: none;
     animation: fadeIn 1.2s ease 1.3s both;
     transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.no-glass .setup-intro {
+    justify-content: center;
+    padding-bottom: 0;
 }
 
 /* The finger writes the name; this is for who cannot see it. */
@@ -181,18 +209,10 @@ rainy-setup {
     transform: translateY(12px);
 }
 
-/* Before the first step the writing has the whole window. */
-.setup-scene:not(.is-open) .setup-writing {
-    grid-column: 1 / -1;
-    margin-block: clamp(1rem, 7vh, 4rem) clamp(12rem, 30vh, 19rem);
-}
-
-.setup-scene:not(.is-open) .setup-layout {
-    padding-bottom: 0;
-}
-
 .setup-intro .btn {
-    min-width: 13rem;
+    min-width: 14rem;
+    min-height: var(--setup-start);
+    font-size: var(--font-size-lg);
     padding-inline: var(--spacing-2xl);
     border-radius: var(--radius-full);
     pointer-events: auto;
@@ -1193,10 +1213,6 @@ rainy-setup {
 
     .setup-tasks li {
         min-height: 32px;
-    }
-
-    .setup-scene:not(.is-open) .setup-layout {
-        grid-template-rows: 1fr;
     }
 
     .setup-deck {

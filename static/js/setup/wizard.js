@@ -122,7 +122,7 @@ export class SetupWizard extends Component {
         this._watchStepEnds();
         this._showColour();
         this._showSound();
-        setTimeout(() => this._write('Rainy', 260), 350);
+        setTimeout(() => this._write('Rainy', 600), 350);
         this._scheduleCar();
     }
 
