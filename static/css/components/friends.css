@@ -41,108 +41,18 @@
     gap: 10px;
 }
 
-/* Invite modal: role picker + per-member role select */
-.share-invite-role {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 12px;
-    padding: 8px 12px;
-    border-radius: var(--radius-control);
-    background: var(--surface-raised);
-    border: 1px solid var(--border-subtle);
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-}
-
-.share-invite-role label {
-    font-weight: 600;
-    flex: none;
-}
-
-.share-invite-role select {
-    flex: 1;
-    min-width: 0;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    color: var(--text-primary);
-    border-radius: var(--radius-sm);
-    padding: 6px 8px;
-    font-size: 0.8rem;
-    cursor: pointer;
-}
-
-.share-role-change {
-    flex: none;
-    min-width: 84px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    color: var(--text-primary);
-    border-radius: var(--radius-sm);
-    padding: 5px 8px;
-    font-size: 0.75rem;
-    cursor: pointer;
-}
-
 /* ============================================
    Friends hub
    ============================================ */
 
-.friends-view {
-    max-width: 1040px;
-    margin: 0 auto;
-    padding: 0 0 48px;
-}
-
-/* ── Page head ─────────────────────────────── */
-
-.friends-header {
+/* The page head (title and subtitle) is the .section-header every view shares. */
+.friends-toolbar {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 24px;
-    flex-wrap: wrap;
-    margin-bottom: 22px;
-}
-
-.friends-heading {
-    min-width: 0;
-}
-
-.friends-heading-title {
-    margin: 0;
-    font-size: var(--font-size-3xl);
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
-    color: var(--text-primary);
-}
-
-.friends-heading-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 4px 0 0;
-    font-size: var(--font-size-sm);
-    color: var(--text-secondary);
-}
-
-.friends-meta-sep {
-    color: var(--text-tertiary);
-}
-
-.friends-meta-online {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.friends-online-dot {
-    width: 6px;
-    height: 6px;
-    flex: none;
-    border-radius: var(--radius-full);
-    background: var(--success);
+    gap: 16px 24px;
+    margin-bottom: var(--spacing-xl);
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 /* Add a friend: a single quiet field, not a banner */
@@ -150,8 +60,10 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: min(380px, 100%);
-    padding: 4px 4px 4px 12px;
+    flex: 0 1 340px;
+    min-width: 0;
+    margin-bottom: 10px;
+    padding: 3px 3px 3px 12px;
     background: var(--surface-raised);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-control);
@@ -221,9 +133,11 @@
 .friends-tabs {
     display: flex;
     align-items: center;
-    gap: 2px;
-    margin-bottom: 26px;
-    border-bottom: 1px solid var(--border-subtle);
+    gap: 22px;
+    flex: none;
+    min-width: 0;
+    /* Room for the underline, which sits on the toolbar's border */
+    margin-bottom: -1px;
     overflow-x: auto;
     scrollbar-width: none;
 }
@@ -238,13 +152,13 @@
     align-items: center;
     gap: 8px;
     flex: none;
-    padding: 10px 12px 12px;
+    padding: 6px 2px 13px;
     border: none;
     background: none;
-    color: var(--text-secondary);
+    color: var(--text-tertiary);
     font-family: inherit;
     font-size: var(--font-size-sm);
-    font-weight: 600;
+    font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
     transition: color var(--transition-fast);
@@ -253,21 +167,22 @@
 .friends-tab::after {
     content: '';
     position: absolute;
-    left: 12px;
-    right: 12px;
-    bottom: -1px;
+    left: 0;
+    right: 0;
+    bottom: 0;
     height: 2px;
-    border-radius: 2px 2px 0 0;
+    border-radius: 2px;
     background: transparent;
     transition: background var(--transition-fast);
 }
 
 .friends-tab:hover {
-    color: var(--text-primary);
+    color: var(--text-secondary);
 }
 
 .friends-tab.active {
     color: var(--text-primary);
+    font-weight: 600;
 }
 
 .friends-tab.active::after {
@@ -318,31 +233,35 @@
     margin-top: 0;
 }
 
-/* Group titles inside the playlist-share modal */
-.friends-subheader {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 22px 2px 10px;
-    color: var(--text-tertiary);
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+/* People on the left, what they can see of you on the right (the library
+   keeps its Friend Activity card in the same place). */
+#friends-friends-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: var(--spacing-xl);
+    align-items: start;
+}
+
+#friends-friends-panel.hidden {
+    display: none;
+}
+
+.friends-main {
+    min-width: 0;
 }
 
 .friends-section-head {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0 0 10px 2px;
+    margin: 0 0 var(--spacing-md);
 }
 
-.friends-section-title {
+.friends-section-title,
+.friends-group-title {
     margin: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    font-size: var(--font-size-lg);
+    font-weight: 700;
     color: var(--text-primary);
 }
 
@@ -778,14 +697,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0 0 10px 2px;
-}
-
-.friends-group-title {
-    margin: 0;
-    color: var(--text-primary);
-    font-size: 0.9375rem;
-    font-weight: 600;
+    margin: 0 0 var(--spacing-md);
 }
 
 .friends-empty {
@@ -835,81 +747,14 @@
 
 /* ── Presence & privacy ────────────────────── */
 
-.friends-privacy {
-    margin-top: 34px;
-    border-top: 1px solid var(--border-subtle);
-}
-
-.friends-privacy-summary {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 16px 2px;
-    list-style: none;
-    cursor: pointer;
-    color: var(--text-primary);
-}
-
-.friends-privacy-summary::-webkit-details-marker {
-    display: none;
-}
-
-.friends-privacy-summary:hover .friends-privacy-title {
-    color: var(--accent-primary);
-}
-
-.friends-privacy-summary:focus-visible {
-    outline: 2px solid var(--accent-primary);
-    outline-offset: 2px;
-    border-radius: var(--radius-control);
-}
-
-.friends-privacy-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius-control);
-    background: var(--surface-raised);
-    color: var(--text-secondary);
-}
-
-.friends-privacy-summary-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    flex: 1;
-    min-width: 0;
-}
-
-.friends-privacy-title {
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    transition: color var(--transition-fast);
-}
-
-.friends-privacy-hint {
-    color: var(--text-tertiary);
-    font-size: 0.75rem;
-}
-
-.friends-privacy-chevron {
-    flex: none;
-    color: var(--text-tertiary);
-    transition: transform var(--transition-fast);
-}
-
-.friends-privacy[open] .friends-privacy-chevron {
-    transform: rotate(180deg);
+/* Stacked below the list on narrower screens; no extra gap in the grid */
+.friends-main + .friends-privacy {
+    margin-top: 0;
 }
 
 .friends-privacy-body {
     display: flex;
     flex-direction: column;
-    margin: 2px 0 0;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-card);
     background: var(--surface-raised);
@@ -1001,71 +846,96 @@ input[type="checkbox"].switch-control:focus-visible {
     box-shadow: var(--focus-ring);
 }
 
-/* ── Share modal lists ─────────────────────── */
-
-.friend-share-list {
-    max-height: 220px;
-    overflow-y: auto;
-}
-
-.friend-share-list .friend-row {
-    gap: 10px;
-    padding: 6px 2px;
-    border-bottom: 1px solid var(--border-subtle);
-}
-
-.friend-share-list .friend-row:last-child {
-    border-bottom: none;
-}
-
-.friend-share-list .friend-avatar {
-    width: 34px;
-    height: 34px;
-    font-size: 0.8125rem;
-}
+/* ── Share modal ───────────────────────────── */
 
 .playlist-share-modal-content {
     max-width: 520px;
-    width: min(520px, 100%);
 }
 
-.playlist-share-modal-content .modal-header-info {
-    /* title + subtitle stacked, not the icon+title row layout */
-    display: block;
+.playlist-share-modal-content .modal-header {
+    gap: var(--spacing-md);
 }
 
-.playlist-share-modal-content .friend-share-list {
-    /* leave room for the role picker + header inside the 90vh cap */
+.playlist-share-modal-content .modal-header-info,
+.playlist-share-heading {
+    min-width: 0;
+}
+
+.playlist-share-heading .modal-subtitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playlist-share-modal-content .modal-close {
+    flex-shrink: 0;
+}
+
+.playlist-share-modal-content .form-group:last-child {
+    margin-bottom: 0;
+}
+
+.friend-share-list {
     max-height: min(30vh, 220px);
+    overflow-y: auto;
 }
 
-.playlist-share-modal-content .friend-row {
-    flex-wrap: nowrap;
+/* The list is the box already: an empty one needs no second border */
+.friend-share-list .friends-empty-line {
+    border: none;
+}
+
+.share-role-change {
+    flex: none;
+    height: 32px;
+    padding: 0 8px;
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-control);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.share-role-change:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
 }
 
 /* ── Small screens ─────────────────────────── */
 
-@media (max-width: 768px) {
-    .friends-view {
-        padding-bottom: 32px;
+@media (max-width: 1100px) {
+    #friends-friends-panel {
+        grid-template-columns: minmax(0, 1fr);
     }
+}
 
-    .friends-heading-title {
-        font-size: var(--font-size-2xl);
-    }
-
-    .friends-header {
+@media (max-width: 1024px) {
+    .friends-toolbar {
+        flex-direction: column-reverse;
         align-items: stretch;
-        gap: 16px;
-        margin-bottom: 16px;
     }
 
     .friends-add-form {
-        width: 100%;
+        flex: none;
+        margin-bottom: 0;
     }
 
-    .friends-tabs {
-        margin-bottom: 22px;
+    /* Keep the height for the conversation */
+    .friends-view:has(#friends-messages-panel:not(.hidden)) .friends-add-form {
+        display: none;
+    }
+}
+
+@media (max-width: 768px) {
+    .friends-toolbar {
+        margin-bottom: var(--spacing-lg);
+    }
+
+    /* A conversation needs the whole height of a phone */
+    html[data-view="friends"] .app-main:has(#friends-messages-panel:not(.hidden)) .section-header {
+        display: none;
     }
 
     .friends-listening-grid {
@@ -1076,7 +946,8 @@ input[type="checkbox"].switch-control:focus-visible {
         display: none;
     }
 
-    .friend-row .friends-btn {
+    /* Only buttons with an icon shrink to it; Accept, Invite... keep their word */
+    .friend-row .friends-btn:has(.friends-btn-label) {
         width: 32px;
         padding: 0;
     }
@@ -1102,47 +973,27 @@ input[type="checkbox"].switch-control:focus-visible {
         line-height: 0;
         color: transparent;
     }
-
-    .friends-tab {
-        padding: 9px 10px 11px;
-    }
-
-    .friends-tab::after {
-        left: 10px;
-        right: 10px;
-    }
 }
 
 @media (max-width: 460px) {
-    .friends-tab {
-        padding: 9px 7px 11px;
+    .friends-tabs {
+        justify-content: space-between;
+        gap: 6px;
     }
 
-    .friends-tab::after {
-        left: 7px;
-        right: 7px;
+    .friends-tab {
+        gap: 5px;
     }
 }
 
 @media (max-width: 360px) {
     .friends-tab {
-        gap: 5px;
-        padding: 8px 5px 10px;
-        font-size: 0.6875rem;
-    }
-
-    .friends-tab::after {
-        left: 5px;
-        right: 5px;
+        font-size: var(--font-size-xs);
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .listening-eq i {
         animation: none;
-    }
-
-    .friends-privacy-chevron {
-        transition: none;
     }
 }

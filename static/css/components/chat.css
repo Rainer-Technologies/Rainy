@@ -56,7 +56,7 @@
 .chat-layout {
     display: grid;
     grid-template-columns: 340px 1fr;
-    height: clamp(420px, calc(100dvh - 300px), 740px);
+    height: clamp(360px, calc(100dvh - 390px), 740px);
     border-radius: var(--radius-card);
     background: var(--surface-base);
     border: 1px solid var(--border-subtle);

@@ -1153,79 +1153,242 @@
     }
 }
 
-/* Playlist sync rows use named layout primitives instead of inline widths. */
-.sync-row-layout {
+/* A group's title and description with an action on the right */
+.settings-group-head {
     display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    margin-bottom: var(--spacing-lg);
 }
 
-.sync-row-info {
-    flex: 1 1 220px;
-    min-width: 0;
+.settings-group-head .settings-group-description {
+    margin-bottom: 0;
 }
 
-.sync-row-title {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    flex-wrap: wrap;
+.settings-group-head .btn {
+    flex-shrink: 0;
+}
+
+/* ==================== Playlist Sync ==================== */
+
+label.settings-row-label {
+    display: block;
+}
+
+.sync-control {
+    display: block;
+    width: 280px;
+}
+
+.sync-control .settings-text-input {
+    width: 100%;
+    padding-right: 36px;
+    appearance: none;
+    cursor: pointer;
+    text-overflow: ellipsis;
+}
+
+.sync-mode-hint {
+    display: block;
+    max-width: 380px;
+    margin-top: var(--spacing-xs);
+}
+
+.sync-mode-hint strong {
     font-weight: 600;
-    color: var(--text-primary);
-}
-
-.sync-row-meta,
-.sync-row-message,
-.sync-row-url {
-    font-size: var(--font-size-xs);
-    margin-top: 3px;
-    word-break: break-word;
-}
-
-.sync-row-meta {
     color: var(--text-secondary);
 }
 
-.sync-row-message,
-.sync-row-url {
+.sync-create-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+    margin-top: var(--spacing-lg);
+}
+
+.sync-create-error {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--font-size-sm);
+    color: var(--error);
+}
+
+/* Syncs and history share the rhythm of .settings-row. Their own classes keep
+   playlist names out of the settings search, which indexes .settings-row-label. */
+.sync-item {
+    padding: var(--spacing-md) 0;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.sync-item:first-child {
+    padding-top: 0;
+}
+
+.sync-item:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+}
+
+.sync-item-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+}
+
+.sync-item-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.sync-item-name {
+    margin-bottom: 2px;
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.sync-item-meta,
+.sync-item-error {
+    font-size: var(--font-size-xs);
     color: var(--text-tertiary);
 }
 
-.sync-row-actions,
-.sync-row-fields {
+.sync-item-error {
+    margin-top: 2px;
+    color: var(--error);
+    overflow-wrap: anywhere;
+}
+
+.sync-item-actions {
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
-    flex-wrap: wrap;
+    gap: 2px;
+    flex-shrink: 0;
 }
 
-.sync-row-fields {
-    margin-top: var(--spacing-sm);
+.sync-item-actions .toggle-switch {
+    flex-shrink: 0;
+    margin-left: var(--spacing-sm);
 }
 
-.sync-row-fields .form-input {
-    flex: 1 1 180px;
-    min-width: 0;
-    padding: var(--spacing-sm) var(--spacing-md);
-    font-size: var(--font-size-sm);
+.sync-options-btn[aria-expanded="true"] {
+    color: var(--accent-primary);
 }
 
-@media (max-width: 600px) {
-    .sync-row-layout,
-    .sync-row-actions,
-    .sync-row-fields {
-        align-items: stretch;
+.sync-run-btn.is-running svg {
+    animation: sync-spin 1s linear infinite;
+}
+
+@keyframes sync-spin {
+    to {
+        transform: rotate(360deg);
     }
+}
 
-    .sync-row-actions,
-    .sync-row-fields {
+.sync-item-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    margin-top: var(--spacing-md);
+}
+
+.sync-item-options.hidden {
+    display: none;
+}
+
+.sync-item-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    min-height: var(--hit-target);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.sync-item-url {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-xs);
+}
+
+.sync-item-url a {
+    color: var(--accent-primary);
+    text-decoration: none;
+}
+
+.sync-item-url a:hover {
+    text-decoration: underline;
+}
+
+.sync-changes {
+    margin-top: var(--spacing-xs);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.sync-changes summary {
+    width: fit-content;
+    color: var(--accent-primary);
+    cursor: pointer;
+}
+
+.sync-changes-title {
+    margin-top: var(--spacing-sm);
+    color: var(--text-tertiary);
+}
+
+.sync-changes-list {
+    max-height: 160px;
+    margin: 2px 0 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+    line-height: 1.6;
+}
+
+.sync-empty {
+    padding: var(--spacing-md) 0;
+    text-align: center;
+    font-size: var(--font-size-sm);
+    color: var(--text-tertiary);
+}
+
+.sync-empty.is-error {
+    color: var(--error);
+}
+
+@media (max-width: 640px) {
+    .sync-control {
         width: 100%;
     }
 
-    .sync-row-actions .btn,
-    .sync-row-fields .form-input {
-        flex: 1 1 140px;
+    .sync-item-main,
+    .sync-item-option {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--spacing-sm);
+    }
+
+    .sync-item-actions .toggle-switch {
+        margin-left: auto;
+    }
+
+    .sync-create-footer {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sync-run-btn.is-running svg {
+        animation: none;
     }
 }
 
