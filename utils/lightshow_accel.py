@@ -190,6 +190,20 @@ def _host_has_gpu():
     return shutil.which('nvidia-smi') is not None
 
 
+def host_gpu_name():
+    """The host's NVIDIA GPU as its driver names it, or None. Cheap (no
+    PyTorch), so it says a GPU is there, not that PyTorch can use it."""
+    if sys.platform == 'darwin' or not _host_has_gpu():
+        return None
+    try:
+        import subprocess
+        out = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
+                             capture_output=True, text=True, timeout=5, check=True).stdout
+        return out.strip().splitlines()[0].strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 # ------------------------------------------------------------ GPU selection
 
 def _arch_supported(major, minor, arch_list):

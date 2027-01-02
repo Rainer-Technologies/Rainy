@@ -1,8 +1,10 @@
 """Background worker that drains the enrichment_jobs queue.
 
 A single daemon thread processes enrichment jobs one at a time:
-  - scope='song'     -> enrich one song (audio analysis + external metadata)
-  - scope='backfill' -> enrich every song in the library that lacks features
+  - scope='song'     -> enrich one song (cover if it has none, audio analysis
+                        and external metadata)
+  - scope='backfill' -> enrich every song in the library that lacks features,
+                        starting with the covers that are missing
 
 Only one worker runs per process; start_worker() is idempotent and
 reloader-safe (call it from app startup, guarded like the import worker).
@@ -23,6 +25,8 @@ _wakeup = threading.Event()
 POLL_INTERVAL = 5.0
 IDLE_UNLOAD_SECONDS = float(os.environ.get('RAINY_GENRE_IDLE_UNLOAD', '300'))
 _GC_INTERVAL = 5
+# Covers that fail in a row before giving up: it is the connection, not the songs.
+_MAX_COVER_FAILURES = 3
 
 
 def _release_memory():
@@ -48,6 +52,25 @@ def _song_label(song):
     if artist and artist != 'Unknown Artist':
         label += f' — {artist}'
     return label
+
+
+def _fill_covers(songs, music_path, on_song=None):
+    """Look up the covers of these songs. Best-effort: never raises."""
+    from utils import cover_finder
+    found = failures = 0
+    for i, song in enumerate(songs):
+        if on_song:
+            on_song(i, song)
+        try:
+            found += cover_finder.fill_cover(song, music_path)
+            failures = 0
+        except Exception as e:  # noqa: BLE001
+            failures += 1
+            print(f"[enrich-worker] no cover for song {song['id']}: {e}")
+            if failures >= _MAX_COVER_FAILURES:
+                print('[enrich-worker] covers left for the next time')
+                break
+    return found
 
 
 def _enrich_one_song(song, music_path, on_progress, force=False):
@@ -134,6 +157,8 @@ def _process_song_job(job, music_path):
             print(f"[enrich-worker] progress update failed: {e}")
 
     try:
+        if not song.get('cover_path') and not song.get('cover_checked_at') and not song.get('transient'):
+            _fill_covers([song], music_path, lambda _i, _song: on_progress(2, 'Looking for its cover…'))
         summary = _enrich_one_song(song, music_path, on_progress, force=bool(job.get('force_full')))
         EnrichmentJobModel.complete(job_id, {'enriched': 1, **summary})
     except Exception as e:  # noqa: BLE001
@@ -170,6 +195,13 @@ def _process_backfill_job(job, music_path):
             scope_ids = None
     if scope_ids is not None:
         songs = [s for s in songs if s['id'] in scope_ids]
+
+    # Covers first: they are quick, and the ones that show.
+    from utils.cover_finder import songs_without_cover
+    bare = songs_without_cover(scope_ids)
+    covers = _fill_covers(bare, music_path, lambda i, song: EnrichmentJobModel.update_progress(
+        job_id, 0, f"[{i + 1}/{len(bare)}] {_song_label(song)} · Looking for its cover…"))
+
     total = len(songs)
     done = 0
     enriched = 0
@@ -177,7 +209,7 @@ def _process_backfill_job(job, music_path):
 
     if total == 0:
         EnrichmentJobModel.complete(job_id, {
-            'total': 0, 'enriched': 0, 'failed': 0, 'forced': force,
+            'total': 0, 'enriched': 0, 'failed': 0, 'forced': force, 'covers': covers,
         })
         return
 
@@ -213,7 +245,7 @@ def _process_backfill_job(job, music_path):
         _release_memory()
         EnrichmentJobModel.complete(job_id, {
             'total': total, 'enriched': enriched, 'failed': failed,
-            'forced': force,
+            'forced': force, 'covers': covers,
         })
     except Exception as e:  # noqa: BLE001
         print(f"[enrich-worker] backfill job {job_id} crashed: {e}")

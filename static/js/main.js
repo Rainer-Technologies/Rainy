@@ -7,7 +7,7 @@ import { RainyApp } from './app.js';
 import { Logger } from './helper/logger.js';
 import { Utils } from './modules/utils.js';
 import { AudioPlayer } from './player.js';
-import { initLogin, initSetup } from './setup.js';
+import { initLogin } from './setup.js';
 import { useRatingService } from './services/rating.js';
 import { useFriendsModule } from './modules/friends.js';
 import { useChatModule } from './modules/chat.js';
@@ -50,8 +50,7 @@ onDocumentReady(() => {
     // Mirror what the app is doing onto <html> for UI themes (data-view, data-playing, …)
     startStateBridge();
 
-    // Initialize setup and login wizards
-    initSetup();
+    // Initialize the login form
     initLogin();
 
     // Initialize global keyboard shortcuts (Space, arrows, º, etc.)
@@ -88,6 +87,9 @@ onDocumentReady(() => {
  */
 function registerServiceWorker() {
     if ('serviceWorker' in navigator) {
+        // On the very first visit the worker takes control of a page that is
+        // already the newest: reloading would only cut the first-run setup short.
+        let hadController = !!navigator.serviceWorker.controller;
         const register = () => {
             navigator.serviceWorker.register('/sw.js')
                 .then((reg) => {
@@ -98,6 +100,10 @@ function registerServiceWorker() {
                     // JS modules, so reload once to pick up the new shell
                     // instead of showing stale code all session.
                     navigator.serviceWorker.addEventListener('controllerchange', () => {
+                        if (!hadController) {
+                            hadController = true;
+                            return;
+                        }
                         Logger.log('Service worker updated — reloading for the new build');
                         window.location.reload();
                     });

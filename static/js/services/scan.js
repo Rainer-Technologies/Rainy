@@ -48,6 +48,14 @@ import { Service } from "./index.js";
  * @property {number?} library_total
  */
 
+/**
+ * @typedef {Object} ProcessingModel
+ * @property {number} songs
+ * @property {boolean} active
+ * @property {string?} current title of the song it is on
+ * @property {Record<'covers' | 'lyrics' | 'lightshows' | 'analysis', { done: number, total: number, active: boolean }>} tasks
+ */
+
 export class ScanService extends Service {
     constructor() {
         super('/api/music');
@@ -70,6 +78,14 @@ export class ScanService extends Service {
     /** @returns {Promise<Result<StatusModel, ErrorModel | ResponseError>>} */
     status() {
         return this.wrap(RequestHelper.request(this.url('/scan/status')));
+    }
+
+    /**
+     * How far covers, lyrics, light shows and analysis are (sysadmin only).
+     * @returns {Promise<Result<ProcessingModel, ErrorModel | ResponseError>>}
+     */
+    processing() {
+        return this.wrap(RequestHelper.request(this.url('/processing')));
     }
 };
 

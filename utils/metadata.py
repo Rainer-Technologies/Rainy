@@ -99,13 +99,14 @@ class MetadataSearcher:
         """Initialize the YouTube Music API client."""
         self.ytmusic = _get_ytm()
     
-    def search(self, query, limit=10):
+    def search(self, query, limit=10, strict=False):
         """
         Search for songs on YouTube Music.
         
         Args:
             query: Search term (song title, artist, etc.)
             limit: Maximum number of results to return
+            strict: Raise when the search fails, instead of returning []
             
         Returns:
             List of song metadata dictionaries
@@ -164,6 +165,8 @@ class MetadataSearcher:
             return songs
             
         except Exception as e:
+            if strict:
+                raise
             print(f"Error searching YouTube Music: {e}")
             return []
 
