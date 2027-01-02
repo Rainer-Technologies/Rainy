@@ -1371,8 +1371,6 @@ export default {
     "Music": "Muzyka",
     "Look": "Wygląd",
     "Continue": "Dalej",
-    "Your music, your server.": "Twoja muzyka, Twój serwer.",
-    "The window is fogged up. Go on, draw on it.": "Szyba zaparowała. Śmiało, narysuj coś.",
     "Sound": "Dźwięk",
     "Turn sound on": "Włącz dźwięk",
     "Turn sound off": "Wyłącz dźwięk",

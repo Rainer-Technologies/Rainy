@@ -77,7 +77,7 @@ export class SetupWizard extends Component {
         for (const ref of ['canvas', 'writing', 'intro', 'panel', 'deck', 'deckTitle', 'deckStep', 'sound', 'live',
             'checks', 'recheck', 'path', 'suggested', 'browser', 'browserPath', 'browserList', 'browse', 'folderStatus', 'scan',
             'username', 'email', 'password', 'reveal', 'colourName', 'customColour', 'summary', 'playError', 'playForm',
-            'working', 'wheel', 'workingTitle', 'workingText', 'workingHint', 'tasks', 'enter', 'doodleHint']) {
+            'working', 'wheel', 'workingTitle', 'workingText', 'workingHint', 'tasks', 'enter']) {
             this[`_${ref}`] = useRef(null);
         }
         this._forms = STEPS.map(() => useRef(null));
@@ -114,10 +114,7 @@ export class SetupWizard extends Component {
         };
         window.addEventListener('keydown', this._onStrayKey, true);
 
-        this.glass = new Glass(this._canvas.value, {
-            still: reducedMotion(),
-            onDraw: () => this._doodleHint.value?.classList.add('is-done'),
-        });
+        this.glass = new Glass(this._canvas.value, { still: reducedMotion() });
         this.root.classList.toggle('no-glass', !this.glass.ok);
         this.glass.setWritingArea(this._writing.value);
         this.glass.onFrame = () => this._followMusic();
@@ -125,7 +122,7 @@ export class SetupWizard extends Component {
         this._watchStepEnds();
         this._showColour();
         this._showSound();
-        setTimeout(() => this.glass.write('Rainy', { size: 260, under: t('Your music, your server.') }), 350);
+        setTimeout(() => this._write('Rainy', 260), 350);
         this._scheduleCar();
     }
 
@@ -927,9 +924,7 @@ export class SetupWizard extends Component {
                 h.div(this._writing, a.class('setup-writing'), a['aria-hidden']('true'))),
             h.section(this._intro, a.class('setup-intro'),
                 h.h1('Rainy'),
-                words('p', 'Your music, your server.', a.class('setup-motto')),
-                words('button', 'Start', a.type('button'), a.class('btn btn-primary'), on.click(() => this._begin())),
-                words('p', 'The window is fogged up. Go on, draw on it.', this._doodleHint, a.class('setup-doodle-hint'))),
+                words('button', 'Start', a.type('button'), a.class('btn btn-primary'), on.click(() => this._begin()))),
             this._deckBar(),
             h.div(this._live, a.class('setup-live'), a['aria-live']('polite')));
     }

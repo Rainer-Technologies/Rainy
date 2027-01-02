@@ -154,9 +154,8 @@ rainy-setup {
     transition: opacity 0.45s ease, transform 0.45s ease;
 }
 
-/* The finger writes the name and the motto; this is for who cannot see it. */
+/* The finger writes the name; this is for who cannot see it. */
 .setup-intro h1,
-.setup-motto,
 .setup-live {
     position: fixed;
     top: 0;
@@ -167,28 +166,14 @@ rainy-setup {
     white-space: nowrap;
 }
 
-.no-glass .setup-motto {
-    font-size: var(--font-size-xl);
-    font-weight: 500;
-}
-
-.no-glass .setup-intro h1,
-.no-glass .setup-motto {
+.no-glass .setup-intro h1 {
     position: static;
     width: auto;
     height: auto;
     clip-path: none;
     overflow: visible;
-    white-space: normal;
-}
-
-.no-glass .setup-intro h1 {
     font-size: clamp(4rem, 14vw, 9rem);
     line-height: 1;
-}
-
-.no-glass .setup-doodle-hint {
-    display: none;
 }
 
 .setup-intro.is-leaving {
@@ -211,16 +196,6 @@ rainy-setup {
     padding-inline: var(--spacing-2xl);
     border-radius: var(--radius-full);
     pointer-events: auto;
-}
-
-.setup-doodle-hint {
-    font-size: var(--font-size-sm);
-    color: color-mix(in srgb, var(--text-primary) 72%, transparent);
-    transition: opacity 0.6s ease;
-}
-
-.setup-doodle-hint.is-done {
-    opacity: 0;
 }
 
 .setup-link {

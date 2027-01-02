@@ -319,14 +319,12 @@ const lengthOf = (stroke) => {
 export class Glass {
     /**
      * @param {HTMLCanvasElement} canvas
-     * @param {{ still?: boolean, onDraw?: (x: number, y: number) => void }} [options]
+     * @param {{ still?: boolean }} [options]
      *   still: no animation (prefers-reduced-motion): a frame is drawn only when something changes.
-     *   onDraw: the pointer is drawing at x, y (0 to 1).
      */
-    constructor(canvas, { still = false, onDraw = null } = {}) {
+    constructor(canvas, { still = false } = {}) {
         this.canvas = canvas;
         this.still = still;
-        this.onDraw = onDraw;
         /** @type {(() => void) | null} called with each drawn frame, before it is drawn */
         this.onFrame = null;
         this.fog = 1;
@@ -420,15 +418,14 @@ export class Glass {
      * Write on the glass. What stays the same from the last text is not
      * written again, so this can follow someone typing.
      * @param {string} content
-     * @param {{ size?: number, under?: string }} [options] size: the tallest a capital
-     *   may be, in px. under: a line in a small hand below it
+     * @param {{ size?: number }} [options] size: the tallest a capital may be, in px
      */
-    write(content, { size = 170, under = '' } = {}) {
+    write(content, { size = 170 } = {}) {
         if (!this.ok) return;
-        if (this.text && this.text.content === content && this.text.size === size && this.text.under === under) return;
+        if (this.text && this.text.content === content && this.text.size === size) return;
         const before = this.text;
         if (before) this.oldTexts.push({ ...before, alpha: 1 });
-        this.text = { content, size, under, strokes: [], main: 0, lengths: [], total: 0, drawn: 0, font: null };
+        this.text = { content, size, strokes: [], lengths: [], total: 0, drawn: 0, font: null };
         this._layoutText(false);
         if (this.still) this.text.drawn = this.text.total;
         else if (before && content.startsWith(before.content) && before.content) {
@@ -535,36 +532,15 @@ export class Glass {
         const pane = this.canvas.getBoundingClientRect();
         const area = this.writingArea.getBoundingClientRect();
         const box = { x: area.left - pane.left, y: area.top - pane.top, width: area.width, height: area.height };
-        const laid = fit(text.content, text.under ? { ...box, height: box.height * 0.68 } : box, { maxSize: text.size });
+        const laid = fit(text.content, box, { maxSize: text.size });
         const done = text.total > 0 && text.drawn >= text.total;
         text.font = laid.missing.length ? box : null;
         text.strokes = text.font ? [] : laid.strokes;
-        text.main = text.strokes.length;
-        if (text.under && text.main) this._layoutUnder(text, laid.size, box);
         text.lengths = text.strokes.map((s) => Math.max(1, lengthOf(s)));
         // What the alphabet cannot write appears at once, in the page's font.
         text.total = text.font ? 1 : text.lengths.reduce((a, b) => a + b, 0);
         text.thickness = Math.max(5, laid.size * 0.088);
         if (settled && done) text.drawn = text.total;
-    }
-
-    /** The small line: right below the big one, and the two in the middle of the box. */
-    _layoutUnder(text, size, box) {
-        const edges = (strokes) => {
-            const ys = strokes.flat().map(([, y]) => y);
-            return [Math.min(...ys), Math.max(...ys)];
-        };
-        const small = fit(text.under, { ...box, height: box.height * 0.3 }, { maxSize: size * 0.28 });
-        if (small.missing.length) return;
-        const [top, bottom] = edges(text.strokes);
-        const [smallTop, smallBottom] = edges(small.strokes);
-        const below = bottom + size * 0.14 - smallTop;
-        const up = box.y + (box.height - (smallBottom + below - top)) / 2 - top;
-        const move = (strokes, dy) => strokes.map((stroke) => stroke.map(([x, y]) => [x, y + dy]));
-        text.strokes = [...move(text.strokes, up), ...move(small.strokes, below + up)];
-        text.underThickness = Math.max(3.2, small.size * 0.1);
-        const xs = small.strokes.flat().map(([x]) => x);
-        text.keepClear = [Math.min(...xs) - 10, Math.max(...xs) + 10];
     }
 
     // ------------------------------------------------------------- drops
@@ -597,10 +573,7 @@ export class Glass {
             this._addDrop(Math.random() * this.width, Math.random() * this.height, this._smallRadius());
         }
         if (Math.random() < dt * 1.1 * area) {
-            const x = Math.random() * this.width;
-            // Small writing would not survive a drop running through it.
-            const [from, to] = this.text?.keepClear ?? [0, 0];
-            if (x < from || x > to) this._addDrop(x, Math.random() * this.height * 0.7, 5 + Math.random() * 4.5);
+            this._addDrop(Math.random() * this.width, Math.random() * this.height * 0.7, 5 + Math.random() * 4.5);
         }
 
         const runners = drops.filter((d) => d.heavy);
@@ -678,7 +651,6 @@ export class Glass {
             last = at(e);
             try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
             this._wipe(...last, ...last, 24);
-            this.onDraw?.(last[0] / this.width, last[1] / this.height);
             this._poke();
         });
         canvas.addEventListener('pointermove', (e) => {
@@ -687,7 +659,6 @@ export class Glass {
             if (!last) return;
             this._wipe(...last, x, y, 24);
             last = [x, y];
-            this.onDraw?.(x / this.width, y / this.height);
             this._poke();
         });
         const lift = () => {
@@ -739,7 +710,7 @@ export class Glass {
         if (this.text && this.text.drawn < this.text.total) {
             const speed = Math.max(WRITE_SPEED, this.text.total / 2.2);
             this.text.drawn = Math.min(this.text.total, this.text.drawn + speed * Math.min(0.12, raw));
-            if (this.text.drawn >= this.text.total && this.text.fresh && !this.text.under) this._drip();
+            if (this.text.drawn >= this.text.total && this.text.fresh) this._drip();
         }
         for (const old of this.oldTexts) old.alpha -= Math.min(0.12, raw) * 2.6;
         this.oldTexts = this.oldTexts.filter((o) => o.alpha > 0);
@@ -829,19 +800,14 @@ export class Glass {
         // A soft wide pass under a firm narrow one: the shader turns it into an edge.
         for (const [width, strength] of [[1.35, 0.35], [0.85, 1]]) {
             c.globalAlpha = alpha * strength;
+            c.lineWidth = text.thickness * width * k;
             let left = text.drawn;
-            for (const [from, to, thickness] of [
-                [0, text.main, text.thickness], [text.main, text.strokes.length, text.underThickness],
-            ]) {
-                if (from === to) continue;
-                c.lineWidth = thickness * width * k;
-                c.beginPath();
-                for (let i = from; i < to && left > 0; i++) {
-                    this._traceStroke(c, text.strokes[i], left, k);
-                    left -= text.lengths[i];
-                }
-                c.stroke();
+            c.beginPath();
+            for (let i = 0; i < text.strokes.length && left > 0; i++) {
+                this._traceStroke(c, text.strokes[i], left, k);
+                left -= text.lengths[i];
             }
+            c.stroke();
         }
         c.globalAlpha = 1;
     }

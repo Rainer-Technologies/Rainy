@@ -1371,8 +1371,6 @@ export default {
     "Music": "Música",
     "Look": "Aspecte",
     "Continue": "Continua",
-    "Your music, your server.": "La teva música, el teu servidor.",
-    "The window is fogged up. Go on, draw on it.": "El vidre està entelat. Vinga, dibuixa-hi alguna cosa.",
     "Sound": "So",
     "Turn sound on": "Activa el so",
     "Turn sound off": "Treu el so",

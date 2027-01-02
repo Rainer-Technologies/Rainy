@@ -1433,8 +1433,6 @@ export default {
     "Music": "Música",
     "Look": "Aspecto",
     "Continue": "Continuar",
-    "Your music, your server.": "Tu música, tu servidor.",
-    "The window is fogged up. Go on, draw on it.": "El cristal está empañado. Venga, dibuja algo.",
     "Sound": "Sonido",
     "Turn sound on": "Activar el sonido",
     "Turn sound off": "Quitar el sonido",
