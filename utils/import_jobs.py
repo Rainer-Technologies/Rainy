@@ -378,8 +378,13 @@ def import_spotify_song(url, music_path, on_progress=None, conflict_mode=None,
 
 
 def import_spotify_playlist(url, music_path, on_progress=None, conflict_mode='add',
-                            owner_user_id=None):
-    """Import a Spotify playlist (each track matched + downloaded from YouTube Music)."""
+                            owner_user_id=None, prefetched=None):
+    """Import a Spotify playlist (each track matched + downloaded from YouTube Music).
+
+    When ``prefetched`` is supplied as ``{'name': str, 'tracks': list}``, those
+    pre-resolved tracks are imported directly without querying Spotify again
+    (used for ephemeral private-playlist imports so credentials are never saved).
+    """
     from utils.spotify import SpotifyImporter
     from utils.metadata import MetadataSearcher
     from utils.youtube import YouTubeDownloader
@@ -389,16 +394,24 @@ def import_spotify_playlist(url, music_path, on_progress=None, conflict_mode='ad
 
     on_progress = on_progress or _noop
     conflict_mode = conflict_mode or 'add'
-    on_progress(2, 'Fetching playlist from Spotify...')
 
-    importer = SpotifyImporter()
-    playlist_data = importer.fetch_playlist(url)
-    if not playlist_data.get('success'):
-        return {'success': False, 'error': playlist_data.get('error', 'Failed to fetch Spotify playlist')}
+    if isinstance(prefetched, dict) and prefetched.get('tracks'):
+        playlist_name = (prefetched.get('name') or 'Imported Playlist').strip() or 'Imported Playlist'
+        tracks = prefetched['tracks']
+        on_progress(3, f'Preparing "{playlist_name}" ({len(tracks)} tracks)...')
+    else:
+        on_progress(2, 'Fetching playlist from Spotify...')
+        importer = SpotifyImporter()
+        playlist_data = importer.fetch_playlist(url)
+        if not playlist_data.get('success'):
+            return {'success': False, 'error': playlist_data.get('error', 'Failed to fetch Spotify playlist')}
 
-    playlist_name = playlist_data['name']
-    tracks = playlist_data['tracks']
+        playlist_name = playlist_data['name']
+        tracks = playlist_data['tracks']
+
     total = len(tracks)
+    if total == 0:
+        return {'success': False, 'error': 'No playable tracks found in this playlist.'}
 
     searcher = MetadataSearcher()
     downloader = YouTubeDownloader(music_path)

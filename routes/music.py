@@ -1573,15 +1573,156 @@ def spotify_import():
         return server_error()
 
 
+def _stream_spotify_tracks_import(playlist_name, tracks, music_path, conflict_mode, user_id):
+    """Generator yielding NDJSON progress/result events for a resolved Spotify track list."""
+    from utils.metadata import MetadataSearcher
+    from utils.youtube import YouTubeDownloader
+    from models.playlist import PlaylistModel
+    import json
+
+    total = len(tracks)
+    if total == 0:
+        yield json.dumps({
+            'type': 'error',
+            'error': 'No playable tracks found in this playlist.'
+        }) + '\n'
+        return
+
+    searcher = MetadataSearcher()
+    downloader = YouTubeDownloader(music_path)
+
+    try:
+        created_playlist_id = _resolve_import_playlist(
+            PlaylistModel, playlist_name, conflict_mode,
+            user_id
+        )
+    except Exception as e:
+        yield json.dumps({
+            'type': 'error',
+            'error': f'Failed to create playlist: {e}'
+        }) + '\n'
+        return
+
+    added_count = 0
+    failed_count = 0
+    cover_songs = []
+
+    for i, track in enumerate(tracks):
+        title = track['title']
+        artist = track['artist']
+        percent = 5 + int((i / total) * 90)
+
+        yield json.dumps({
+            'type': 'progress', 'percent': percent,
+            'message': f'[{i + 1}/{total}] Searching: {title} - {artist}'
+        }) + '\n'
+
+        try:
+            query = f'{title} {artist}'
+            results = searcher.search(query, limit=5)
+
+            if not results:
+                failed_count += 1
+                continue
+
+            best = max(results, key=lambda r: _spotify_match_score(title, artist, r))
+            video_id = best.get('videoId')
+            if not video_id:
+                failed_count += 1
+                continue
+
+            video_url = f'https://www.youtube.com/watch?v={video_id}'
+            song_result = downloader.download(video_url)
+
+            if not song_result.get('success') or not song_result.get('file_path'):
+                failed_count += 1
+                continue
+
+            song_id = None
+            file_path = song_result['file_path']
+
+            if song_result.get('already_exists'):
+                relative_path = os.path.relpath(file_path, music_path)
+                existing_song = SongModel.get_song_by_path(relative_path)
+                if existing_song:
+                    song_id = existing_song['id']
+                    from models.library_access import LibraryAccessModel
+                    LibraryAccessModel.grant(
+                        user_id, song_id,
+                        origin='import')
+            else:
+                scanner = MusicScanner(music_path)
+                metadata = scanner.scan_single_file(file_path, analysis=False)
+                if metadata and metadata.get('id'):
+                    song_id = metadata['id']
+                    from utils import dedupe
+                    dup = dedupe.finalize_new_song(
+                        file_path, song_id,
+                        duration=metadata.get('duration'))
+                    if dup:
+                        song_id = dup[0]
+                        from models.library_access import LibraryAccessModel
+                        LibraryAccessModel.grant(
+                            user_id, song_id,
+                            origin='import')
+                    else:
+                        from models.library_access import LibraryAccessModel
+                        LibraryAccessModel.grant(
+                            user_id, song_id,
+                            origin='import')
+                        if song_result.get('cover_path') and metadata:
+                            SongModel.update_song_metadata(
+                                metadata['path'],
+                                {'cover_path': song_result['cover_path']}
+                            )
+                        _enqueue_song_analysis(song_id)
+
+            if song_id:
+                PlaylistModel.add_song_to_playlist(created_playlist_id, song_id)
+                added_count += 1
+                cover_songs.append({'cover_path': song_result.get('cover_path')})
+            else:
+                failed_count += 1
+
+        except Exception as e:
+            print(f"Error importing Spotify track '{title}': {e}")
+            failed_count += 1
+            continue
+
+    yield json.dumps({
+        'type': 'progress', 'percent': 98,
+        'message': 'Finalizing playlist...'
+    }) + '\n'
+
+    yield json.dumps({
+        'type': 'progress', 'percent': 99,
+        'message': 'Generating playlist cover...'
+    }) + '\n'
+
+    from utils.playlist_cover import generate_and_save_cover
+    cover_path = generate_and_save_cover(
+        created_playlist_id, cover_songs, music_path,
+        owner_user_id=user_id)
+
+    yield json.dumps({
+        'type': 'result',
+        'data': {
+            'success': True,
+            'playlist_name': playlist_name,
+            'playlist_id': created_playlist_id,
+            'song_count': added_count,
+            'failed_count': failed_count,
+            'cover_path': cover_path,
+        }
+    }) + '\n'
+
+
 @music_bp.route('/spotify-playlist-import', methods=['POST'])
 @require_auth
 def spotify_playlist_import():
     """Import a playlist from Spotify (Streaming response)."""
     try:
         from utils.spotify import SpotifyImporter
-        from utils.metadata import MetadataSearcher
-        from utils.youtube import YouTubeDownloader
-        from models.playlist import PlaylistModel
         from flask import Response
         import json
 
@@ -1613,146 +1754,216 @@ def spotify_playlist_import():
                 }) + '\n'
                 return
 
-            playlist_name = playlist_data['name']
-            tracks = playlist_data['tracks']
-            total = len(tracks)
-
-            searcher = MetadataSearcher()
-            downloader = YouTubeDownloader(music_path)
-
-            created_playlist_id = None
-            try:
-                created_playlist_id = _resolve_import_playlist(
-                    PlaylistModel, playlist_name, conflict_mode,
-                    user_id
-                )
-            except Exception as e:
-                yield json.dumps({
-                    'type': 'error',
-                    'error': f'Failed to create playlist: {e}'
-                }) + '\n'
-                return
-
-            added_count = 0
-            failed_count = 0
-            cover_songs = []
-
-            for i, track in enumerate(tracks):
-                title = track['title']
-                artist = track['artist']
-                percent = 5 + int((i / total) * 90)
-
-                yield json.dumps({
-                    'type': 'progress', 'percent': percent,
-                    'message': f'[{i + 1}/{total}] Searching: {title} - {artist}'
-                }) + '\n'
-
-                try:
-                    query = f'{title} {artist}'
-                    results = searcher.search(query, limit=5)
-
-                    if not results:
-                        failed_count += 1
-                        continue
-
-                    best = max(results, key=lambda r: _spotify_match_score(title, artist, r))
-                    video_id = best.get('videoId')
-                    if not video_id:
-                        failed_count += 1
-                        continue
-
-                    video_url = f'https://www.youtube.com/watch?v={video_id}'
-                    song_result = downloader.download(video_url)
-
-                    if not song_result.get('success') or not song_result.get('file_path'):
-                        failed_count += 1
-                        continue
-
-                    song_id = None
-                    file_path = song_result['file_path']
-
-                    if song_result.get('already_exists'):
-                        relative_path = os.path.relpath(file_path, music_path)
-                        existing_song = SongModel.get_song_by_path(relative_path)
-                        if existing_song:
-                            song_id = existing_song['id']
-                            # Deduped download: enable on the importer's
-                            # account instead of storing a second file.
-                            from models.library_access import LibraryAccessModel
-                            LibraryAccessModel.grant(
-                                user_id, song_id,
-                                origin='import')
-                    else:
-                        scanner = MusicScanner(music_path)
-                        metadata = scanner.scan_single_file(file_path, analysis=False)
-                        if metadata and metadata.get('id'):
-                            song_id = metadata['id']
-                            # Cross-source dedupe: reuse an existing song row
-                            # (delete the redundant file) instead of a dupe.
-                            from utils import dedupe
-                            dup = dedupe.finalize_new_song(
-                                file_path, song_id,
-                                duration=metadata.get('duration'))
-                            if dup:
-                                song_id = dup[0]
-                                from models.library_access import LibraryAccessModel
-                                LibraryAccessModel.grant(
-                                    user_id, song_id,
-                                    origin='import')
-                            else:
-                                from models.library_access import LibraryAccessModel
-                                LibraryAccessModel.grant(
-                                    user_id, song_id,
-                                    origin='import')
-                                if song_result.get('cover_path') and metadata:
-                                    SongModel.update_song_metadata(
-                                        metadata['path'],
-                                        {'cover_path': song_result['cover_path']}
-                                    )
-                                _enqueue_song_analysis(song_id)
-
-                    if song_id:
-                        PlaylistModel.add_song_to_playlist(created_playlist_id, song_id)
-                        added_count += 1
-                        cover_songs.append({'cover_path': song_result.get('cover_path')})
-                    else:
-                        failed_count += 1
-
-                except Exception as e:
-                    print(f"Error importing Spotify track '{title}': {e}")
-                    failed_count += 1
-                    continue
-
-            yield json.dumps({
-                'type': 'progress', 'percent': 98,
-                'message': 'Finalizing playlist...'
-            }) + '\n'
-
-            # Default behaviour: end the download with a generated mosaic cover.
-            yield json.dumps({
-                'type': 'progress', 'percent': 99,
-                'message': 'Generating playlist cover...'
-            }) + '\n'
-
-            from utils.playlist_cover import generate_and_save_cover
-            cover_path = generate_and_save_cover(
-                created_playlist_id, cover_songs, music_path,
-                owner_user_id=user_id)
-
-            yield json.dumps({
-                'type': 'result',
-                'data': {
-                    'success': True,
-                    'playlist_name': playlist_name,
-                    'playlist_id': created_playlist_id,
-                    'song_count': added_count,
-                    'failed_count': failed_count,
-                    'cover_path': cover_path,
-                }
-            }) + '\n'
+            yield from _stream_spotify_tracks_import(
+                playlist_data['name'],
+                playlist_data['tracks'],
+                music_path,
+                conflict_mode,
+                user_id,
+            )
 
         Database.close_db()
         return Response(generate(), mimetype='application/x-ndjson')
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/spotify-account/playlists', methods=['POST'])
+@require_auth
+def spotify_account_playlists():
+    """List a user's Spotify playlists (including private & Liked Songs) using
+    an ephemeral ``sp_dc`` cookie. The cookie is used only for this request and
+    is never logged or persisted."""
+    try:
+        from utils.spotify import SpotifySession, SpotifyAuthError, SpotifyApiError
+
+        data = request.get_json(silent=True) or {}
+        sp_dc = (data.get('sp_dc') or '').strip()
+        if not sp_dc:
+            return jsonify({'error': 'Please provide your sp_dc cookie'}), 400
+
+        try:
+            with SpotifySession(sp_dc) as sp:
+                result = sp.fetch_playlists()
+        except SpotifyAuthError as e:
+            return jsonify({'error': str(e)}), 401
+        except SpotifyApiError as e:
+            return jsonify({'error': str(e)}), 502
+
+        user_id = get_current_user_id()
+        existing_rows = Database.execute_query(
+            "SELECT name FROM playlists WHERE owner_user_id = %s",
+            (user_id,),
+            fetch_all=True,
+        ) or []
+        existing_names = {
+            (row.get('name') or '').strip().lower()
+            for row in existing_rows
+            if row.get('name')
+        }
+
+        playlists = result.get('playlists') or []
+        for pl in playlists:
+            pl['exists_in_rainy'] = (pl.get('name') or '').strip().lower() in existing_names
+
+        return jsonify({
+            'success': True,
+            'profile': result.get('profile') or {},
+            'playlists': playlists,
+        })
+    except Exception:
+        return server_error()
+
+
+@music_bp.route('/spotify-account/import', methods=['POST'])
+@require_auth
+def spotify_account_import():
+    """Quick-import one or more playlists from an ephemeral Spotify ``sp_dc`` session.
+
+    Resolves full track lists immediately in memory and discards ``sp_dc``.
+    When ``background`` is true (default), enqueues each playlist with its
+    pre-resolved track list in ``import_jobs.payload`` (never storing ``sp_dc``).
+    When ``background`` is false, imports a single playlist and streams NDJSON
+    progress back to the caller.
+    """
+    try:
+        from flask import Response
+        from models.import_job import ImportJobModel
+        from utils import job_worker
+        from utils.spotify import (
+            LIKED_SONGS_ID,
+            LIKED_SONGS_URI,
+            SpotifySession,
+            SpotifyAuthError,
+            SpotifyApiError,
+        )
+
+        music_path = SettingsModel.get_music_path()
+        if not music_path:
+            return jsonify({'error': 'Music path not configured'}), 400
+
+        data = request.get_json(silent=True) or {}
+        sp_dc = (data.get('sp_dc') or '').strip()
+        raw_playlists = data.get('playlists')
+        background = bool(data.get('background', True))
+        user_id = get_current_user_id()
+
+        if not sp_dc:
+            return jsonify({'error': 'Please provide your sp_dc cookie'}), 400
+        if not isinstance(raw_playlists, list) or not raw_playlists:
+            return jsonify({'error': 'Select at least one playlist to import'}), 400
+        if len(raw_playlists) > 50:
+            return jsonify({'error': 'You can import at most 50 playlists at once'}), 400
+
+        items = []
+        for entry in raw_playlists:
+            if not isinstance(entry, dict):
+                continue
+            pid = (entry.get('id') or entry.get('uri') or '').strip()
+            name = (entry.get('name') or '').strip() or None
+            conflict_mode = entry.get('conflict_mode')
+            if conflict_mode not in (None, 'add', 'override', 'new'):
+                return jsonify({'error': 'Invalid conflict_mode'}), 400
+            if pid:
+                items.append({
+                    'id': pid,
+                    'name': name,
+                    'conflict_mode': conflict_mode,
+                })
+        if not items:
+            return jsonify({'error': 'No valid playlists selected'}), 400
+
+        if not background:
+            if len(items) > 1:
+                return jsonify({
+                    'error': 'Enable "Process in background" to import multiple playlists at once'
+                }), 400
+            target = items[0]
+            try:
+                with SpotifySession(sp_dc) as sp:
+                    resolved = sp.fetch_playlist_tracks(
+                        target['id'], fallback_name=target['name']
+                    )
+            except SpotifyAuthError as e:
+                return jsonify({'error': str(e)}), 401
+            except SpotifyApiError as e:
+                return jsonify({'error': str(e)}), 502
+
+            if not resolved.get('success'):
+                return jsonify({'error': resolved.get('error', 'Failed to read Spotify playlist')}), 400
+
+            Database.close_db()
+            return Response(
+                _stream_spotify_tracks_import(
+                    resolved['name'],
+                    resolved['tracks'],
+                    music_path,
+                    target['conflict_mode'],
+                    user_id,
+                ),
+                mimetype='application/x-ndjson',
+            )
+
+        # Background mode: fetch tracks for every selected playlist using the
+        # ephemeral session once, enqueue prefetched payloads, then discard sp_dc.
+        queued = []
+        failed = []
+        try:
+            with SpotifySession(sp_dc) as sp:
+                for target in items:
+                    resolved = sp.fetch_playlist_tracks(
+                        target['id'], fallback_name=target['name']
+                    )
+                    if not resolved.get('success'):
+                        failed.append({
+                            'id': target['id'],
+                            'name': target['name'] or target['id'],
+                            'error': resolved.get('error', 'Failed to read playlist'),
+                        })
+                        continue
+
+                    resolved_name = resolved['name']
+                    tracks = [
+                        {
+                            'title': tr['title'],
+                            'artist': tr['artist'],
+                            'duration_ms': tr.get('duration_ms') or 0,
+                        }
+                        for tr in resolved['tracks']
+                    ]
+                    if target['id'] in (LIKED_SONGS_ID, LIKED_SONGS_URI):
+                        display_url = LIKED_SONGS_URI
+                    else:
+                        clean_id = target['id'].rsplit(':', 1)[-1]
+                        display_url = f'https://open.spotify.com/playlist/{clean_id}'
+
+                    job_id = ImportJobModel.enqueue(
+                        user_id,
+                        'spotify',
+                        'playlist',
+                        display_url,
+                        conflict_mode=target['conflict_mode'],
+                        payload={'name': resolved_name, 'tracks': tracks},
+                        message=f'{resolved_name} ({len(tracks)} tracks)',
+                    )
+                    job = ImportJobModel.get(job_id)
+                    queued.append(_serialize_job(job))
+        except SpotifyAuthError as e:
+            return jsonify({'error': str(e)}), 401
+        except SpotifyApiError as e:
+            return jsonify({'error': str(e)}), 502
+
+        if queued:
+            job_worker.notify()
+        else:
+            first_err = failed[0]['error'] if failed else 'Failed to queue playlists'
+            return jsonify({'error': first_err, 'failed': failed}), 400
+
+        return jsonify({
+            'success': True,
+            'queued': queued,
+            'failed': failed,
+        })
     except Exception:
         return server_error()
 

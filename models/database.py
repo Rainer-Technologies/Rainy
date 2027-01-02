@@ -705,6 +705,7 @@ class Database:
                 kind ENUM('song', 'playlist') NOT NULL,
                 url TEXT NOT NULL,
                 conflict_mode VARCHAR(16) NULL,
+                payload MEDIUMTEXT NULL,
                 status ENUM('queued', 'running', 'completed', 'failed', 'cancelled') DEFAULT 'queued',
                 progress INT DEFAULT 0,
                 message VARCHAR(500) NULL,
@@ -724,6 +725,9 @@ class Database:
         cls._add_column(cursor, 'import_jobs', 'conflict_mode', 'VARCHAR(16) NULL')
         # Lets several server processes (gunicorn workers) share the queue.
         cls._add_column(cursor, 'import_jobs', 'claim_token', 'VARCHAR(36) NULL')
+        # Optional pre-resolved track list JSON (e.g. from ephemeral Spotify
+        # account quick-import) so the worker never needs credentials stored.
+        cls._add_column(cursor, 'import_jobs', 'payload', 'MEDIUMTEXT NULL')
 
         # Song audio features — objective signal analysis from librosa.
         # One row per song, computed locally from the audio file itself so it

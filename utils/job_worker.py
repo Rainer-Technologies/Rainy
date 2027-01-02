@@ -6,6 +6,7 @@ live status. Only one worker runs per process; `start_worker()` is
 idempotent and reloader-safe (call it from app startup).
 """
 import gc
+import json
 import threading
 import time
 
@@ -46,11 +47,25 @@ def _process_job(job, music_path):
             print(f"[import-worker] progress update failed for job {job_id}: {e}")
 
     try:
-        result = handler(
-            job['url'], music_path, on_progress=on_progress,
-            conflict_mode=job.get('conflict_mode'),
-            owner_user_id=job.get('user_id'),
-        )
+        kwargs = {
+            'on_progress': on_progress,
+            'conflict_mode': job.get('conflict_mode'),
+            'owner_user_id': job.get('user_id'),
+        }
+        raw_payload = job.get('payload')
+        if raw_payload:
+            try:
+                prefetched = (
+                    json.loads(raw_payload)
+                    if isinstance(raw_payload, str)
+                    else raw_payload
+                )
+            except (ValueError, TypeError):
+                prefetched = None
+            if isinstance(prefetched, dict) and job['source'] == 'spotify' and job['kind'] == 'playlist':
+                kwargs['prefetched'] = prefetched
+
+        result = handler(job['url'], music_path, **kwargs)
         if result.get('success'):
             ImportJobModel.complete(job_id, result)
         else:

@@ -32,7 +32,6 @@ export default {
     "Your {count}-day streak is at risk. Play something today to keep it!": {"one": "Your {count}-day streak is at risk. Play something today to keep it!", "other": "Your {count}-day streak is at risk. Play something today to keep it!"},
     "Your best streak was {count} days. Start a new one today!": {"one": "Your best streak was {count} day. Start a new one today!", "other": "Your best streak was {count} days. Start a new one today!"},
     "Added {count} songs to queue": {"one": "Added {count} song to queue", "other": "Added {count} songs to queue"},
-
     // First-run setup (js/setup/wizard.js)
     "{count} songs in this folder": {"one": "{count} song in this folder", "other": "{count} songs in this folder"},
     "More than {count} songs in this folder": {"one": "More than {count} song in this folder", "other": "More than {count} songs in this folder"},
@@ -41,4 +40,7 @@ export default {
     "{count} songs in your library.": {"one": "{count} song in your library.", "other": "{count} songs in your library."},
     "About {count} minutes left": {"one": "About {count} minute left", "other": "About {count} minutes left"},
     "About {count} hours left": {"one": "About {count} hour left", "other": "About {count} hours left"},
+    "{count} playlists": {"one": "{count} playlist", "other": "{count} playlists"},
+    "{count} selected playlists already exist in your library": {"one": "{count} selected playlist already exists in your library", "other": "{count} selected playlists already exist in your library"},
+    "Queued {count} playlists — track them in Settings → Jobs": {"one": "Queued {count} playlist — track it in Settings → Jobs", "other": "Queued {count} playlists — track them in Settings → Jobs"},
 };
