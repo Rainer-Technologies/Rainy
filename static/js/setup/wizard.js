@@ -125,7 +125,7 @@ export class SetupWizard extends Component {
         this._watchStepEnds();
         this._showColour();
         this._showSound();
-        setTimeout(() => this._write('Rainy', 260), 350);
+        setTimeout(() => this.glass.write('Rainy', { size: 260, under: t('Your music, your server.') }), 350);
         this._scheduleCar();
     }
 
@@ -515,7 +515,7 @@ export class SetupWizard extends Component {
         const password = this._password.value.value;
         return [
             [this._username, this._username.value.value.trim() ? '' : 'Choose a name for your account.'],
-            [this._email, this._email.value.value.trim() && this._email.value.checkValidity() ? '' : 'Write a valid email address. You will sign in with it.'],
+            [this._email, this._email.value.value.trim() && this._email.value.checkValidity() ? '' : 'Write a valid email address.'],
             [this._password, password.length < MIN_PASSWORD ? 'Password must be at least 8 characters'
                 : new TextEncoder().encode(password).length > MAX_PASSWORD_BYTES ? 'Password must be at most 72 bytes' : ''],
         ];
@@ -848,7 +848,7 @@ export class SetupWizard extends Component {
             this._heading(3, 'Create your account', 'You will be the administrator of this server.'),
             this._field(this._username, 'setup-username', 'Username', null,
                 this._input(this._username, 'setup-username', 'text', 'Enter your username', 'username', a.maxlength(50), on.input(() => this._onAccountInput(this._username)))),
-            this._field(this._email, 'setup-email', 'Email', 'You sign in with it. Rainy never sends you mail.',
+            this._field(this._email, 'setup-email', 'Email', null,
                 this._input(this._email, 'setup-email', 'email', 'Enter your email', 'email', on.input(() => this._onAccountInput(this._email)))),
             this._field(this._password, 'setup-password', 'Password', 'Must be at least 8 characters',
                 h.div(a.class('setup-password'),
@@ -927,7 +927,7 @@ export class SetupWizard extends Component {
                 h.div(this._writing, a.class('setup-writing'), a['aria-hidden']('true'))),
             h.section(this._intro, a.class('setup-intro'),
                 h.h1('Rainy'),
-                words('p', 'Your music, your server.'),
+                words('p', 'Your music, your server.', a.class('setup-motto')),
                 words('button', 'Start', a.type('button'), a.class('btn btn-primary'), on.click(() => this._begin())),
                 words('p', 'The window is fogged up. Go on, draw on it.', this._doodleHint, a.class('setup-doodle-hint'))),
             this._deckBar(),

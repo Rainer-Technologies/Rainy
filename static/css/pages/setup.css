@@ -154,14 +154,9 @@ rainy-setup {
     transition: opacity 0.45s ease, transform 0.45s ease;
 }
 
-.setup-intro > p:first-of-type {
-    font-size: var(--font-size-xl);
-    font-weight: 500;
-    color: var(--text-primary);
-}
-
-/* The finger writes the name; this is for who cannot see it. */
+/* The finger writes the name and the motto; this is for who cannot see it. */
 .setup-intro h1,
+.setup-motto,
 .setup-live {
     position: fixed;
     top: 0;
@@ -172,12 +167,22 @@ rainy-setup {
     white-space: nowrap;
 }
 
-.no-glass .setup-intro h1 {
+.no-glass .setup-motto {
+    font-size: var(--font-size-xl);
+    font-weight: 500;
+}
+
+.no-glass .setup-intro h1,
+.no-glass .setup-motto {
     position: static;
     width: auto;
     height: auto;
     clip-path: none;
     overflow: visible;
+    white-space: normal;
+}
+
+.no-glass .setup-intro h1 {
     font-size: clamp(4rem, 14vw, 9rem);
     line-height: 1;
 }
@@ -194,7 +199,7 @@ rainy-setup {
 /* Before the first step the writing has the whole window. */
 .setup-scene:not(.is-open) .setup-writing {
     grid-column: 1 / -1;
-    margin-block: clamp(1rem, 8vh, 5rem) clamp(13rem, 34vh, 22rem);
+    margin-block: clamp(1rem, 7vh, 4rem) clamp(12rem, 30vh, 19rem);
 }
 
 .setup-scene:not(.is-open) .setup-layout {
