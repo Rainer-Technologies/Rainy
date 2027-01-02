@@ -5,6 +5,7 @@
  * the playlist sharing modal (invite friends, revoke access), and keeps the
  * sidebar badge in sync (incoming friend requests + pending playlist invites).
  */
+import { useContext } from '../helper/context.js';
 import { Logger } from '../helper/logger.js';
 import { Utils } from './utils.js';
 import { t } from '../i18n/index.js';
@@ -79,9 +80,6 @@ export class FriendsModule {
     }
 
     showTab(tab) {
-        // Messages is a full-height view: give the conversation the page
-        // head's room instead of squeezing it under the add-friend field.
-        document.querySelector('.friends-header')?.classList.toggle('hidden', tab === 'messages');
         TABS.forEach(id => {
             const el = document.getElementById(`friends-${id}-panel`);
             if (el) el.classList.toggle('hidden', id !== tab);
@@ -158,6 +156,24 @@ export class FriendsModule {
 
     // ── Rendering ───────────────────────────────────────────────────
 
+    /** The line under the page title, shared with every other view. */
+    renderSubtitle() {
+        if (useContext().get('current-view-type') !== 'friends') return;
+        const subtitle = document.getElementById('library-subtitle');
+        if (!subtitle) return;
+        const friends = this.friends || [];
+        if (friends.length === 0) {
+            subtitle.textContent = t('Add friends by email or username.');
+            return;
+        }
+        const conversations = window.chatModule?.conversations;
+        const online = friends.filter(f => conversations?.get(f.id)?.presence?.online).length;
+        subtitle.textContent = [
+            t('{count} friends', { count: friends.length }),
+            ...(online > 0 ? [t('{count} online', { count: online })] : []),
+        ].join(' · ');
+    }
+
     renderFriends() {
         const container = document.getElementById('friends-list');
         if (!container) return;
@@ -165,34 +181,9 @@ export class FriendsModule {
         const chat = window.chatModule;
         const presenceOf = (id) => chat?.conversations?.get(id)?.presence;
 
-        const countBadge = document.getElementById('friends-count-badge');
-        if (countBadge) countBadge.textContent = String(friends.length);
         const tabCount = document.getElementById('friends-tab-count');
         if (tabCount) tabCount.textContent = String(friends.length);
-
-        const onlineCount = friends.filter(f => presenceOf(f.id)?.online).length;
-        const meta = document.getElementById('friends-heading-meta');
-        if (meta) {
-            meta.replaceChildren();
-            if (friends.length === 0) {
-                meta.textContent = t('Add friends by email or username.');
-            } else {
-                const total = document.createElement('span');
-                total.textContent = t('{count} friends', { count: friends.length });
-                meta.append(total);
-                if (onlineCount > 0) {
-                    const sep = document.createElement('span');
-                    sep.className = 'friends-meta-sep';
-                    sep.textContent = '·';
-                    const online = document.createElement('span');
-                    online.className = 'friends-meta-online';
-                    const dot = document.createElement('span');
-                    dot.className = 'friends-online-dot';
-                    online.append(dot, t('{count} online', { count: onlineCount }));
-                    meta.append(sep, online);
-                }
-            }
-        }
+        this.renderSubtitle();
 
         // "Listening Now" — only friends whose presence carries a song.
         const listeningSection = document.getElementById('friends-listening-section');
@@ -475,8 +466,7 @@ export class FriendsModule {
     async openInviteModal(playlistId, playlistName) {
         const modal = document.getElementById('playlist-share-modal');
         if (!modal) return;
-        document.getElementById('playlist-share-modal-title').textContent =
-            t('Invite friends — {name}', { name: playlistName });
+        document.getElementById('playlist-share-modal-name').textContent = playlistName;
 
         const [sharesRes, friendsRes] = await Promise.all([
             usePlaylistService().shares(playlistId),
@@ -490,7 +480,8 @@ export class FriendsModule {
 
         const friendsList = document.getElementById('share-friends-list');
         if (available.length === 0) {
-            friendsList.innerHTML = `<div class="friends-empty-line">${t("No friends left to invite — everyone's in!")}</div>`;
+            friendsList.innerHTML = `<div class="friends-empty-line">${
+                friends.length ? t("No friends left to invite — everyone's in!") : t('No friends yet')}</div>`;
         } else {
             friendsList.innerHTML = available.map(f => `
                 <div class="friend-row" data-id="${f.id}">
@@ -499,9 +490,9 @@ export class FriendsModule {
                         <div class="friend-name">${Utils.escapeHtml(f.username)}</div>
                         <div class="friend-email">${Utils.escapeHtml(f.email)}</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-action="invite" data-id="${f.id}">
-                        ${t('Invite')}
-                    </button>
+                    <div class="friend-actions">
+                        <button type="button" class="friends-btn friends-btn-primary" data-action="invite" data-id="${f.id}">${t('Invite')}</button>
+                    </div>
                 </div>`).join('');
             friendsList.querySelectorAll('[data-action="invite"]').forEach(btn => {
                 btn.addEventListener('click', async () => {
@@ -524,17 +515,16 @@ export class FriendsModule {
                     <div class="friend-avatar">${Utils.escapeHtml((s.username || '?')[0].toUpperCase())}</div>
                     <div class="friend-info">
                         <div class="friend-name">${Utils.escapeHtml(s.username)}</div>
-                        <div class="friend-email">
-                            ${s.status === 'pending' ? `<span class="friend-chip friend-chip-warn">${t('invited')}</span>` : ''}
-                        </div>
+                        ${s.status === 'pending' ? `<div class="friend-email">${t('Pending')}</div>` : ''}
                     </div>
                     <div class="friend-actions">
                         <select class="share-role-change" data-share-id="${s.id}" title="${t('Change role')}">
                             <option value="admin" ${s.role === 'admin' ? 'selected' : ''}>${t('Admin')}</option>
                             <option value="viewer" ${s.role === 'viewer' ? 'selected' : ''}>${t('Viewer')}</option>
                         </select>
-                        <button type="button" class="btn btn-sm btn-danger" data-action="revoke" data-id="${s.id}">
-                            ${t('Revoke')}
+                        <button type="button" class="friends-icon-btn friends-icon-btn-danger" data-action="revoke" data-id="${s.id}"
+                            title="${t('Revoke')}" aria-label="${t('Revoke')}">
+                            <svg data-icon="close" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>
                         </button>
                     </div>
                 </div>`).join('');

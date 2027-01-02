@@ -627,10 +627,26 @@
 
                 <!-- Friends View -->
                 <div data-part="view-friends" id="friends-view" class="friends-view hidden">
-                    <header class="friends-header">
-                        <div class="friends-heading">
-                            <h1 class="friends-heading-title" data-i18n>Friends</h1>
-                            <p class="friends-heading-meta" id="friends-heading-meta"></p>
+                    <div id="listen-banner" class="listen-banner hidden" data-part="listen-banner" role="status"></div>
+
+                    <div class="friends-toolbar">
+                        <div class="friends-tabs" role="tablist" aria-label="Friends sections" data-i18n-attr="aria-label">
+                            <button type="button" class="friends-tab active" data-tab="friends" role="tab" aria-selected="true">
+                                <span data-i18n>Friends</span>
+                                <span class="friends-tab-count" id="friends-tab-count">0</span>
+                            </button>
+                            <button type="button" class="friends-tab" data-tab="messages" role="tab" aria-selected="false">
+                                <span data-i18n>Messages</span>
+                                <span class="nav-badge hidden" id="chat-tab-badge">0</span>
+                            </button>
+                            <button type="button" class="friends-tab" data-tab="requests" role="tab" aria-selected="false">
+                                <span data-i18n>Requests</span>
+                                <span class="nav-badge hidden" id="requests-tab-badge">0</span>
+                            </button>
+                            <button type="button" class="friends-tab" data-tab="invites" role="tab" aria-selected="false">
+                                <span data-i18n>Invites</span>
+                                <span class="nav-badge hidden" id="invites-tab-badge">0</span>
+                            </button>
                         </div>
                         <form id="friends-add-form" class="friends-add-form">
                             <svg data-icon="person" viewBox="0 0 24 24" class="friends-add-icon" fill="currentColor" aria-hidden="true">
@@ -640,60 +656,29 @@
                                 placeholder="Add by email or username" aria-label="Add by email or username" data-i18n-attr="placeholder aria-label">
                             <button type="submit" class="friends-add-submit" data-i18n>Add</button>
                         </form>
-                    </header>
-
-                    <div id="listen-banner" class="listen-banner hidden" data-part="listen-banner" role="status"></div>
-
-                    <div class="friends-tabs" role="tablist" aria-label="Friends sections" data-i18n-attr="aria-label">
-                        <button type="button" class="friends-tab active" data-tab="friends" role="tab" aria-selected="true">
-                            <span data-i18n>Friends</span>
-                            <span class="friends-tab-count" id="friends-tab-count">0</span>
-                        </button>
-                        <button type="button" class="friends-tab" data-tab="messages" role="tab" aria-selected="false">
-                            <span data-i18n>Messages</span>
-                            <span class="nav-badge hidden" id="chat-tab-badge">0</span>
-                        </button>
-                        <button type="button" class="friends-tab" data-tab="requests" role="tab" aria-selected="false">
-                            <span data-i18n>Requests</span>
-                            <span class="nav-badge hidden" id="requests-tab-badge">0</span>
-                        </button>
-                        <button type="button" class="friends-tab" data-tab="invites" role="tab" aria-selected="false">
-                            <span data-i18n>Invites</span>
-                            <span class="nav-badge hidden" id="invites-tab-badge">0</span>
-                        </button>
                     </div>
 
                     <div id="friends-friends-panel" class="friends-panel">
-                        <section id="friends-listening-section" class="friends-section hidden">
-                            <div class="friends-section-head">
-                                <h2 class="friends-section-title" data-i18n>Listening Now</h2>
-                            </div>
-                            <div id="friends-listening-grid" class="friends-listening-grid"></div>
-                        </section>
+                        <div class="friends-main">
+                            <section id="friends-listening-section" class="friends-section hidden">
+                                <div class="friends-section-head">
+                                    <h2 class="friends-section-title" data-i18n>Listening Now</h2>
+                                </div>
+                                <div id="friends-listening-grid" class="friends-listening-grid"></div>
+                            </section>
 
-                        <section class="friends-section">
-                            <div class="friends-section-head">
-                                <h2 class="friends-section-title" data-i18n>All Friends</h2>
-                                <span class="friends-count" id="friends-count-badge">0</span>
-                            </div>
-                            <div id="friends-list" class="friends-list"></div>
-                        </section>
+                            <section class="friends-section">
+                                <div class="friends-section-head">
+                                    <h2 class="friends-section-title" data-i18n>All Friends</h2>
+                                </div>
+                                <div id="friends-list" class="friends-list"></div>
+                            </section>
+                        </div>
 
-                        <details class="friends-privacy" id="friends-privacy">
-                            <summary class="friends-privacy-summary">
-                                <span class="friends-privacy-icon">
-                                    <svg data-icon="shield" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                                        <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
-                                    </svg>
-                                </span>
-                                <span class="friends-privacy-summary-text">
-                                    <span class="friends-privacy-title" data-i18n>Presence &amp; Privacy</span>
-                                    <span class="friends-privacy-hint" data-i18n>Choose what your friends can see.</span>
-                                </span>
-                                <svg data-icon="expand-more" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" class="friends-privacy-chevron" aria-hidden="true">
-                                    <path d="M7 10l5 5 5-5z"/>
-                                </svg>
-                            </summary>
+                        <aside class="friends-section friends-privacy" id="friends-privacy">
+                            <div class="friends-section-head">
+                                <h2 class="friends-section-title" data-i18n>Presence &amp; Privacy</h2>
+                            </div>
                             <div class="friends-privacy-body">
                                 <label class="friends-privacy-row" for="chat-share-online">
                                     <span class="friends-privacy-info">
@@ -710,7 +695,7 @@
                                     <input type="checkbox" id="chat-share-listening" class="switch-control" role="switch">
                                 </label>
                             </div>
-                        </details>
+                        </aside>
                     </div>
 
                     <div id="friends-messages-panel" class="friends-panel hidden">
@@ -1724,90 +1709,119 @@
                 <!-- Section: Playlist Sync -->
                 <div class="settings-section" id="settings-section-syncs">
                     <div class="settings-group">
-                        <div class="settings-group-title" data-i18n>Playlist Sync</div>
-                        <div class="settings-group-description" data-i18n>Link a local playlist to a remote Spotify or YouTube Music playlist. Rainy will automatically check the remote playlist every X hours and sync new tracks (optionally removing tracks no longer in the remote).</div>
+                        <div class="settings-group-head">
+                            <div>
+                                <div class="settings-group-title" data-i18n>Playlist Sync</div>
+                                <div class="settings-group-description" data-i18n>Keep your playlists up to date with playlists
+                                    from Spotify or YouTube Music.</div>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" id="syncs-refresh-btn" data-i18n>Refresh</button>
+                        </div>
 
                         <div class="settings-card">
-                            <div class="settings-row" style="border-bottom:none; padding-bottom:0;">
-                                <div class="settings-row-info">
-                                    <div class="settings-row-label" data-i18n>Automatic sync jobs</div>
-                                    <div class="settings-row-hint" data-i18n>Runs in the background — no action needed after setup</div>
-                                </div>
-                                <div class="settings-row-control">
-                                    <button class="btn btn-secondary btn-sm" id="syncs-refresh-btn" data-i18n>Refresh</button>
-                                </div>
-                            </div>
-                            <div id="syncs-list" style="margin-top:14px;"></div>
-                            <div id="syncs-empty" class="import-jobs-empty" style="margin-top:12px;" data-i18n>No syncs configured yet.</div>
+                            <div id="syncs-list"></div>
+                            <div id="syncs-empty" class="sync-empty hidden" data-i18n>No syncs configured yet.</div>
                         </div>
+                    </div>
+
+                    <div class="settings-group">
+                        <div class="settings-group-title" data-i18n>New Sync</div>
+                        <div class="settings-group-description" data-i18n>Link one of your playlists to a remote one.</div>
 
                         <div class="settings-card" id="syncs-create-card">
-                            <div class="settings-group-title" style="font-size:0.95rem; margin-bottom:12px;" data-i18n>Create new sync</div>
-                            <div class="form-group" style="margin-bottom:12px;">
-                                <label class="form-label" for="sync-playlist-select" data-i18n>Local playlist</label>
-                                <select id="sync-playlist-select" class="form-input"></select>
-                            </div>
-                            <div class="form-group" style="margin-bottom:12px;">
-                                <label class="form-label" data-i18n>Source</label>
-                                <div class="settings-radio-group settings-radio-group--horizontal" id="sync-source-group" style="margin-top:6px;">
-                                    <div class="settings-radio-item selected" data-value="spotify">
-                                        <div class="settings-radio-circle"></div>
-                                        <div class="settings-radio-content"><div class="settings-radio-title">Spotify</div><div class="settings-radio-description" data-i18n>Paste a spotify.com/playlist/... link</div></div>
-                                    </div>
-                                    <div class="settings-radio-item" data-value="youtube">
-                                        <div class="settings-radio-circle"></div>
-                                        <div class="settings-radio-content"><div class="settings-radio-title">YouTube Music</div><div class="settings-radio-description" data-i18n>Paste a youtube.com/playlist?list=... link</div></div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="form-group" style="margin-bottom:12px;">
-                                <label class="form-label" for="sync-url-input" data-i18n>Playlist URL</label>
-                                <input type="text" id="sync-url-input" class="form-input" placeholder="https://open.spotify.com/playlist/... or https://www.youtube.com/playlist?list=...">
-                            </div>
-                            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label class="form-label" for="sync-interval-select" data-i18n>Check every</label>
-                                    <select id="sync-interval-select" class="form-input">
-                                        <option value="1" data-i18n>1 hour</option>
-                                        <option value="3" data-i18n>3 hours</option>
-                                        <option value="6" data-i18n>6 hours</option>
-                                        <option value="12" data-i18n>12 hours</option>
-                                        <option value="24" selected data-i18n>24 hours (daily)</option>
-                                        <option value="48" data-i18n>48 hours</option>
-                                        <option value="72" data-i18n>3 days</option>
-                                        <option value="168" data-i18n>7 days (weekly)</option>
-                                    </select>
-                                </div>
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label class="form-label" for="sync-mode-select" data-i18n>Sync mode</label>
-                                    <select id="sync-mode-select" class="form-input">
-                                        <option value="mirror" selected data-i18n>Mirror — add &amp; remove to match remote</option>
-                                        <option value="add_only" data-i18n>Add only — never remove</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
-                                <label class="toggle-switch"><input type="checkbox" id="sync-enabled-check" checked><span class="toggle-slider"></span></label>
-                                <span style="font-size:0.9rem; color:var(--text-secondary);" data-i18n>Enabled</span>
-                            </div>
-                            <div class="modal-actions" style="justify-content:flex-end; margin-top:8px;">
-                                <button class="btn btn-primary" id="sync-create-btn" data-i18n>Create sync</button>
-                            </div>
-                            <div id="sync-create-error" style="margin-top:10px; font-size:0.85rem; color:var(--error); display:none;"></div>
-                        </div>
-
-                        <div class="settings-card" id="syncs-history-card">
-                            <div class="settings-row" style="border-bottom:none; padding-bottom:0;">
+                            <div class="settings-row">
                                 <div class="settings-row-info">
-                                    <div class="settings-row-label" data-i18n>Sync history</div>
-                                    <div class="settings-row-hint" data-i18n>Recent changes pulled from remote playlists</div>
+                                    <label class="settings-row-label" for="sync-playlist-select" data-i18n>Local playlist</label>
+                                    <div class="settings-row-hint" data-i18n>The Rainy playlist that receives the changes</div>
                                 </div>
                                 <div class="settings-row-control">
-                                    <button class="btn btn-secondary btn-sm" id="syncs-history-refresh-btn" data-i18n>Refresh</button>
+                                    <div class="select-wrapper sync-control">
+                                        <select id="sync-playlist-select" class="settings-text-input"></select>
+                                        <svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M7 10l5 5 5-5z" />
+                                        </svg>
+                                    </div>
                                 </div>
                             </div>
-                            <div id="syncs-history-list" style="margin-top:14px;"></div>
-                            <div id="syncs-history-empty" class="import-jobs-empty" style="margin-top:12px;" data-i18n>No sync history yet — run a sync to see changes.</div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <label class="settings-row-label" for="sync-url-input" data-i18n>Remote playlist</label>
+                                    <div class="settings-row-hint" data-i18n>A Spotify or YouTube Music playlist link</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <input type="text" id="sync-url-input" class="settings-text-input sync-control"
+                                        placeholder="https://open.spotify.com/playlist/..." autocomplete="off" spellcheck="false">
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <label class="settings-row-label" for="sync-interval-select" data-i18n>Check every</label>
+                                    <div class="settings-row-hint" data-i18n>How often Rainy looks for changes</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <div class="select-wrapper sync-control">
+                                        <select id="sync-interval-select" class="settings-text-input">
+                                            <option value="1" data-i18n>1 hour</option>
+                                            <option value="3" data-i18n>3 hours</option>
+                                            <option value="6" data-i18n>6 hours</option>
+                                            <option value="12" data-i18n>12 hours</option>
+                                            <option value="24" selected data-i18n>24 hours (daily)</option>
+                                            <option value="48" data-i18n>48 hours</option>
+                                            <option value="72" data-i18n>3 days</option>
+                                            <option value="168" data-i18n>7 days (weekly)</option>
+                                        </select>
+                                        <svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M7 10l5 5 5-5z" />
+                                        </svg>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <label class="settings-row-label" for="sync-mode-select" data-i18n>Sync mode</label>
+                                    <div class="settings-row-hint sync-mode-hint"><strong data-i18n>Mirror</strong>
+                                        <span data-i18n>Makes your playlist match the remote one. Songs that are not there are taken out, even the ones you added yourself, but they stay in your library.</span></div>
+                                    <div class="settings-row-hint sync-mode-hint"><strong data-i18n>Add only</strong>
+                                        <span data-i18n>Adds the new songs from the remote playlist and never takes any out.</span></div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <div class="select-wrapper sync-control">
+                                        <select id="sync-mode-select" class="settings-text-input">
+                                            <option value="mirror" selected data-i18n>Mirror</option>
+                                            <option value="add_only" data-i18n>Add only</option>
+                                        </select>
+                                        <svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor">
+                                            <path d="M7 10l5 5 5-5z" />
+                                        </svg>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-row">
+                                <div class="settings-row-info">
+                                    <div class="settings-row-label" data-i18n>Enabled</div>
+                                    <div class="settings-row-hint" data-i18n>Turn it off to save the sync without starting it</div>
+                                </div>
+                                <div class="settings-row-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="sync-enabled-check" checked aria-label="Enabled" data-i18n-attr="aria-label">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="sync-create-footer">
+                                <div id="sync-create-error" class="sync-create-error hidden" role="alert"></div>
+                                <button type="button" class="btn btn-primary" id="sync-create-btn" data-i18n>Create sync</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-group">
+                        <div class="settings-group-title" data-i18n>Sync history</div>
+                        <div class="settings-group-description" data-i18n>Recent changes pulled from remote playlists</div>
+
+                        <div class="settings-card" id="syncs-history-card">
+                            <div id="syncs-history-list"></div>
+                            <div id="syncs-history-empty" class="sync-empty hidden" data-i18n>No sync history yet.</div>
                         </div>
                     </div>
                 </div>
@@ -2343,25 +2357,41 @@
         <div class="modal-content playlist-share-modal-content">
             <div class="modal-header">
                 <div class="modal-header-info">
-                    <h2 class="modal-title" id="playlist-share-modal-title" data-i18n>Invite friends</h2>
-                    <p class="modal-subtitle" data-i18n>Admins can add &amp; remove songs — viewers can only listen</p>
+                    <div class="modal-icon">
+                    <svg data-icon="group" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                    </svg>
+                    </div>
+                    <div class="playlist-share-heading">
+                        <h2 class="modal-title" data-i18n>Invite friends</h2>
+                        <p class="modal-subtitle" id="playlist-share-modal-name"></p>
+                    </div>
                 </div>
                 <button class="modal-close" id="close-playlist-share-modal" type="button" aria-label="Close" data-i18n-attr="aria-label">
                     <svg data-icon="close" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>
                 </button>
             </div>
             <div class="modal-body">
-                <div class="friends-subheader" data-i18n>Invite a friend to edit together</div>
-                <div class="share-invite-role">
-                    <label for="share-role-select" data-i18n>Role</label>
-                    <select id="share-role-select" title="What this friend may do" data-i18n-attr="title">
-                        <option value="admin" data-i18n>Admin — can edit songs</option>
-                        <option value="viewer" data-i18n>Viewer — view only</option>
-                    </select>
+                <div class="form-group">
+                    <label class="form-label" for="share-role-select" data-i18n>Role</label>
+                    <div class="select-wrapper">
+                        <select id="share-role-select" class="form-input" title="What this friend may do" data-i18n-attr="title">
+                            <option value="admin" data-i18n>Admin — can edit songs</option>
+                            <option value="viewer" data-i18n>Viewer — view only</option>
+                        </select>
+                        <svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M7 10l5 5 5-5z" />
+                        </svg>
+                    </div>
                 </div>
-                <div id="share-friends-list" class="friends-list friend-share-list"></div>
-                <div class="friends-subheader" data-i18n>People with access</div>
-                <div id="share-current-list" class="friends-list friend-share-list"></div>
+                <div class="form-group">
+                    <div class="form-label" data-i18n>Your friends</div>
+                    <div id="share-friends-list" class="friends-list friend-share-list"></div>
+                </div>
+                <div class="form-group">
+                    <div class="form-label" data-i18n>People with access</div>
+                    <div id="share-current-list" class="friends-list friend-share-list"></div>
+                </div>
             </div>
         </div>
     </div>

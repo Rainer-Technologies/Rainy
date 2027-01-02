@@ -3249,9 +3249,11 @@ export class RainyApp {
         document.getElementById('empty-state')?.classList.add('hidden');
         document.getElementById('loading-state')?.classList.add('hidden');
 
-        // The Friends view brings its own page header (title, presence
-        // summary and the add-friend field).
-        document.querySelector('.section-header')?.classList.add('hidden');
+        // Same page head as the other views; FriendsModule keeps the
+        // subtitle up to date (friends and how many are online).
+        document.querySelector('.section-title').textContent = t('Friends');
+        window.friendsModule?.renderSubtitle();
+        document.querySelector('.section-header')?.classList.remove('hidden');
         document.getElementById('library-stats').classList.add('hidden');
         document.getElementById('playlist-menu-container').classList.add('hidden');
         document.getElementById('playlist-actions')?.classList.add('hidden');
@@ -3627,19 +3629,13 @@ export class RainyApp {
     // ==================== Playlist Sync (Settings -> Playlist Sync) ====================
 
     initPlaylistSyncs() {
-        const refreshBtn = document.getElementById('syncs-refresh-btn');
-        const createBtn = document.getElementById('sync-create-btn');
-        const sourceGroup = document.getElementById('sync-source-group');
-        const histRefresh = document.getElementById('syncs-history-refresh-btn');
-        refreshBtn?.addEventListener('click', () => { this.loadPlaylistSyncs(); this.loadSyncHistory(); });
-        histRefresh?.addEventListener('click', () => this.loadSyncHistory());
-        createBtn?.addEventListener('click', () => this.createPlaylistSync());
-        sourceGroup?.querySelectorAll('.settings-radio-item').forEach(item => {
-            item.addEventListener('click', () => {
-                sourceGroup.querySelectorAll('.settings-radio-item').forEach(i => i.classList.remove('selected'));
-                item.classList.add('selected');
-            });
+        // Syncs whose options are unfolded, so they stay so when the list reloads.
+        this._openSyncs = new Set();
+        document.getElementById('syncs-refresh-btn')?.addEventListener('click', () => {
+            this.loadPlaylistSyncs();
+            this.loadSyncHistory();
         });
+        document.getElementById('sync-create-btn')?.addEventListener('click', () => this.createPlaylistSync());
     }
 
     async loadPlaylistSyncs() {
@@ -3674,177 +3670,163 @@ export class RainyApp {
             }
         } catch (_) {}
 
-        listEl.innerHTML = `<div class="import-jobs-empty">${t('Loading syncs…')}</div>`;
-        if (emptyEl) emptyEl.style.display = 'none';
+        if (!listEl.childElementCount) listEl.innerHTML = `<div class="sync-empty">${t('Loading syncs…')}</div>`;
+        emptyEl?.classList.add('hidden');
 
         try {
             const res = await fetch('/api/playlist-syncs', { credentials: 'same-origin' });
             const data = await res.json();
             if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load syncs');
             const syncs = data.syncs || [];
-            if (syncs.length === 0) {
-                listEl.innerHTML = '';
-                if (emptyEl) emptyEl.style.display = '';
-                return;
-            }
-            if (emptyEl) emptyEl.style.display = 'none';
-            listEl.innerHTML = '';
-            syncs.forEach(s => listEl.appendChild(this._renderSyncRow(s)));
+            listEl.replaceChildren(...syncs.map(s => this._renderSyncRow(s)));
+            emptyEl?.classList.toggle('hidden', syncs.length > 0);
         } catch (e) {
-            listEl.innerHTML = `<div class="import-jobs-empty" style="color:var(--error);">${this._esc(t('Error: {message}', { message: t(e.message) }))}</div>`;
+            listEl.innerHTML = `<div class="sync-empty is-error">${this._esc(t('Error: {message}', { message: t(e.message) }))}</div>`;
         }
+    }
+
+    _syncDate(value) {
+        return new Date(value).toLocaleString(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' });
+    }
+
+    _syncIntervalLabel(hours) {
+        const h = parseInt(hours, 10);
+        if (h === 1) return t('Every hour');
+        if (h === 24) return t('Daily');
+        if (h === 48) return t('Every 2 days');
+        if (h === 72) return t('Every 3 days');
+        if (h === 168) return t('Weekly');
+        return t('Every {count} hours', { count: h });
     }
 
     _renderSyncRow(s) {
         const wrap = document.createElement('div');
-        wrap.className = 'import-job-row';
-        wrap.style.flexDirection = 'column';
-        wrap.style.alignItems = 'stretch';
-        wrap.style.gap = '0';
+        wrap.className = 'sync-item';
 
-        const intervalLabel = (() => {
-            const h = parseInt(s.interval_hours, 10);
-            if (h === 1) return t('Every hour');
-            if (h < 24) return t('Every {count} hours', { count: h });
-            if (h === 24) return t('Daily');
-            if (h === 48) return t('Every 2 days');
-            if (h === 72) return t('Every 3 days');
-            if (h === 168) return t('Weekly');
-            return t('Every {count} hours', { count: h });
-        })();
-        const sourceBadge = s.source === 'spotify' ? 'Spotify' : 'YouTube';
-        const modeBadge = s.sync_mode === 'mirror' ? t('Mirror') : t('Add only');
-        const statusColor = s.last_status === 'success' ? 'var(--success)' : s.last_status === 'failed' ? 'var(--error)' : s.last_status === 'running' ? 'var(--accent-light)' : 'var(--text-tertiary)';
-        const enabled = !!s.enabled;
-        const nextSync = s.next_sync_at ? new Date(s.next_sync_at).toLocaleString() : '—';
-        const lastSync = s.last_synced_at ? new Date(s.last_synced_at).toLocaleString() : t('Never');
+        const name = this._esc(playlistDisplayName(s.playlist_name) || t('Playlist #{id}', { id: s.playlist_id }));
+        const open = this._openSyncs.has(s.id);
+        const meta = [s.source === 'spotify' ? 'Spotify' : 'YouTube Music', this._syncIntervalLabel(s.interval_hours)];
+        if (s.last_status === 'running') meta.push(t('Syncing…'));
+        else if (!s.enabled) meta.push(t('Paused'));
+        else if (s.next_sync_at) meta.push(t('Next: {date}', { date: this._syncDate(s.next_sync_at) }));
+
+        const option = (value, label, current) =>
+            `<option value="${value}" ${String(value) === String(current) ? 'selected' : ''}>${this._esc(label)}</option>`;
+        const arrow = '<svg data-icon="expand-more" class="select-arrow" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>';
+        const intervals = [
+            [1, t('1 hour')], [3, t('3 hours')], [6, t('6 hours')], [12, t('12 hours')],
+            [24, t('24 hours (daily)')], [48, t('48 hours')], [72, t('3 days')], [168, t('7 days (weekly)')],
+        ].map(([value, label]) => option(value, label, s.interval_hours)).join('');
+        const url = this._esc(s.url);
+        const link = /^https?:\/\//i.test(s.url)
+            ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` : url;
 
         wrap.innerHTML = `
-            <div class="sync-row-layout">
-                <div class="sync-row-info">
-                    <div class="sync-row-title">
-                        <span>${this._esc(playlistDisplayName(s.playlist_name) || t('Playlist #{id}', { id: s.playlist_id }))}</span>
-                        <span class="import-job-badge" style="background:color-mix(in srgb, var(--accent-primary) 12%, transparent); color:var(--accent-primary);">${sourceBadge}</span>
-                        <span class="import-job-badge">${modeBadge}</span>
-                        <span class="import-job-badge" style="color:${statusColor}; border:1px solid color-mix(in srgb, ${statusColor} 20%, transparent); background:color-mix(in srgb, ${statusColor} 8%, transparent);">${this._esc(t(s.last_status || 'pending'))}</span>
-                    </div>
-                    <div class="sync-row-meta">
-                        <span>${this._esc(intervalLabel)}</span> · ${this._esc(t('Next: {date}', { date: nextSync }))} · ${this._esc(t('Last: {date}', { date: lastSync }))}
-                    </div>
-                    ${s.last_message ? `<div class="sync-row-message">${this._esc(s.last_message)}</div>` : ''}
-                    <div class="sync-row-url">${this._esc(s.url)}</div>
+            <div class="sync-item-main">
+                <div class="sync-item-info">
+                    <div class="sync-item-name">${name}</div>
+                    <div class="sync-item-meta">${this._esc(meta.join(' · '))}</div>
+                    ${s.last_status === 'failed' ? `<div class="sync-item-error">${this._esc(s.last_message || t('Sync failed'))}</div>` : ''}
                 </div>
-                <div class="sync-row-actions">
-                    <label class="toggle-switch" title="${this._esc(t('Enabled'))}">
-                        <input type="checkbox" class="sync-enabled-toggle" data-sync-id="${s.id}" ${enabled ? 'checked' : ''}>
+                <div class="sync-item-actions">
+                    <button type="button" class="icon-btn-small sync-run-btn" title="${t('Run now')}" aria-label="${t('Run now')}">
+                        <svg data-icon="sync" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+                    </button>
+                    <button type="button" class="icon-btn-small sync-options-btn" title="${t('Settings')}" aria-label="${t('Settings')}" aria-expanded="${open}">
+                        <svg data-icon="tune" viewBox="0 0 24 24" fill="currentColor"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+                    </button>
+                    <button type="button" class="icon-btn-small user-action-delete sync-delete-btn" title="${t('Delete')}" aria-label="${t('Delete')}">
+                        <svg data-icon="delete" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                    </button>
+                    <label class="toggle-switch" title="${t('Enabled')}">
+                        <input type="checkbox" class="sync-enabled-toggle" aria-label="${t('Enabled')}" ${s.enabled ? 'checked' : ''}>
                         <span class="toggle-slider"></span>
                     </label>
-                    <button class="btn btn-secondary btn-sm sync-run-btn" data-sync-id="${s.id}">${t('Run now')}</button>
-                    <button class="btn btn-secondary btn-sm sync-delete-btn" data-sync-id="${s.id}" style="color:var(--error);">${t('Delete')}</button>
                 </div>
             </div>
-            <div class="sync-row-fields">
-                <select class="form-input sync-interval-select" data-sync-id="${s.id}">
-                    <option value="1" ${s.interval_hours==1?'selected':''}>${t('1 hour')}</option>
-                    <option value="3" ${s.interval_hours==3?'selected':''}>${t('3 hours')}</option>
-                    <option value="6" ${s.interval_hours==6?'selected':''}>${t('6 hours')}</option>
-                    <option value="12" ${s.interval_hours==12?'selected':''}>${t('12 hours')}</option>
-                    <option value="24" ${s.interval_hours==24?'selected':''}>${t('24 hours (daily)')}</option>
-                    <option value="48" ${s.interval_hours==48?'selected':''}>${t('48 hours')}</option>
-                    <option value="72" ${s.interval_hours==72?'selected':''}>${t('3 days')}</option>
-                    <option value="168" ${s.interval_hours==168?'selected':''}>${t('7 days (weekly)')}</option>
-                </select>
-                <select class="form-input sync-mode-select" data-sync-id="${s.id}">
-                    <option value="mirror" ${s.sync_mode==='mirror'?'selected':''}>${this._esc(t('Mirror — add & remove'))}</option>
-                    <option value="add_only" ${s.sync_mode==='add_only'?'selected':''}>${t('Add only')}</option>
-                </select>
+            <div class="sync-item-options ${open ? '' : 'hidden'}">
+                <label class="sync-item-option">
+                    <span>${t('Check every')}</span>
+                    <span class="select-wrapper sync-control"><select class="settings-text-input sync-interval-select">${intervals}</select>${arrow}</span>
+                </label>
+                <label class="sync-item-option">
+                    <span>
+                        ${t('Sync mode')}
+                        <span class="settings-row-hint sync-mode-hint">${this._esc(s.sync_mode === 'mirror'
+                            ? t('Makes your playlist match the remote one. Songs that are not there are taken out, even the ones you added yourself, but they stay in your library.')
+                            : t('Adds the new songs from the remote playlist and never takes any out.'))}</span>
+                    </span>
+                    <span class="select-wrapper sync-control"><select class="settings-text-input sync-mode-select">
+                        ${option('mirror', t('Mirror'), s.sync_mode)}${option('add_only', t('Add only'), s.sync_mode)}
+                    </select>${arrow}</span>
+                </label>
+                <div class="sync-item-option">
+                    <span>${t('Remote playlist')}</span>
+                    <span class="sync-item-url">${link}</span>
+                </div>
             </div>
         `;
 
-        // Wire events
-        const toggle = wrap.querySelector('.sync-enabled-toggle');
-        toggle?.addEventListener('change', async (e) => {
-            const id = parseInt(e.target.dataset.syncId, 10);
+        const update = async (fields, message) => {
             try {
-                const res = await fetch(`/api/playlist-syncs/${id}`, {
+                const res = await fetch(`/api/playlist-syncs/${s.id}`, {
                     method: 'PUT', credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ enabled: e.target.checked })
+                    body: JSON.stringify(fields)
                 });
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'Update failed');
-                this.showToast(e.target.checked ? t('Sync enabled') : t('Sync disabled'), 'success');
+                this.showToast(message, 'success');
             } catch (err) {
                 this.showToast(err.message, 'error');
-                e.target.checked = !e.target.checked;
             }
+            // Either way show what the server has now.
+            this.loadPlaylistSyncs();
+        };
+
+        wrap.querySelector('.sync-enabled-toggle').addEventListener('change', (e) =>
+            update({ enabled: e.target.checked }, e.target.checked ? 'Sync enabled' : 'Sync disabled'));
+        wrap.querySelector('.sync-interval-select').addEventListener('change', (e) =>
+            update({ interval_hours: parseInt(e.target.value, 10) }, 'Interval updated'));
+        wrap.querySelector('.sync-mode-select').addEventListener('change', (e) =>
+            update({ sync_mode: e.target.value }, 'Sync mode updated'));
+
+        const optionsBtn = wrap.querySelector('.sync-options-btn');
+        optionsBtn.addEventListener('click', () => {
+            const show = !this._openSyncs.has(s.id);
+            if (show) this._openSyncs.add(s.id);
+            else this._openSyncs.delete(s.id);
+            wrap.querySelector('.sync-item-options').classList.toggle('hidden', !show);
+            optionsBtn.setAttribute('aria-expanded', String(show));
         });
 
         const runBtn = wrap.querySelector('.sync-run-btn');
-        runBtn?.addEventListener('click', async (e) => {
-            const id = parseInt(e.target.dataset.syncId, 10);
-            e.target.disabled = true;
-            e.target.textContent = t('Syncing…');
+        runBtn.addEventListener('click', async () => {
+            runBtn.disabled = true;
+            runBtn.classList.add('is-running');
+            wrap.querySelector('.sync-item-meta').textContent = t('Syncing…');
             try {
-                const res = await fetch(`/api/playlist-syncs/${id}/run`, { method: 'POST', credentials: 'same-origin' });
+                const res = await fetch(`/api/playlist-syncs/${s.id}/run`, { method: 'POST', credentials: 'same-origin' });
                 const d = await res.json();
                 if (!res.ok || !d.success) throw new Error(d.error || 'Sync failed');
                 this.showToast(t('Synced: +{added} -{removed}', { added: d.result.added, removed: d.result.removed }), 'success');
-                this.loadPlaylistSyncs();
-                this.loadSyncHistory();
                 this.loadPlaylists?.();
             } catch (err) {
                 this.showToast(err.message, 'error');
-                e.target.disabled = false;
-                e.target.textContent = t('Run now');
             }
+            this.loadPlaylistSyncs();
+            this.loadSyncHistory();
         });
 
-        const delBtn = wrap.querySelector('.sync-delete-btn');
-        delBtn?.addEventListener('click', async (e) => {
-            const id = parseInt(e.target.dataset.syncId, 10);
+        wrap.querySelector('.sync-delete-btn').addEventListener('click', async () => {
             if (!confirm(t('Delete this sync? The playlist itself will not be deleted.'))) return;
             try {
-                const res = await fetch(`/api/playlist-syncs/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+                const res = await fetch(`/api/playlist-syncs/${s.id}`, { method: 'DELETE', credentials: 'same-origin' });
                 const d = await res.json();
                 if (!res.ok) throw new Error(d.error || 'Delete failed');
                 this.showToast('Sync deleted', 'success');
                 this.loadPlaylistSyncs();
-            } catch (err) {
-                this.showToast(err.message, 'error');
-            }
-        });
-
-        const intervalSel = wrap.querySelector('.sync-interval-select');
-        intervalSel?.addEventListener('change', async (e) => {
-            const id = parseInt(e.target.dataset.syncId, 10);
-            try {
-                const res = await fetch(`/api/playlist-syncs/${id}`, {
-                    method: 'PUT', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ interval_hours: parseInt(e.target.value, 10) })
-                });
-                const d = await res.json();
-                if (!res.ok) throw new Error(d.error || 'Update failed');
-                this.showToast('Interval updated', 'success');
-                this.loadPlaylistSyncs();
-            } catch (err) {
-                this.showToast(err.message, 'error');
-            }
-        });
-
-        const modeSel = wrap.querySelector('.sync-mode-select');
-        modeSel?.addEventListener('change', async (e) => {
-            const id = parseInt(e.target.dataset.syncId, 10);
-            try {
-                const res = await fetch(`/api/playlist-syncs/${id}`, {
-                    method: 'PUT', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ sync_mode: e.target.value })
-                });
-                const d = await res.json();
-                if (!res.ok) throw new Error(d.error || 'Update failed');
-                this.showToast('Sync mode updated', 'success');
+                this.loadSyncHistory();
             } catch (err) {
                 this.showToast(err.message, 'error');
             }
@@ -3853,33 +3835,34 @@ export class RainyApp {
         return wrap;
     }
 
+    /** Which service a playlist link belongs to, or null when it is neither. */
+    _syncSourceOf(url) {
+        if (/spotify/i.test(url)) return 'spotify';
+        if (/youtu\.?be/i.test(url)) return 'youtube';
+        return null;
+    }
+
     async createPlaylistSync() {
-        const selectEl = document.getElementById('sync-playlist-select');
         const urlEl = document.getElementById('sync-url-input');
-        const intervalEl = document.getElementById('sync-interval-select');
-        const modeEl = document.getElementById('sync-mode-select');
-        const enabledEl = document.getElementById('sync-enabled-check');
         const errorEl = document.getElementById('sync-create-error');
         const createBtn = document.getElementById('sync-create-btn');
-        const sourceGroup = document.getElementById('sync-source-group');
 
-        const playlistId = parseInt(selectEl?.value, 10);
+        const showError = (message) => {
+            if (!errorEl) return;
+            errorEl.textContent = message;
+            errorEl.classList.toggle('hidden', !message);
+        };
+
+        const playlistId = parseInt(document.getElementById('sync-playlist-select')?.value, 10);
         const url = (urlEl?.value || '').trim();
-        const interval_hours = parseInt(intervalEl?.value || '24', 10);
-        const sync_mode = modeEl?.value || 'mirror';
-        const enabled = !!enabledEl?.checked;
-        const selectedSource = sourceGroup?.querySelector('.settings-radio-item.selected')?.dataset.value || 'spotify';
+        const source = this._syncSourceOf(url);
+        const interval_hours = parseInt(document.getElementById('sync-interval-select')?.value || '24', 10);
+        const sync_mode = document.getElementById('sync-mode-select')?.value || 'mirror';
+        const enabled = !!document.getElementById('sync-enabled-check')?.checked;
 
-        if (errorEl) { errorEl.style.display = 'none'; errorEl.textContent = ''; }
-
-        if (!playlistId) {
-            if (errorEl) { errorEl.textContent = t('Select a local playlist.'); errorEl.style.display = ''; }
-            return;
-        }
-        if (!url) {
-            if (errorEl) { errorEl.textContent = t('Paste a playlist URL.'); errorEl.style.display = ''; }
-            return;
-        }
+        showError('');
+        if (!playlistId) return showError(t('Select a local playlist.'));
+        if (!source) return showError(t('Paste a Spotify or YouTube Music playlist link.'));
 
         if (createBtn) { createBtn.disabled = true; createBtn.textContent = t('Creating…'); }
 
@@ -3887,7 +3870,7 @@ export class RainyApp {
             const res = await fetch('/api/playlist-syncs', {
                 method: 'POST', credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ playlist_id: playlistId, source: selectedSource, url, interval_hours, sync_mode, enabled })
+                body: JSON.stringify({ playlist_id: playlistId, source, url, interval_hours, sync_mode, enabled })
             });
             const data = await res.json();
             if (!res.ok || !data.success) throw new Error(data.error || 'Failed to create sync');
@@ -3895,8 +3878,7 @@ export class RainyApp {
             if (urlEl) urlEl.value = '';
             await this.loadPlaylistSyncs();
         } catch (e) {
-            if (errorEl) { errorEl.textContent = t(e.message); errorEl.style.display = ''; }
-            this.showToast(e.message, 'error');
+            showError(t(e.message));
         } finally {
             if (createBtn) { createBtn.disabled = false; createBtn.textContent = t('Create sync'); }
         }
@@ -3906,57 +3888,50 @@ export class RainyApp {
         const listEl = document.getElementById('syncs-history-list');
         const emptyEl = document.getElementById('syncs-history-empty');
         if (!listEl) return;
-        listEl.innerHTML = `<div class="import-jobs-empty">${t('Loading history…')}</div>`;
-        if (emptyEl) emptyEl.style.display = 'none';
+        if (!listEl.childElementCount) listEl.innerHTML = `<div class="sync-empty">${t('Loading history…')}</div>`;
+        emptyEl?.classList.add('hidden');
         try {
             const res = await fetch('/api/playlist-syncs/history?limit=30', { credentials: 'same-origin' });
             const data = await res.json();
             if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load history');
             const rows = data.history || [];
-            if (rows.length === 0) {
-                listEl.innerHTML = '';
-                if (emptyEl) emptyEl.style.display = '';
-                return;
-            }
-            if (emptyEl) emptyEl.style.display = 'none';
-            listEl.innerHTML = '';
-            rows.forEach(r => {
-                const when = r.ran_at ? new Date(r.ran_at).toLocaleString() : '—';
-                const statusColor = r.status === 'success' ? 'var(--success)' : r.status === 'failed' ? 'var(--error)' : 'var(--text-tertiary)';
-                const details = r.details || {};
-                const added = details.added || [];
-                const removed = details.removed || [];
-                const card = document.createElement('div');
-                card.className = 'import-job-row';
-                card.style.flexDirection = 'column';
-                card.style.alignItems = 'stretch';
-                card.innerHTML = `
-                    <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center;">
-                        <div style="font-weight:600; color:var(--text-primary);">${this._esc(playlistDisplayName(r.playlist_name) || t('Playlist #{id}', { id: r.playlist_id }))} <span style="font-weight:400; color:var(--text-tertiary); font-size:0.85rem;">· ${this._esc(when)}</span></div>
-                        <span class="import-job-badge" style="color:${statusColor}; border:1px solid color-mix(in srgb, ${statusColor} 20%, transparent); background:color-mix(in srgb, ${statusColor} 8%, transparent);">${this._esc(t(r.status))}</span>
-                    </div>
-                    <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:4px;">
-                        ${this._esc(t('+{added} added · -{removed} removed · {kept} kept · {failed} failed · {remote} remote', {
-                            added: r.added_count, removed: r.removed_count, kept: r.kept_count,
-                            failed: r.failed_count, remote: r.total_remote,
-                        }))}
-                    </div>
-                    ${r.message ? `<div style="font-size:0.78rem; color:var(--text-tertiary); margin-top:2px;">${this._esc(r.message)}</div>` : ''}
-                    ${(added.length || removed.length) ? `
-                        <details style="margin-top:8px;">
-                            <summary style="cursor:pointer; font-size:0.8rem; color:var(--accent-primary);">${t('Details')}</summary>
-                            <div style="margin-top:8px; display:grid; gap:8px;">
-                                ${added.length ? `<div><div style="font-size:0.78rem; font-weight:600; color:var(--success);">${t('Added ({count}):', { count: added.length })}</div><div style="font-size:0.78rem; color:var(--text-secondary); max-height:120px; overflow:auto;">${added.map(x => this._esc(x)).join('<br>')}</div></div>` : ''}
-                                ${removed.length ? `<div><div style="font-size:0.78rem; font-weight:600; color:var(--error);">${t('Removed ({count}):', { count: removed.length })}</div><div style="font-size:0.78rem; color:var(--text-secondary); max-height:120px; overflow:auto;">${removed.map(x => this._esc(x)).join('<br>')}</div></div>` : ''}
-                            </div>
-                        </details>
-                    ` : ''}
-                `;
-                listEl.appendChild(card);
-            });
+            listEl.replaceChildren(...rows.map(r => this._renderSyncHistoryRow(r)));
+            emptyEl?.classList.toggle('hidden', rows.length > 0);
         } catch (e) {
-            listEl.innerHTML = `<div class="import-jobs-empty" style="color:var(--error);">${this._esc(t('Error: {message}', { message: t(e.message) }))}</div>`;
+            listEl.innerHTML = `<div class="sync-empty is-error">${this._esc(t('Error: {message}', { message: t(e.message) }))}</div>`;
         }
+    }
+
+    _renderSyncHistoryRow(r) {
+        const { added = [], removed = [] } = r.details || {};
+        const counts = [
+            r.added_count && t('Added: {count}', { count: r.added_count }),
+            r.removed_count && t('Removed: {count}', { count: r.removed_count }),
+            r.failed_count && t('Failed: {count}', { count: r.failed_count }),
+        ].filter(Boolean);
+        const failed = r.status === 'failed';
+        const meta = [
+            ...(r.ran_at ? [this._syncDate(r.ran_at)] : []),
+            ...(counts.length || failed ? counts : [t('No changes')]),
+        ];
+        const changes = (title, songs) => (songs.length ? `
+            <div class="sync-changes-title">${this._esc(title)}</div>
+            <ul class="sync-changes-list">${songs.map(x => `<li>${this._esc(x)}</li>`).join('')}</ul>` : '');
+
+        const row = document.createElement('div');
+        row.className = 'sync-item';
+        row.innerHTML = `
+            <div class="sync-item-name">${this._esc(playlistDisplayName(r.playlist_name) || t('Playlist #{id}', { id: r.playlist_id }))}</div>
+            <div class="sync-item-meta">${this._esc(meta.join(' · '))}</div>
+            ${failed ? `<div class="sync-item-error">${this._esc(r.message || t('Sync failed'))}</div>` : ''}
+            ${added.length || removed.length ? `
+                <details class="sync-changes">
+                    <summary>${t('Details')}</summary>
+                    ${changes(t('Added ({count}):', { count: added.length }), added)}
+                    ${changes(t('Removed ({count}):', { count: removed.length }), removed)}
+                </details>` : ''}
+        `;
+        return row;
     }
 
     async playDiscoverPreview(song) {
