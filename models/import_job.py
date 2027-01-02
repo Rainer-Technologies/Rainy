@@ -9,19 +9,29 @@ class ImportJobModel:
     """CRUD + queue helpers for the `import_jobs` table."""
 
     @staticmethod
-    def enqueue(user_id, source, kind, url, conflict_mode=None):
+    def enqueue(user_id, source, kind, url, conflict_mode=None, payload=None, message=None):
         """Create a queued job and return its id.
 
         conflict_mode ('add' | 'override' | 'new') only applies to playlist
         imports; it decides how a name collision with an existing playlist is
         resolved. Song imports ignore it.
+
+        payload is an optional JSON-serializable dict (e.g. pre-resolved track
+        metadata for private Spotify playlists) so the worker never needs
+        session cookies persisted in the database.
         """
+        payload_json = (
+            payload if isinstance(payload, str)
+            else json.dumps(payload) if payload is not None
+            else None
+        )
+        msg = str(message)[:500] if message else None
         query = """
-            INSERT INTO import_jobs (user_id, source, kind, url, conflict_mode, status)
-            VALUES (%s, %s, %s, %s, %s, 'queued')
+            INSERT INTO import_jobs (user_id, source, kind, url, conflict_mode, payload, message, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'queued')
         """
         return Database.execute_query(
-            query, (user_id, source, kind, url, conflict_mode)
+            query, (user_id, source, kind, url, conflict_mode, payload_json, msg)
         )
 
     @staticmethod

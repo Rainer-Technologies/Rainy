@@ -232,6 +232,78 @@ export class MusicService extends Service {
         }
     }
 
+    async _readNdjsonStream(response, onProgress) {
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({ error: 'Request failed' }));
+            return Err(error);
+        }
+
+        if (!response.body) {
+            return Err({ error: 'No response body' });
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalResult = null;
+        let streamDone = false;
+
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                    streamDone = true;
+                    break;
+                }
+
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop() || '';
+
+                for (const line of lines) {
+                    if (!line.trim()) continue;
+                    try {
+                        const event = JSON.parse(line);
+                        if (event.type === 'progress') {
+                            if (onProgress) onProgress(event);
+                        } else if (event.type === 'result') {
+                            finalResult = event.data;
+                        } else if (event.type === 'error') {
+                            return Err({ error: event.error });
+                        }
+                    } catch (e) {
+                        console.error('Error parsing stream:', e);
+                    }
+                }
+            }
+        } finally {
+            if (!streamDone) {
+                reader.cancel().catch(() => {});
+            }
+        }
+
+        const remaining = buffer.trim();
+        if (!finalResult && remaining) {
+            try {
+                const event = JSON.parse(remaining);
+                if (event?.type === 'result') {
+                    finalResult = event.data;
+                } else if (event?.type === 'error') {
+                    return Err({ error: event.error });
+                } else if (event?.success) {
+                    finalResult = event;
+                }
+            } catch {
+                return Err({ error: 'Stream ended without valid result' });
+            }
+        }
+
+        if (finalResult) {
+            return Ok(finalResult);
+        }
+        return Err({ error: 'Stream ended without result' });
+    }
+
     Spotify = {
         /**
          * @param {string} url 
@@ -264,83 +336,48 @@ export class MusicService extends Service {
                     credentials: 'same-origin',
                     body: JSON.stringify({ url, conflict_mode: conflictMode })
                 });
-
-                if (!response.ok) {
-                    const error = await response.json().catch(() => ({ error: 'Request failed' }));
-                    return Err(error);
-                }
-
-                if (!response.body) {
-                    return Err({ error: 'No response body' });
-                }
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let finalResult = null;
-                let streamDone = false;
-
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) {
-                            streamDone = true;
-                            break;
-                        }
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split('\n');
-
-                        buffer = lines.pop() || '';
-
-                        for (const line of lines) {
-                            if (!line.trim()) continue;
-
-                            try {
-                                const event = JSON.parse(line);
-
-                                if (event.type === 'progress') {
-                                    if (onProgress) {
-                                        onProgress(event);
-                                    }
-                                } else if (event.type === 'result') {
-                                    finalResult = event.data;
-                                } else if (event.type === 'error') {
-                                    return Err({ error: event.error });
-                                }
-                            } catch (e) {
-                                console.error('Error parsing stream:', e);
-                            }
-                        }
-                    }
-                } finally {
-                    if (!streamDone) {
-                        reader.cancel().catch(() => {});
-                    }
-                }
-
-                const remaining = buffer.trim();
-                if (!finalResult && remaining) {
-                    try {
-                        const event = JSON.parse(remaining);
-                        if (event?.type === 'result') {
-                            finalResult = event.data;
-                        } else if (event?.type === 'error') {
-                            return Err({ error: event.error });
-                        } else if (event?.success) {
-                            finalResult = event;
-                        }
-                    } catch {
-                        return Err({ error: 'Stream ended without valid result' });
-                    }
-                }
-
-                if (finalResult) {
-                    return Ok(finalResult);
-                } else {
-                    return Err({ error: 'Stream ended without result' });
-                }
-
+                return await this._readNdjsonStream(response, onProgress);
+            } catch (e) {
+                return Err({ error: e?.message ?? String(e) });
+            }
+        },
+        /**
+         * List a user's Spotify playlists (including private & Liked Songs)
+         * using an ephemeral sp_dc cookie.
+         * @param {string} spDc
+         */
+        fetchAccountPlaylists: (spDc) => {
+            return this.wrap(RequestHelper.request(this.url('/spotify-account/playlists'), {
+                method: 'POST',
+                body: { sp_dc: spDc }
+            }));
+        },
+        /**
+         * Import one or more playlists from an ephemeral Spotify sp_dc session.
+         * When background is true, returns `{ success, queued, failed }`.
+         * When background is false (single playlist), streams NDJSON progress.
+         * @param {string} spDc
+         * @param {Array<{ id: string, name?: string, conflict_mode?: string }>} playlists
+         * @param {{ background?: boolean, onProgress?: function(object): void }} [options]
+         */
+        importAccountPlaylists: async (spDc, playlists, options = {}) => {
+            const background = options.background !== false;
+            if (background) {
+                return this.wrap(RequestHelper.request(this.url('/spotify-account/import'), {
+                    method: 'POST',
+                    body: { sp_dc: spDc, playlists, background: true }
+                }));
+            }
+            try {
+                const response = await fetch(this.url('/spotify-account/import'), {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ sp_dc: spDc, playlists, background: false })
+                });
+                return await this._readNdjsonStream(response, options.onProgress);
             } catch (e) {
                 return Err({ error: e?.message ?? String(e) });
             }
